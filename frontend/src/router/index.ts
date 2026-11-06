@@ -8,6 +8,24 @@ const router = createRouter({
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
     { path: '/register', name: 'register', component: () => import('@/views/RegisterView.vue') },
+    { path: '/problems', name: 'problems', component: () => import('@/views/ProblemsView.vue') },
+    {
+      path: '/problems/:slug',
+      name: 'problem-detail',
+      component: () => import('@/views/ProblemDetailView.vue'),
+    },
+    {
+      path: '/admin/problems',
+      name: 'admin-problems',
+      component: () => import('@/views/admin/AdminProblemsView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true },
+    },
+    {
+      path: '/admin/problems/:id',
+      name: 'admin-problem-detail',
+      component: () => import('@/views/admin/AdminProblemDetailView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true },
+    },
     {
       path: '/settings',
       name: 'settings',
@@ -28,6 +46,9 @@ router.beforeEach(async (to) => {
   if (!to.meta.requiresAuth) return true
   if (!store.isAuthenticated) {
     return { name: 'login', query: { next: to.fullPath } }
+  }
+  if (to.meta.requiresAdmin && !store.isAdmin) {
+    return { name: 'home' }
   }
   return true
 })

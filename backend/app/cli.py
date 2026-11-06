@@ -1,10 +1,12 @@
-"""管理 CLI：管理员初始化、禁用/启用账号、发放一次性重置凭据。
+"""管理 CLI：管理员初始化、禁用/启用账号、发放一次性重置凭据、演示数据与存储回收。
 
 用法：
     uv run python -m app.cli init-admin
     uv run python -m app.cli disable-user <username>
     uv run python -m app.cli enable-user <username>
     uv run python -m app.cli issue-reset-token <username>
+    uv run python -m app.cli seed-demo
+    uv run python -m app.cli gc-test-data [--grace-hours N] [--dry-run]
 """
 
 from __future__ import annotations
@@ -12,15 +14,210 @@ from __future__ import annotations
 import argparse
 import asyncio
 import getpass
+import io
+import json
+import shutil
 import sys
+import zipfile
+from uuid import uuid4
 
 from sqlalchemy import select
 
+from app import storage
 from app.core.db import session_scope
 from app.core.errors import AppError
 from app.core.security import PASSWORD_MIN_LENGTH
+from app.models.problem import Problem, ProblemVersion, TestCase, TestSuite
 from app.models.user import User
-from app.services import auth_service
+from app.services import auth_service, problem_service
+from app.services.test_package import validate_package
+
+DEMO_SLUG = "a-plus-b"
+DEMO_TITLE = "A+B 问题"
+DEMO_STATEMENT = """## 题目描述
+
+给定两个整数 A 和 B，输出 A+B。
+
+![示意图](https://static.example.com/aplusb.png)
+"""
+DEMO_INPUT_SPEC = "一行两个整数 `A` 和 `B`（-1000 ≤ A, B ≤ 1000），以空格分隔。"
+DEMO_OUTPUT_SPEC = "一行一个整数，表示 A+B。"
+DEMO_HINT = "注意负数相加时的边界。"
+DEMO_SAMPLES = [{"input": "1 2\n", "output": "3\n", "explanation": None}]
+DEMO_CASE_FILES = {
+    "tests/001.in": b"1 2\n",
+    "tests/001.out": b"3\n",
+    "tests/002.in": b"-5 7\n",
+    "tests/002.out": b"2\n",
+}
+DEMO_MANIFEST = {
+    "format_version": 1,
+    "name": "A+B 样例包",
+    "cases": [
+        {"id": "001", "input": "tests/001.in", "answer": "tests/001.out"},
+        {"id": "002", "input": "tests/002.in", "answer": "tests/002.out"},
+    ],
+}
+
+
+def build_demo_zip() -> bytes:
+    """按 §13.3 样例 1 结构生成演示 ZIP（可重复生成同构包）。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(DEMO_MANIFEST, ensure_ascii=False, indent=2))
+        for name, payload in DEMO_CASE_FILES.items():
+            zf.writestr(name, payload)
+    return buf.getvalue()
+
+
+async def _actor_id(db) -> int | None:
+    admin = (
+        await db.execute(select(User).where(User.role == "admin").order_by(User.id).limit(1))
+    ).scalar_one_or_none()
+    return admin.id if admin is not None else None
+
+
+async def seed_demo() -> int:
+    """幂等导入演示题目与样例数据包（走 validate→publish→绑定→发布 真实链路）。"""
+    zip_path = storage.tmp_dir() / f"seed_{uuid4().hex}.zip"
+    extract_dir = storage.tmp_dir() / f"seed_extract_{uuid4().hex}"
+    try:
+        zip_path.write_bytes(build_demo_zip())
+        async with session_scope() as db:
+            actor_id = await _actor_id(db)
+            problem = (
+                await db.execute(select(Problem).where(Problem.slug == DEMO_SLUG))
+            ).scalar_one_or_none()
+            if problem is None:
+                problem = await problem_service.create_problem(
+                    db,
+                    body=problem_service.CreateProblemRequest(
+                        title=DEMO_TITLE,
+                        slug=DEMO_SLUG,
+                        difficulty="easy",
+                        visibility="public",
+                        tags=["入门", "模拟"],
+                    ),
+                    actor_id=actor_id,
+                    request_id="cli.seed-demo",
+                )
+            else:
+                await problem_service.patch_problem(
+                    db,
+                    problem=problem,
+                    body=problem_service.UpdateProblemRequest(
+                        title=DEMO_TITLE,
+                        difficulty="easy",
+                        visibility="public",
+                        tags=["入门", "模拟"],
+                    ),
+                    actor_id=actor_id,
+                    request_id="cli.seed-demo",
+                )
+
+            # 先校验（含 content_hash），再判断是否已是最新
+            outcome = validate_package(zip_path, extract_dir)
+            content_hash = outcome["content_hash"]
+
+            published: ProblemVersion | None = None
+            if problem.published_version_id is not None:
+                published = await db.get(ProblemVersion, problem.published_version_id)
+            if published is not None and published.statement_md == DEMO_STATEMENT:
+                suite = (
+                    (
+                        await db.execute(
+                            select(TestSuite).where(TestSuite.content_hash == content_hash)
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+                if suite is not None and published.test_suite_id == suite.id:
+                    print(
+                        f"演示题目 {DEMO_SLUG} 已是最新（v{published.version_no}，套件 {suite.id}）"
+                    )
+                    return 0
+
+            suite = (
+                (await db.execute(select(TestSuite).where(TestSuite.content_hash == content_hash)))
+                .scalars()
+                .first()
+            )
+            if suite is None:
+                storage_key = storage.atomic_publish(extract_dir, content_hash)
+                suite = TestSuite(
+                    content_hash=content_hash,
+                    storage_key=storage_key,
+                    manifest=outcome["manifest"],
+                    case_count=outcome["report"]["case_count"],
+                    file_count=outcome["report"]["file_count"],
+                    total_bytes=outcome["report"]["total_bytes"],
+                    created_by=actor_id,
+                )
+                db.add(suite)
+                await db.flush()
+                for row in outcome["cases"]:
+                    db.add(TestCase(test_suite_id=suite.id, **row))
+            else:
+                storage.atomic_publish(extract_dir, content_hash)
+
+            draft = (
+                await db.execute(
+                    select(ProblemVersion).where(
+                        ProblemVersion.problem_id == problem.id,
+                        ProblemVersion.status == "draft",
+                    )
+                )
+            ).scalar_one_or_none()
+            if draft is None:
+                draft = await problem_service.create_version(
+                    db,
+                    problem=problem,
+                    body=problem_service.CreateVersionRequest(change_note="演示数据导入"),
+                    actor_id=actor_id,
+                    request_id="cli.seed-demo",
+                )
+            await problem_service.patch_version(
+                db,
+                version=draft,
+                body=problem_service.UpdateVersionRequest(
+                    statement_md=DEMO_STATEMENT,
+                    input_spec_md=DEMO_INPUT_SPEC,
+                    output_spec_md=DEMO_OUTPUT_SPEC,
+                    hint_md=DEMO_HINT,
+                    samples=[problem_service.SampleInput.model_validate(s) for s in DEMO_SAMPLES],
+                    checker="tokens",
+                    allowed_languages=["cpp17", "python3"],
+                    test_suite_id=suite.id,
+                    change_note="演示数据导入",
+                ),
+                actor_id=actor_id,
+                request_id="cli.seed-demo",
+            )
+            await problem_service.publish_version(
+                db, version=draft, actor_id=actor_id, request_id="cli.seed-demo"
+            )
+            await db.commit()
+            print(
+                f"演示题目已发布：slug={DEMO_SLUG} problem_id={problem.id} "
+                f"version=v{draft.version_no}({draft.id}) suite={suite.id} "
+                f"cases={suite.case_count}"
+            )
+        return 0
+    finally:
+        zip_path.unlink(missing_ok=True)
+        shutil.rmtree(extract_dir, ignore_errors=True)
+
+
+async def gc_test_data(grace_hours: int | None, dry_run: bool) -> int:
+    async with session_scope() as db:
+        counts = await storage.gc_test_data(db, grace_hours=grace_hours, dry_run=dry_run)
+    mode = "（dry-run）" if dry_run else ""
+    print(
+        f"GC{mode}: tmp={counts['tmp_removed']} "
+        f"suites={counts['suites_removed']} content={counts['content_removed']}"
+    )
+    return 0
 
 
 def _prompt_password(prompt: str = "密码: ") -> str:
@@ -108,6 +305,12 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("username")
 
+    sub.add_parser("seed-demo", help="幂等导入演示题目与样例数据包")
+
+    p_gc = sub.add_parser("gc-test-data", help="回收孤立临时文件/测试集/内容目录")
+    p_gc.add_argument("--grace-hours", type=int, default=None, help="宽限期小时数（默认取配置）")
+    p_gc.add_argument("--dry-run", action="store_true", help="只统计不删除")
+
     args = parser.parse_args(argv)
 
     try:
@@ -119,6 +322,10 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(set_status(args.username, "active"))
         if args.command == "issue-reset-token":
             return asyncio.run(issue_reset(args.username))
+        if args.command == "seed-demo":
+            return asyncio.run(seed_demo())
+        if args.command == "gc-test-data":
+            return asyncio.run(gc_test_data(args.grace_hours, args.dry_run))
     except AppError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1

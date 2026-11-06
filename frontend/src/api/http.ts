@@ -28,7 +28,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 export interface RequestOptions {
   method?: HttpMethod
   body?: unknown
-  query?: Record<string, string | number | undefined>
+  query?: Record<string, string | number | Array<string | number> | undefined>
   /** 非安全方法必须携带的 CSRF 令牌 */
   csrf?: string | null
   signal?: AbortSignal
@@ -43,27 +43,8 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 
 const API_BASE = '/api/v1'
 
-export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const method = options.method ?? 'GET'
-  const url = new URL(API_BASE + path, window.location.origin)
-  if (options.query) {
-    for (const [key, value] of Object.entries(options.query)) {
-      if (value !== undefined) url.searchParams.set(key, String(value))
-    }
-  }
-
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
-  if (method !== 'GET' && options.csrf) headers['X-CSRF-Token'] = options.csrf
-
-  const response = await fetch(url.toString(), {
-    method,
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    credentials: 'include',
-    signal: options.signal,
-  })
-
+/** 统一解析错误信封（apiFetch / apiUpload 共用）。 */
+async function parseResponse<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T
 
   const text = await response.text()
@@ -87,4 +68,56 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   }
 
   return data as T
+}
+
+export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? 'GET'
+  const url = new URL(API_BASE + path, window.location.origin)
+  if (options.query) {
+    for (const [key, value] of Object.entries(options.query)) {
+      if (value === undefined) continue
+      if (Array.isArray(value)) {
+        for (const item of value) url.searchParams.append(key, String(item))
+      } else {
+        url.searchParams.set(key, String(value))
+      }
+    }
+  }
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (method !== 'GET' && options.csrf) headers['X-CSRF-Token'] = options.csrf
+
+  const response = await fetch(url.toString(), {
+    method,
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    credentials: 'include',
+    signal: options.signal,
+  })
+
+  return parseResponse<T>(response)
+}
+
+/**
+ * multipart 上传（不显式设置 Content-Type，由浏览器补 boundary）；
+ * 写请求同样携带 CSRF 与同源凭据。
+ */
+export async function apiUpload<T>(
+  path: string,
+  formData: FormData,
+  csrf: string | null,
+): Promise<T> {
+  const url = new URL(API_BASE + path, window.location.origin)
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (csrf) headers['X-CSRF-Token'] = csrf
+
+  const response = await fetch(url.toString(), {
+    method: 'POST',
+    headers,
+    body: formData,
+    credentials: 'include',
+  })
+
+  return parseResponse<T>(response)
 }

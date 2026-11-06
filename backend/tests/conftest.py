@@ -76,7 +76,7 @@ async def clean_state():
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE TABLE password_reset_tokens, user_sessions, users "
+                "TRUNCATE TABLE password_reset_tokens, user_sessions, users, tags "
                 "RESTART IDENTITY CASCADE"
             )
         )

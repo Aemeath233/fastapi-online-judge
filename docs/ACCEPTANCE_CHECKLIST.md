@@ -94,20 +94,22 @@
 
 ## A2 题库、版本和文件
 
-- [ ] 管理员可编辑、验证、发布题目，用户可按真实入口浏览。
-- [ ] 题目编号、标题、题面、样例、标签、限制和语言准确显示。
-- [ ] 搜索、筛选、分页、空列表、错误状态和超限分页处理正确。
-- [ ] Markdown 脚本、危险链接和 HTML 被正确清洗。
-- [ ] 发布版本保持不可变，编辑发布新版本，历史提交仍绑定旧版本。
-- [ ] 私有、草稿、归档题目各接口权限一致。
-- [ ] ZIP 超大小、实际解压超大小、超文件数、超测试点数得到明确错误。
-- [ ] `../`、绝对路径、Windows 盘符、反斜杠变体、符号链接、特殊文件、重复规范化路径被校验。
-- [ ] manifest 缺失、重复 id、文件缺失、输出缺失和错误 schema 得到定位错误。
-- [ ] 上传失败清理临时目录，原子发布失败可恢复。
-- [ ] 数据库事务失败后的孤立文件能在宽限期后回收。
-- [ ] 有历史引用的测试集和版本保留，垃圾回收校验引用。
-- [ ] Nginx 静态 URL 和目录遍历均无法读取私有测试数据。
-- [ ] 演示题目和样例数据包可重复导入。
+> 验收日期 2026-11-06；证据：后端 `tests/test_admin_problems.py`、`tests/test_package_validation.py`、`tests/test_public_problems.py`（全量 **112 passed**），前端 `src/api/markdown.spec.ts`（6 passed），浏览器 `%TEMP%\oj_p2_walkthrough.py`（**12/12 PASS**，截图 `%TEMP%\oj_p2_walk`）。
+
+- [x] 管理员可编辑、验证、发布题目，用户可按真实入口浏览。（走查 S1–S9：建题→编辑→上传→发布→退出→匿名列表→详情；`test_full_flow_publish_clone_immutability_archive`）
+- [x] 题目编号、标题、题面、样例、标签、限制和语言准确显示。（`test_public_detail_shape` 断言 id/slug/标题/样例 ordinal/limits/语言/标签；走查 S8 渲染题面与样例）
+- [x] 搜索、筛选、分页、空列表、错误状态和超限分页处理正确。（`test_public_list_shape_filters_and_validation`：难度/标签/关键字/分页/空列表/`page_size=101`→422；走查 S7）
+- [x] Markdown 脚本、危险链接和 HTML 被正确清洗。（后端 `test_markdown_sanitized_on_patch`（`<script>`/`onerror`/`javascript:` 均不落库）；前端 `markdown.spec.ts` 4 项；走查 S8 DOM 内无 script/onerror/js 链接）
+- [x] 发布版本保持不可变，编辑发布新版本，历史提交仍绑定旧版本。（`test_full_flow_...`：已发布 PATCH→409 `VERSION_NOT_DRAFT`、二次 publish→409、新建草稿克隆 v1 内容、发布 v2 后 `is_current` 切换且 v1 行保留）
+- [x] 私有、草稿、归档题目各接口权限一致。（`test_hidden_problems_share_404_code`（三类统一 `PROBLEM_NOT_PUBLISHED` 404）；`test_admin_problem_routes_hidden_from_non_admins` 全管理路由匿名/普通用户 404；走查 S9/S11）
+- [x] ZIP 超大小、实际解压超大小、超文件数、超测试点数得到明确错误。（`test_limit_errors` 三码 + `test_compression_bomb_rejected`（4 MiB 全零压缩率炸弹→413 `UPLOAD_TOO_LARGE`）+ zip 上限 413）
+- [x] `../`、绝对路径、Windows 盘符、反斜杠变体、符号链接、特殊文件、重复规范化路径被校验。（`test_path_semantics` 7 变体→`PATH_INVALID`、`test_symlink_entry_rejected`、`test_non_regular_entries_rejected`（目录项/设备文件→`FILE_TYPE_INVALID`）、`test_duplicate_normalized_path`→`DUPLICATE_PATH`）
+- [x] manifest 缺失、重复 id、文件缺失、输出缺失和错误 schema 得到定位错误。（`test_bad_json_and_missing_manifest`、`test_duplicate_case_id`、`test_missing_referenced_files`（input/answer 分码）、`test_manifest_structure_errors`/`test_case_structure_errors`（`SCHEMA_VIOLATION` 带 path））
+- [x] 上传失败清理临时目录，原子发布失败可恢复。（`test_upload_invalid_package_leaves_no_residue`（`tmp/` 无 `upload_*`/`extract_*` 残留）；`storage.atomic_publish` 同内容复用与跨设备暂存改名；`test_atomic_publish_dedupes`）
+- [x] 数据库事务失败后的孤立文件能在宽限期后回收。（`test_orphan_content_after_commit_failure_reclaimed_by_gc`（monkeypatch commit 抛错→内容目录成孤儿→`gc_test_data(grace=24)` 回收）；CLI `gc-test-data`）
+- [x] 有历史引用的测试集和版本保留，垃圾回收校验引用。（`test_gc_removes_orphans_keeps_referenced`：被 `problem_versions.test_suite_id` 引用的套件与内容目录超期仍保留，仅回收无引用行/目录）
+- [x] Nginx 静态 URL 和目录遍历均无法读取私有测试数据。（`deploy/nginx/oj.conf` 不含任何指向 `test_data_dir` 的 root/alias；容器实测：`/`、`/problems` 200；`/../data/testdata/manifest.json`、`/static/../../etc/passwd`、`/%2e%2e/` 用 `curl --path-as-is` 均 **404**，响应体无文件系统信息；`server_tokens off`）
+- [x] 演示题目和样例数据包可重复导入。（`uv run python -m app.cli seed-demo` 首次输出 `problem_id=1 version=v1 suite=1 cases=2`；第二次输出「演示题目 a-plus-b 已是最新（v1，套件 1）」，无新增版本）
 
 ## A3 判题正确性
 

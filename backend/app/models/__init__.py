@@ -1,6 +1,15 @@
 """模型集合（迁移与测试通过此入口导入全部模型）。"""
 
 from app.models.base import Base, TimestampMixin
+from app.models.problem import (
+    AuditLog,
+    Problem,
+    ProblemTag,
+    ProblemVersion,
+    Tag,
+    TestCase,
+    TestSuite,
+)
 from app.models.user import PasswordResetToken, User, UserSession
 
 __all__ = [
@@ -9,4 +18,11 @@ __all__ = [
     "User",
     "UserSession",
     "PasswordResetToken",
+    "Tag",
+    "Problem",
+    "ProblemTag",
+    "ProblemVersion",
+    "TestSuite",
+    "TestCase",
+    "AuditLog",
 ]

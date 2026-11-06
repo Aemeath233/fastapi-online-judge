@@ -166,6 +166,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Tags */
+        get: operations["list_tags_api_v1_tags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Problems */
+        get: operations["list_problems_api_v1_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/problems/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Problem */
+        get: operations["get_problem_api_v1_problems__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -228,6 +279,130 @@ export interface paths {
         put?: never;
         /** Reset Credentials */
         post: operations["reset_credentials_api_v1_admin_users__user_id__reset_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin List Problems */
+        get: operations["admin_list_problems_api_v1_admin_problems_get"];
+        put?: never;
+        /** Admin Create Problem */
+        post: operations["admin_create_problem_api_v1_admin_problems_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/problems/{problem_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Get Problem */
+        get: operations["admin_get_problem_api_v1_admin_problems__problem_id__get"];
+        put?: never;
+        post?: never;
+        /** Admin Archive Problem */
+        delete: operations["admin_archive_problem_api_v1_admin_problems__problem_id__delete"];
+        options?: never;
+        head?: never;
+        /** Admin Patch Problem */
+        patch: operations["admin_patch_problem_api_v1_admin_problems__problem_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/problems/{problem_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin List Versions */
+        get: operations["admin_list_versions_api_v1_admin_problems__problem_id__versions_get"];
+        put?: never;
+        /** Admin Create Version */
+        post: operations["admin_create_version_api_v1_admin_problems__problem_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/versions/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Get Version */
+        get: operations["admin_get_version_api_v1_admin_versions__version_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Admin Patch Version */
+        patch: operations["admin_patch_version_api_v1_admin_versions__version_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/versions/{version_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Publish Version */
+        post: operations["admin_publish_version_api_v1_admin_versions__version_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/problems/{problem_id}/test-suites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Upload Test Suite */
+        post: operations["admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/test-suites/{suite_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Get Test Suite */
+        get: operations["admin_get_test_suite_api_v1_admin_test_suites__suite_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -306,6 +481,40 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdminProblemDetail */
+        AdminProblemDetail: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Difficulty
+             * @enum {string}
+             */
+            difficulty: "easy" | "medium" | "hard";
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "public";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "archived";
+            /** Tags */
+            tags: components["schemas"]["Tag"][];
+            published_version?: components["schemas"]["AdminVersionSummary"] | null;
+            draft_version?: components["schemas"]["AdminVersionSummary"] | null;
+            /** Versions Count */
+            versions_count: number;
+            /** Versions */
+            versions?: components["schemas"]["AdminVersionSummary"][];
+            /** Created At */
+            created_at: string;
+        };
         /**
          * AdminResetCredentialsResponse
          * @description 管理员发放的一次性重置令牌（原样展示一次）。
@@ -326,12 +535,112 @@ export interface components {
              */
             status: "active" | "disabled";
         };
+        /** AdminVersionDetail */
+        AdminVersionDetail: {
+            /** Id */
+            id: string;
+            /** Problem Id */
+            problem_id: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published";
+            /** Statement Md */
+            statement_md: string;
+            /** Input Spec Md */
+            input_spec_md: string;
+            /** Output Spec Md */
+            output_spec_md: string;
+            /** Hint Md */
+            hint_md: string | null;
+            /** Samples */
+            samples: components["schemas"]["Sample"][];
+            limits: components["schemas"]["Limits"];
+            /**
+             * Checker
+             * @enum {string}
+             */
+            checker: "tokens" | "exact";
+            /** Allowed Languages */
+            allowed_languages: string[];
+            /** Test Suite Id */
+            test_suite_id?: string | null;
+            /** Change Note */
+            change_note?: string | null;
+            /** Is Current */
+            is_current: boolean;
+            /** Created At */
+            created_at: string;
+            /** Published At */
+            published_at?: string | null;
+        };
+        /** AdminVersionSummary */
+        AdminVersionSummary: {
+            /** Id */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published";
+            /** Published At */
+            published_at?: string | null;
+            /** Test Suite Id */
+            test_suite_id?: string | null;
+            /** Change Note */
+            change_note?: string | null;
+            /** Is Current */
+            is_current: boolean;
+        };
+        /** Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post */
+        Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post: {
+            /** File */
+            file: string;
+        };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
             /** Current Password */
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /** ContextInfo */
+        ContextInfo: {
+            /** Contest Id */
+            contest_id?: string | null;
+            /** Label */
+            label?: string | null;
+        };
+        /** CreateProblemRequest */
+        CreateProblemRequest: {
+            /** Title */
+            title: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Difficulty
+             * @default easy
+             * @enum {string}
+             */
+            difficulty: "easy" | "medium" | "hard";
+            /**
+             * Visibility
+             * @default private
+             * @enum {string}
+             */
+            visibility: "private" | "public";
+            /** Tags */
+            tags?: string[];
+        };
+        /** CreateVersionRequest */
+        CreateVersionRequest: {
+            /** Change Note */
+            change_note?: string | null;
         };
         /** CsrfResponse */
         CsrfResponse: {
@@ -344,6 +653,29 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Limits */
+        Limits: {
+            /**
+             * Cpu Ms
+             * @default 1000
+             */
+            cpu_ms: number;
+            /**
+             * Wall Ms
+             * @default 3000
+             */
+            wall_ms: number;
+            /**
+             * Memory Bytes
+             * @default 268435456
+             */
+            memory_bytes: number;
+            /**
+             * Output Bytes
+             * @default 4194304
+             */
+            output_bytes: number;
         };
         /** LiveResponse */
         LiveResponse: {
@@ -362,6 +694,28 @@ export interface components {
             user: components["schemas"]["User"];
             own_stats: components["schemas"]["PublicPracticeStats"];
         };
+        /** Page[AdminProblemDetail] */
+        Page_AdminProblemDetail_: {
+            /** Items */
+            items: components["schemas"]["AdminProblemDetail"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[ProblemListItem] */
+        Page_ProblemListItem_: {
+            /** Items */
+            items: components["schemas"]["ProblemListItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
         /** Page[User] */
         Page_User_: {
             /** Items */
@@ -372,6 +726,78 @@ export interface components {
             page_size: number;
             /** Total */
             total: number;
+        };
+        /** ProblemDetail */
+        ProblemDetail: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Difficulty
+             * @enum {string}
+             */
+            difficulty: "easy" | "medium" | "hard";
+            /** Tags */
+            tags: components["schemas"]["Tag"][];
+            /** Statement Md */
+            statement_md: string;
+            /** Input Spec Md */
+            input_spec_md: string;
+            /** Output Spec Md */
+            output_spec_md: string;
+            /** Hint Md */
+            hint_md: string | null;
+            /** Samples */
+            samples: components["schemas"]["Sample"][];
+            limits: components["schemas"]["Limits"];
+            /**
+             * Checker
+             * @enum {string}
+             */
+            checker: "tokens" | "exact";
+            /** Allowed Languages */
+            allowed_languages: string[];
+            version: components["schemas"]["VersionRef"];
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "public";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "archived";
+            context: components["schemas"]["ContextInfo"];
+        };
+        /** ProblemListItem */
+        ProblemListItem: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Difficulty
+             * @enum {string}
+             */
+            difficulty: "easy" | "medium" | "hard";
+            /** Tags */
+            tags: components["schemas"]["Tag"][];
+            /**
+             * Accepted Count
+             * @default 0
+             */
+            accepted_count: number;
+            /**
+             * Submission Count
+             * @default 0
+             */
+            submission_count: number;
         };
         /**
          * PublicPracticeStats
@@ -414,6 +840,15 @@ export interface components {
             /** Nickname */
             nickname?: string | null;
         };
+        /** ReportError */
+        ReportError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path?: string | null;
+        };
         /** ResetPasswordCompleteRequest */
         ResetPasswordCompleteRequest: {
             /** Token */
@@ -421,10 +856,86 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** Sample */
+        Sample: {
+            /** Ordinal */
+            ordinal: number;
+            /** Input */
+            input: string;
+            /** Output */
+            output: string;
+            /** Explanation */
+            explanation?: string | null;
+        };
+        /**
+         * SampleInput
+         * @description 写入侧样例：ordinal 由服务端按数组序 1..n 赋值。
+         */
+        SampleInput: {
+            /** Input */
+            input: string;
+            /** Output */
+            output: string;
+            /** Explanation */
+            explanation?: string | null;
+        };
+        /** Tag */
+        Tag: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** TagListResponse */
+        TagListResponse: {
+            /** Items */
+            items: components["schemas"]["Tag"][];
+        };
+        /** TestSuiteUploadResponse */
+        TestSuiteUploadResponse: {
+            /** Test Suite Id */
+            test_suite_id: string;
+            report: components["schemas"]["ValidationReport"];
+        };
         /** UpdateMeRequest */
         UpdateMeRequest: {
             /** Nickname */
             nickname?: string | null;
+        };
+        /** UpdateProblemRequest */
+        UpdateProblemRequest: {
+            /** Title */
+            title?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Difficulty */
+            difficulty?: ("easy" | "medium" | "hard") | null;
+            /** Visibility */
+            visibility?: ("private" | "public") | null;
+            /** Tags */
+            tags?: string[] | null;
+        };
+        /** UpdateVersionRequest */
+        UpdateVersionRequest: {
+            /** Statement Md */
+            statement_md?: string | null;
+            /** Input Spec Md */
+            input_spec_md?: string | null;
+            /** Output Spec Md */
+            output_spec_md?: string | null;
+            /** Hint Md */
+            hint_md?: string | null;
+            /** Samples */
+            samples?: components["schemas"]["SampleInput"][] | null;
+            limits?: components["schemas"]["Limits"] | null;
+            /** Checker */
+            checker?: ("tokens" | "exact") | null;
+            /** Allowed Languages */
+            allowed_languages?: string[] | null;
+            /** Test Suite Id */
+            test_suite_id?: number | null;
+            /** Change Note */
+            change_note?: string | null;
         };
         /** User */
         User: {
@@ -463,6 +974,41 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ValidationReport */
+        ValidationReport: {
+            /** Ok */
+            ok: boolean;
+            /** Case Count */
+            case_count: number;
+            /** File Count */
+            file_count: number;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Content Hash */
+            content_hash: string;
+            /** Manifest */
+            manifest?: {
+                [key: string]: unknown;
+            } | null;
+            /** Errors */
+            errors: components["schemas"]["ReportError"][];
+            /** Warnings */
+            warnings: components["schemas"]["ReportError"][];
+        };
+        /** VersionListResponse */
+        VersionListResponse: {
+            /** Items */
+            items: components["schemas"]["AdminVersionSummary"][];
+        };
+        /** VersionRef */
+        VersionRef: {
+            /** Id */
+            id: string;
+            /** Version No */
+            version_no: number;
+            /** Published At */
+            published_at: string;
         };
     };
     responses: never;
@@ -743,6 +1289,92 @@ export interface operations {
             };
         };
     };
+    list_tags_api_v1_tags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagListResponse"];
+                };
+            };
+        };
+    };
+    list_problems_api_v1_problems_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                q?: string | null;
+                difficulty?: ("easy" | "medium" | "hard")[] | null;
+                tag?: number[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProblemListItem_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_problem_api_v1_problems__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_users_api_v1_admin_users_get: {
         parameters: {
             query?: {
@@ -856,6 +1488,398 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminResetCredentialsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_problems_api_v1_admin_problems_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                q?: string | null;
+                status?: ("draft" | "published" | "archived") | null;
+                visibility?: ("private" | "public") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AdminProblemDetail_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_create_problem_api_v1_admin_problems_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProblemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_problem_api_v1_admin_problems__problem_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_archive_problem_api_v1_admin_problems__problem_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_patch_problem_api_v1_admin_problems__problem_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProblemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_versions_api_v1_admin_problems__problem_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_create_version_api_v1_admin_problems__problem_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVersionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_version_api_v1_admin_versions__version_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVersionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_patch_version_api_v1_admin_versions__version_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVersionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_publish_version_api_v1_admin_versions__version_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminVersionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestSuiteUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_test_suite_api_v1_admin_test_suites__suite_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                suite_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationReport"];
                 };
             };
             /** @description Validation Error */

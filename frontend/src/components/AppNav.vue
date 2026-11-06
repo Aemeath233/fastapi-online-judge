@@ -21,7 +21,9 @@ async function onLogout() {
       <router-link to="/" class="brand">FastAPI OJ</router-link>
       <nav class="links">
         <router-link to="/">首页</router-link>
+        <router-link to="/problems">题库</router-link>
         <template v-if="store.isAuthenticated">
+          <router-link v-if="store.isAdmin" to="/admin/problems">管理</router-link>
           <router-link to="/settings">设置</router-link>
           <span class="whoami">{{ store.user?.nickname || store.user?.username }}</span>
           <el-button size="small" @click="onLogout">退出登录</el-button>

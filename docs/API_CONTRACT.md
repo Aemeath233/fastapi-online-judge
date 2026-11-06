@@ -617,6 +617,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | `published_version` | AdminVersionSummary \| null | 是 | 尚未发布时为 null |
 | `draft_version` | AdminVersionSummary \| null | 是 | 无草稿时为 null |
 | `versions_count` | int | 否 | |
+| `versions` | AdminVersionSummary[] | 否 | 全部版本摘要（详情返回完整列表，列表接口项为空数组） |
 | `created_at` | string | 否 | |
 
 **AdminVersionSummary**
@@ -978,6 +979,9 @@ contest-set.zip
 | 12 | 超过 500 测试点 / 2000 文件 | `TOO_MANY_CASES` / `TOO_MANY_FILES` | 422 |
 | 13 | ZIP > 100 MiB、单文件 > 16 MiB、解压总量 > 512 MiB | `UPLOAD_TOO_LARGE` | 413 |
 | 14 | JSON 语法错误 | `SCHEMA_VIOLATION`（`details` 附解析位置） | 422 |
+| 15 | ZIP 内目录项冒充普通文件、设备文件等非普通条目（符号链接除外，见 #9） | `FILE_TYPE_INVALID` | 422 |
+
+> P2 修订记录：#15 为 P2 实现期补充——§13.2 第 5 条要求拒绝"符号链接、目录项冒充、设备文件"，原表仅给出符号链接错误码，目录项/设备文件缺少定位码，故补 `FILE_TYPE_INVALID`（2026-11-06，见 IMPLEMENTATION_STATUS P2 契约修订）。
 
 ---
 

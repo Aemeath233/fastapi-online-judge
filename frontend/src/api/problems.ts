@@ -1,0 +1,164 @@
+/** 题库接口封装（公开 + 管理；类型来自后端 OpenAPI：pnpm gen:api）。 */
+
+import { apiFetch, apiUpload } from './http'
+import type { components } from './schema'
+
+type S = components['schemas']
+
+export type Tag = S['Tag']
+export type TagListResponse = S['TagListResponse']
+export type Difficulty = S['ProblemListItem']['difficulty']
+export type Visibility = S['AdminProblemDetail']['visibility']
+export type ProblemStatus = S['AdminProblemDetail']['status']
+export type VersionStatus = S['AdminVersionSummary']['status']
+export type ProblemListItem = S['ProblemListItem']
+export type ProblemDetail = S['ProblemDetail']
+export type ProblemPage = S['Page_ProblemListItem_']
+export type AdminProblemDetail = S['AdminProblemDetail']
+export type AdminProblemPage = S['Page_AdminProblemDetail_']
+export type AdminVersionSummary = S['AdminVersionSummary']
+export type AdminVersionDetail = S['AdminVersionDetail']
+export type VersionListResponse = S['VersionListResponse']
+export type Limits = S['Limits']
+export type SampleInput = S['SampleInput']
+export type Checker = S['AdminVersionDetail']['checker']
+export type CreateProblemRequest = S['CreateProblemRequest']
+export type UpdateProblemRequest = S['UpdateProblemRequest']
+export type UpdateVersionRequest = S['UpdateVersionRequest']
+export type ValidationReport = S['ValidationReport']
+export type TestSuiteUploadResponse = S['TestSuiteUploadResponse']
+
+/** 语言 key -> 展示名（V1 固定语言，契约 §2） */
+export const LANGUAGE_LABELS: Record<string, string> = {
+  cpp17: 'C++17',
+  python3: 'Python 3',
+}
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  easy: '简单',
+  medium: '中等',
+  hard: '困难',
+}
+
+export const PROBLEM_STATUS_LABELS: Record<ProblemStatus, string> = {
+  draft: '草稿',
+  published: '已发布',
+  archived: '已归档',
+}
+
+export interface PublicListParams {
+  q?: string
+  difficulty?: Difficulty | null
+  tag?: number | null
+  page?: number
+  page_size?: number
+}
+
+export function getTags(): Promise<TagListResponse> {
+  return apiFetch('/tags')
+}
+
+export function listProblems(params: PublicListParams = {}): Promise<ProblemPage> {
+  return apiFetch('/problems', {
+    query: {
+      q: params.q || undefined,
+      difficulty: params.difficulty ?? undefined,
+      tag: params.tag ?? undefined,
+      page: params.page,
+      page_size: params.page_size,
+    },
+  })
+}
+
+export function getProblem(slug: string): Promise<ProblemDetail> {
+  return apiFetch(`/problems/${encodeURIComponent(slug)}`)
+}
+
+export interface AdminListParams {
+  q?: string
+  status?: ProblemStatus | null
+  visibility?: Visibility | null
+  page?: number
+  page_size?: number
+}
+
+export function adminListProblems(params: AdminListParams = {}): Promise<AdminProblemPage> {
+  return apiFetch('/admin/problems', {
+    query: {
+      q: params.q || undefined,
+      status: params.status ?? undefined,
+      visibility: params.visibility ?? undefined,
+      page: params.page,
+      page_size: params.page_size,
+    },
+  })
+}
+
+export function createProblem(
+  body: CreateProblemRequest,
+  csrf: string | null,
+): Promise<AdminProblemDetail> {
+  return apiFetch('/admin/problems', { method: 'POST', body, csrf })
+}
+
+export function adminGetProblem(id: string): Promise<AdminProblemDetail> {
+  return apiFetch(`/admin/problems/${id}`)
+}
+
+export function updateProblem(
+  id: string,
+  body: UpdateProblemRequest,
+  csrf: string | null,
+): Promise<AdminProblemDetail> {
+  return apiFetch(`/admin/problems/${id}`, { method: 'PATCH', body, csrf })
+}
+
+export function archiveProblem(id: string, csrf: string | null): Promise<void> {
+  return apiFetch(`/admin/problems/${id}`, { method: 'DELETE', csrf })
+}
+
+export function createVersion(
+  problemId: string,
+  changeNote: string | null,
+  csrf: string | null,
+): Promise<AdminVersionDetail> {
+  return apiFetch(`/admin/problems/${problemId}/versions`, {
+    method: 'POST',
+    body: { change_note: changeNote },
+    csrf,
+  })
+}
+
+export function listVersions(problemId: string): Promise<VersionListResponse> {
+  return apiFetch(`/admin/problems/${problemId}/versions`)
+}
+
+export function adminGetVersion(id: string): Promise<AdminVersionDetail> {
+  return apiFetch(`/admin/versions/${id}`)
+}
+
+export function updateVersion(
+  id: string,
+  body: UpdateVersionRequest,
+  csrf: string | null,
+): Promise<AdminVersionDetail> {
+  return apiFetch(`/admin/versions/${id}`, { method: 'PATCH', body, csrf })
+}
+
+export function publishVersion(id: string, csrf: string | null): Promise<AdminVersionDetail> {
+  return apiFetch(`/admin/versions/${id}/publish`, { method: 'POST', csrf })
+}
+
+export function uploadTestSuite(
+  problemId: string,
+  file: File,
+  csrf: string | null,
+): Promise<TestSuiteUploadResponse> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  return apiUpload(`/admin/problems/${problemId}/test-suites`, form, csrf)
+}
+
+export function getTestSuite(id: string): Promise<ValidationReport> {
+  return apiFetch(`/admin/test-suites/${id}`)
+}

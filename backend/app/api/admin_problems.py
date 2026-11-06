@@ -1,0 +1,362 @@
+"""管理端题库接口（API_CONTRACT §10.1/§10.2）。
+
+路由挂载时统一注入 ``admin_write_guard``：非管理员一律 404，写操作强制 CSRF 与 Origin。
+"""
+
+from __future__ import annotations
+
+import shutil
+from typing import Annotated
+from uuid import uuid4
+
+from fastapi import APIRouter, File, Query, Request, Response, UploadFile, status
+from sqlalchemy import func, or_, select
+
+from app import storage
+from app.api.deps import AdminUser, DbSession
+from app.core.errors import AppError
+from app.models import Problem, ProblemVersion, TestCase, TestSuite
+from app.schemas.common import Page
+from app.schemas.problem import (
+    AdminProblemDetail,
+    AdminVersionDetail,
+    CreateProblemRequest,
+    CreateVersionRequest,
+    ProblemStatus,
+    TestSuiteUploadResponse,
+    UpdateProblemRequest,
+    UpdateVersionRequest,
+    ValidationReport,
+    VersionListResponse,
+    Visibility,
+)
+from app.services import audit
+from app.services.problem_service import (
+    archive_problem,
+    create_problem,
+    create_version,
+    patch_problem,
+    patch_version,
+    problem_detail,
+    publish_version,
+    tags_for_problems,
+    version_detail,
+    version_summary,
+)
+from app.services.test_package import PackageError, PackageLimits, validate_package
+
+router = APIRouter(prefix="/admin", tags=["admin-problems"])
+
+_UPLOAD_CHUNK = 65536
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _parse_id(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise AppError("NOT_FOUND", "资源不存在", 404) from exc
+    if value <= 0:
+        raise AppError("NOT_FOUND", "资源不存在", 404)
+    return value
+
+
+async def _get_problem(db: DbSession, raw: str) -> Problem:
+    problem = await db.get(Problem, _parse_id(raw))
+    if problem is None:
+        raise AppError("NOT_FOUND", "题目不存在", 404)
+    return problem
+
+
+async def _get_version(db: DbSession, raw: str) -> ProblemVersion:
+    version = await db.get(ProblemVersion, _parse_id(raw))
+    if version is None:
+        raise AppError("NOT_FOUND", "版本不存在", 404)
+    return version
+
+
+async def _problem_versions(db: DbSession, problem_id: int) -> list[ProblemVersion]:
+    rows = await db.execute(
+        select(ProblemVersion)
+        .where(ProblemVersion.problem_id == problem_id)
+        .order_by(ProblemVersion.version_no)
+    )
+    return list(rows.scalars())
+
+
+async def _admin_detail(
+    db: DbSession, problem: Problem, *, include_versions: bool
+) -> AdminProblemDetail:
+    tag_map = await tags_for_problems(db, [problem.id])
+    versions = await _problem_versions(db, problem.id)
+    return problem_detail(
+        problem, tag_map.get(problem.id, []), versions, include_versions=include_versions
+    )
+
+
+@router.get("/problems", response_model=Page[AdminProblemDetail])
+async def admin_list_problems(
+    db: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    status_: Annotated[ProblemStatus | None, Query(alias="status")] = None,
+    visibility: Annotated[Visibility | None, Query()] = None,
+) -> Page[AdminProblemDetail]:
+    stmt = select(Problem)
+    if q:
+        pattern = f"%{_escape_like(q)}%"
+        stmt = stmt.where(
+            or_(Problem.title.ilike(pattern, escape="\\"), Problem.slug.ilike(pattern, escape="\\"))
+        )
+    if status_ is not None:
+        stmt = stmt.where(Problem.status == status_)
+    if visibility is not None:
+        stmt = stmt.where(Problem.visibility == visibility)
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (
+        (
+            await db.execute(
+                stmt.order_by(Problem.id).offset((page - 1) * page_size).limit(page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    tag_map = await tags_for_problems(db, [p.id for p in rows])
+    items = []
+    for problem in rows:
+        versions = await _problem_versions(db, problem.id)
+        items.append(
+            problem_detail(problem, tag_map.get(problem.id, []), versions, include_versions=False)
+        )
+    return Page(items=items, total=total, page=page, page_size=page_size)
+
+
+@router.post("/problems", response_model=AdminProblemDetail, status_code=status.HTTP_201_CREATED)
+async def admin_create_problem(
+    request: Request, body: CreateProblemRequest, db: DbSession, user: AdminUser
+) -> AdminProblemDetail:
+    problem = await create_problem(
+        db, body=body, actor_id=user.id, request_id=getattr(request.state, "request_id", None)
+    )
+    await db.commit()
+    return await _admin_detail(db, problem, include_versions=True)
+
+
+@router.get("/problems/{problem_id}", response_model=AdminProblemDetail)
+async def admin_get_problem(problem_id: str, db: DbSession) -> AdminProblemDetail:
+    problem = await _get_problem(db, problem_id)
+    return await _admin_detail(db, problem, include_versions=True)
+
+
+@router.patch("/problems/{problem_id}", response_model=AdminProblemDetail)
+async def admin_patch_problem(
+    request: Request,
+    problem_id: str,
+    body: UpdateProblemRequest,
+    db: DbSession,
+    user: AdminUser,
+) -> AdminProblemDetail:
+    problem = await _get_problem(db, problem_id)
+    await patch_problem(
+        db,
+        problem=problem,
+        body=body,
+        actor_id=user.id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    return await _admin_detail(db, problem, include_versions=True)
+
+
+@router.delete("/problems/{problem_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def admin_archive_problem(
+    request: Request, problem_id: str, db: DbSession, user: AdminUser
+) -> Response:
+    problem = await _get_problem(db, problem_id)
+    await archive_problem(
+        db,
+        problem=problem,
+        actor_id=user.id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/problems/{problem_id}/versions",
+    response_model=AdminVersionDetail,
+    status_code=status.HTTP_201_CREATED,
+)
+async def admin_create_version(
+    request: Request,
+    problem_id: str,
+    body: CreateVersionRequest,
+    db: DbSession,
+    user: AdminUser,
+) -> AdminVersionDetail:
+    problem = await _get_problem(db, problem_id)
+    version = await create_version(
+        db,
+        problem=problem,
+        body=body,
+        actor_id=user.id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    return version_detail(version, problem.published_version_id)
+
+
+@router.get("/problems/{problem_id}/versions", response_model=VersionListResponse)
+async def admin_list_versions(problem_id: str, db: DbSession) -> VersionListResponse:
+    problem = await _get_problem(db, problem_id)
+    versions = await _problem_versions(db, problem.id)
+    current = problem.published_version_id
+    return VersionListResponse(items=[version_summary(v, current) for v in versions])
+
+
+@router.get("/versions/{version_id}", response_model=AdminVersionDetail)
+async def admin_get_version(version_id: str, db: DbSession) -> AdminVersionDetail:
+    version = await _get_version(db, version_id)
+    problem = await db.get(Problem, version.problem_id)
+    assert problem is not None
+    return version_detail(version, problem.published_version_id)
+
+
+@router.patch("/versions/{version_id}", response_model=AdminVersionDetail)
+async def admin_patch_version(
+    request: Request,
+    version_id: str,
+    body: UpdateVersionRequest,
+    db: DbSession,
+    user: AdminUser,
+) -> AdminVersionDetail:
+    version = await _get_version(db, version_id)
+    await patch_version(
+        db,
+        version=version,
+        body=body,
+        actor_id=user.id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    problem = await db.get(Problem, version.problem_id)
+    assert problem is not None
+    return version_detail(version, problem.published_version_id)
+
+
+@router.post("/versions/{version_id}/publish", response_model=AdminVersionDetail)
+async def admin_publish_version(
+    request: Request, version_id: str, db: DbSession, user: AdminUser
+) -> AdminVersionDetail:
+    version = await _get_version(db, version_id)
+    await publish_version(
+        db,
+        version=version,
+        actor_id=user.id,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await db.commit()
+    problem = await db.get(Problem, version.problem_id)
+    assert problem is not None
+    return version_detail(version, problem.published_version_id)
+
+
+@router.post(
+    "/problems/{problem_id}/test-suites",
+    response_model=TestSuiteUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def admin_upload_test_suite(
+    request: Request,
+    problem_id: str,
+    db: DbSession,
+    user: AdminUser,
+    file: Annotated[UploadFile, File()],
+) -> TestSuiteUploadResponse:
+    problem = await _get_problem(db, problem_id)
+    limits = PackageLimits.from_settings()
+    zip_path = storage.tmp_dir() / f"upload_{uuid4().hex}.zip"
+    extract_dir = storage.tmp_dir() / f"extract_{uuid4().hex}"
+    try:
+        written = 0
+        try:
+            with zip_path.open("wb") as fh:
+                while chunk := await file.read(_UPLOAD_CHUNK):
+                    written += len(chunk)
+                    if written > limits.zip_max_bytes:
+                        raise PackageError(
+                            "UPLOAD_TOO_LARGE",
+                            "数据包体积超出限制",
+                            413,
+                            [{"code": "UPLOAD_TOO_LARGE", "message": "ZIP 超过大小上限"}],
+                        )
+                    fh.write(chunk)
+        finally:
+            await file.close()
+
+        outcome = validate_package(zip_path, extract_dir, limits)
+        storage_key = storage.atomic_publish(extract_dir, outcome["content_hash"])
+
+        suite = TestSuite(
+            content_hash=outcome["content_hash"],
+            storage_key=storage_key,
+            manifest=outcome["manifest"],
+            case_count=outcome["report"]["case_count"],
+            file_count=outcome["report"]["file_count"],
+            total_bytes=outcome["report"]["total_bytes"],
+            created_by=user.id,
+        )
+        db.add(suite)
+        await db.flush()
+        for row in outcome["cases"]:
+            db.add(TestCase(test_suite_id=suite.id, **row))
+        await audit.record(
+            db,
+            actor_id=user.id,
+            action="test_suite.upload",
+            object_type="test_suite",
+            object_id=suite.id,
+            summary=(
+                f"题目 {problem.slug} 上传数据包：{suite.case_count} 测试点 / "
+                f"{suite.file_count} 文件 / {suite.total_bytes} 字节"
+            ),
+            request_id=getattr(request.state, "request_id", None),
+        )
+        # DB 失败时 content 目录已落位：由宽限期 GC 回收（§6.1 孤立文件）
+        await db.commit()
+        return TestSuiteUploadResponse(
+            test_suite_id=suite.id,
+            report=ValidationReport.model_validate(outcome["report"]),
+        )
+    except PackageError as exc:
+        raise AppError(exc.top_code, exc.message, exc.status_code, {"errors": exc.errors}) from exc
+    finally:
+        zip_path.unlink(missing_ok=True)
+        shutil.rmtree(extract_dir, ignore_errors=True)
+
+
+@router.get("/test-suites/{suite_id}", response_model=ValidationReport)
+async def admin_get_test_suite(suite_id: str, db: DbSession) -> ValidationReport:
+    suite = await db.get(TestSuite, _parse_id(suite_id))
+    if suite is None:
+        raise AppError("NOT_FOUND", "测试集不存在", 404)
+    return ValidationReport(
+        ok=True,
+        case_count=suite.case_count,
+        file_count=suite.file_count,
+        total_bytes=suite.total_bytes,
+        content_hash=suite.content_hash,
+        manifest={"format_version": suite.manifest.get("format_version", 1)},
+        errors=[],
+        warnings=[],
+    )
+
+
+__all__ = ["router"]

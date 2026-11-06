@@ -1,0 +1,196 @@
+"""题库/版本/数据包 DTO（API_CONTRACT §4、§10）。"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import BigId, UTCDateTime
+
+Difficulty = Literal["easy", "medium", "hard"]
+Visibility = Literal["private", "public"]
+ProblemStatus = Literal["draft", "published", "archived"]
+Checker = Literal["tokens", "exact"]
+VersionStatus = Literal["draft", "published"]
+LanguageKey = Literal["cpp17", "python3"]
+
+#: V1 固定语言（display_name；`GET /languages` 按契约 §11 留待 P3 追加实值）
+LANGUAGE_LABELS: dict[str, str] = {"cpp17": "C++17", "python3": "Python 3"}
+
+
+class Tag(BaseModel):
+    id: BigId
+    name: str
+
+
+class Sample(BaseModel):
+    ordinal: int
+    input: str
+    output: str
+    explanation: str | None = None
+
+
+class SampleInput(BaseModel):
+    """写入侧样例：ordinal 由服务端按数组序 1..n 赋值。"""
+
+    input: str
+    output: str
+    explanation: str | None = None
+
+
+class Limits(BaseModel):
+    cpu_ms: int = Field(default=1000, ge=1)
+    wall_ms: int = Field(default=3000, ge=1)
+    memory_bytes: int = Field(default=268435456, ge=1)
+    output_bytes: int = Field(default=4194304, ge=1)
+
+
+class VersionRef(BaseModel):
+    id: BigId
+    version_no: int
+    published_at: UTCDateTime
+
+
+class ContextInfo(BaseModel):
+    contest_id: BigId | None = None
+    label: str | None = None
+
+
+class ProblemListItem(BaseModel):
+    id: BigId
+    slug: str
+    title: str
+    difficulty: Difficulty
+    tags: list[Tag]
+    # P2 恒为 0：真实口径由 P3 提交/评测落地、P4 榜单统计接入
+    accepted_count: int = 0
+    submission_count: int = 0
+
+
+class ProblemDetail(BaseModel):
+    id: BigId
+    slug: str
+    title: str
+    difficulty: Difficulty
+    tags: list[Tag]
+    statement_md: str
+    input_spec_md: str
+    output_spec_md: str
+    hint_md: str | None
+    samples: list[Sample]
+    limits: Limits
+    checker: Checker
+    allowed_languages: list[str]
+    version: VersionRef
+    visibility: Visibility
+    status: ProblemStatus
+    context: ContextInfo
+
+
+class ReportError(BaseModel):
+    code: str
+    message: str
+    path: str | None = None
+
+
+class ValidationReport(BaseModel):
+    ok: bool
+    case_count: int
+    file_count: int
+    total_bytes: int
+    content_hash: str
+    manifest: dict | None = None
+    errors: list[ReportError]
+    warnings: list[ReportError]
+
+
+class AdminVersionSummary(BaseModel):
+    id: BigId
+    version_no: int
+    status: VersionStatus
+    published_at: UTCDateTime | None = None
+    test_suite_id: BigId | None = None
+    change_note: str | None = None
+    is_current: bool
+
+
+class AdminVersionDetail(BaseModel):
+    id: BigId
+    problem_id: BigId
+    version_no: int
+    status: VersionStatus
+    statement_md: str
+    input_spec_md: str
+    output_spec_md: str
+    hint_md: str | None
+    samples: list[Sample]
+    limits: Limits
+    checker: Checker
+    allowed_languages: list[str]
+    test_suite_id: BigId | None = None
+    change_note: str | None = None
+    is_current: bool
+    created_at: UTCDateTime
+    published_at: UTCDateTime | None = None
+
+
+class AdminProblemDetail(BaseModel):
+    id: BigId
+    slug: str
+    title: str
+    difficulty: Difficulty
+    visibility: Visibility
+    status: ProblemStatus
+    tags: list[Tag]
+    published_version: AdminVersionSummary | None = None
+    draft_version: AdminVersionSummary | None = None
+    versions_count: int
+    versions: list[AdminVersionSummary] = Field(default_factory=list)
+    created_at: UTCDateTime
+
+
+class CreateProblemRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    difficulty: Difficulty = "easy"
+    visibility: Visibility = "private"
+    tags: list[str] = Field(default_factory=list, max_length=8)
+
+
+class UpdateProblemRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    slug: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    difficulty: Difficulty | None = None
+    visibility: Visibility | None = None
+    tags: list[str] | None = Field(default=None, max_length=8)
+
+
+class CreateVersionRequest(BaseModel):
+    change_note: str | None = Field(default=None, max_length=200)
+
+
+class UpdateVersionRequest(BaseModel):
+    statement_md: str | None = None
+    input_spec_md: str | None = None
+    output_spec_md: str | None = None
+    hint_md: str | None = None
+    samples: list[SampleInput] | None = None
+    limits: Limits | None = None
+    checker: Checker | None = None
+    allowed_languages: list[str] | None = None
+    test_suite_id: int | None = None
+    change_note: str | None = Field(default=None, max_length=200)
+
+
+class TagListResponse(BaseModel):
+    items: list[Tag]
+
+
+class VersionListResponse(BaseModel):
+    items: list[AdminVersionSummary]
+
+
+class TestSuiteUploadResponse(BaseModel):
+    test_suite_id: BigId
+    report: ValidationReport

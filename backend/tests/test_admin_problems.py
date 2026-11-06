@@ -1,0 +1,506 @@
+"""管理端题库接口：越权 404、建题/版本/发布/归档、数据包上传、审计与清洗。"""
+
+from __future__ import annotations
+
+import os
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy import func, select
+
+from app import storage
+from app.core.db import session_scope
+from app.models.problem import AuditLog, Problem
+from app.models.problem import TestSuite as SuiteModel
+from tests.conftest import ORIGIN, get_csrf, login, register, write
+from tests.test_admin_accounts import make_admin
+from tests.test_package_validation import BASE_MANIFEST, build_zip, package
+
+ADMIN_PASSWORD = "admin-password-1"
+STATEMENT = "## 题目描述\n\n给定两个整数 A 和 B，输出 A+B。"
+
+ADMIN_ROUTES = [
+    ("GET", "/api/v1/admin/problems", {}),
+    ("POST", "/api/v1/admin/problems", {"json": {"title": "t", "slug": "route-t"}}),
+    ("GET", "/api/v1/admin/problems/1", {}),
+    ("PATCH", "/api/v1/admin/problems/1", {"json": {"title": "t"}}),
+    ("DELETE", "/api/v1/admin/problems/1", {}),
+    ("POST", "/api/v1/admin/problems/1/versions", {"json": {}}),
+    ("GET", "/api/v1/admin/problems/1/versions", {}),
+    ("GET", "/api/v1/admin/versions/1", {}),
+    ("PATCH", "/api/v1/admin/versions/1", {"json": {"statement_md": "x"}}),
+    ("POST", "/api/v1/admin/versions/1/publish", {}),
+    ("GET", "/api/v1/admin/test-suites/1", {}),
+]
+
+
+@pytest_asyncio.fixture
+async def admin(app):
+    await make_admin()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as c:
+        r = await login(c, "root", ADMIN_PASSWORD)
+        assert r.status_code == 200, r.text
+        yield c
+
+
+async def create_problem(
+    admin: httpx.AsyncClient,
+    *,
+    slug: str,
+    title: str = "A+B 问题",
+    difficulty: str = "easy",
+    visibility: str = "public",
+    tags: list[str] | None = None,
+) -> dict:
+    payload = {
+        "title": title,
+        "slug": slug,
+        "difficulty": difficulty,
+        "visibility": visibility,
+        "tags": tags or [],
+    }
+    r = await write(admin, "POST", "/api/v1/admin/problems", json=payload)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def upload_suite(admin: httpx.AsyncClient, problem_id: str) -> dict:
+    r = await write(
+        admin,
+        "POST",
+        f"/api/v1/admin/problems/{problem_id}/test-suites",
+        files={"file": ("pkg.zip", package(), "application/zip")},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def publish_flow(admin: httpx.AsyncClient, *, slug: str, **kwargs) -> tuple[str, str, str]:
+    """建题 -> 上传数据包 -> 编辑草稿 -> 发布，返回 (problem_id, version_id, suite_id)。"""
+    detail = await create_problem(admin, slug=slug, **kwargs)
+    problem_id = detail["id"]
+    version_id = detail["versions"][0]["id"]
+    uploaded = await upload_suite(admin, problem_id)
+    r = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/versions/{version_id}",
+        json={
+            "statement_md": STATEMENT,
+            "test_suite_id": int(uploaded["test_suite_id"]),
+        },
+    )
+    assert r.status_code == 200, r.text
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert r.status_code == 200, r.text
+    return problem_id, version_id, uploaded["test_suite_id"]
+
+
+async def audit_actions() -> list[str]:
+    async with session_scope() as db:
+        rows = (await db.execute(select(AuditLog.action))).scalars().all()
+    return list(rows)
+
+
+# ---------- 越权与 CSRF ----------
+
+
+@pytest.mark.parametrize("method,url,kwargs", ADMIN_ROUTES)
+async def test_admin_problem_routes_hidden_from_non_admins(
+    client: httpx.AsyncClient, method: str, url: str, kwargs: dict
+):
+    # 匿名
+    r = await write(client, method, url, **kwargs)
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND", r.text
+    # 普通用户（统一 404，不是 403）
+    await register(client, "normal-user")
+    r = await write(client, method, url, **kwargs)
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND", r.text
+
+
+async def test_upload_route_hidden_from_non_admins(client: httpx.AsyncClient):
+    files = {"file": ("pkg.zip", package(), "application/zip")}
+    r = await write(client, "POST", "/api/v1/admin/problems/1/test-suites", files=files)
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND", r.text
+    await register(client, "uploader")
+    r = await write(client, "POST", "/api/v1/admin/problems/1/test-suites", files=files)
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND", r.text
+
+
+async def test_admin_write_requires_origin_and_csrf(admin: httpx.AsyncClient):
+    body = {"title": "t", "slug": "csrf-case"}
+    # 缺 Origin -> 403 ORIGIN_NOT_ALLOWED
+    r = await admin.post("/api/v1/admin/problems", json=body)
+    assert r.status_code == 403 and r.json()["code"] == "ORIGIN_NOT_ALLOWED"
+    # 有 Origin 缺 CSRF 头 -> 403 CSRF_TOKEN_MISSING
+    r = await admin.post("/api/v1/admin/problems", json=body, headers={"Origin": ORIGIN})
+    assert r.status_code == 403 and r.json()["code"] == "CSRF_TOKEN_MISSING"
+    # 错误 CSRF 令牌 -> 403 CSRF_TOKEN_INVALID
+    r = await admin.post(
+        "/api/v1/admin/problems",
+        json=body,
+        headers={"Origin": ORIGIN, "X-CSRF-Token": "wrong-token"},
+    )
+    assert r.status_code == 403 and r.json()["code"] == "CSRF_TOKEN_INVALID"
+    # 确认未产生任何写入
+    async with session_scope() as db:
+        count = (await db.execute(select(func.count()).select_from(Problem))).scalar_one()
+        assert count == 0
+
+
+# ---------- 建题 ----------
+
+
+async def test_create_problem_shape_tags_and_audit(admin: httpx.AsyncClient):
+    detail = await create_problem(admin, slug="hello-world", tags=["入门", " 入门 ", "模拟"])
+    assert isinstance(detail["id"], str)
+    assert detail["status"] == "draft"
+    assert detail["visibility"] == "public"
+    assert detail["versions_count"] == 1
+    assert len(detail["versions"]) == 1
+    v = detail["versions"][0]
+    assert v["version_no"] == 1 and v["status"] == "draft" and v["is_current"] is False
+    assert detail["published_version"] is None
+    assert detail["draft_version"]["id"] == v["id"]
+    assert detail["created_at"].endswith("Z")
+    # casefold 去重后两个标签
+    assert [t["name"] for t in detail["tags"]] == ["入门", "模拟"]
+    # 标签全局复用
+    other = await create_problem(admin, slug="second-problem", tags=["入门"])
+    assert other["tags"][0]["id"] == detail["tags"][0]["id"]
+    # 审计
+    assert "problem.create" in await audit_actions()
+
+
+async def test_slug_conflict_422(admin: httpx.AsyncClient):
+    await create_problem(admin, slug="dup-slug")
+    r = await write(
+        admin,
+        "POST",
+        "/api/v1/admin/problems",
+        json={"title": "again", "slug": "dup-slug"},
+    )
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+    fields = r.json()["details"]["fields"]
+    assert fields[0]["field"] == "slug"
+    # 非法 slug 格式 -> 422（DTO 层）
+    r = await write(
+        admin,
+        "POST",
+        "/api/v1/admin/problems",
+        json={"title": "bad", "slug": "Bad_Slug"},
+    )
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_draft_version_conflict(admin: httpx.AsyncClient):
+    detail = await create_problem(admin, slug="draft-conflict")
+    r = await write(
+        admin,
+        "POST",
+        f"/api/v1/admin/problems/{detail['id']}/versions",
+        json={"change_note": "再建一个"},
+    )
+    assert r.status_code == 409 and r.json()["code"] == "DRAFT_ALREADY_EXISTS"
+
+
+# ---------- 发布校验 ----------
+
+
+async def test_publish_validation_errors(admin: httpx.AsyncClient):
+    detail = await create_problem(admin, slug="check-me")
+    version_id = detail["versions"][0]["id"]
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+    errors = r.json()["details"]["errors"]
+    assert {e["code"] for e in errors} == {"STATEMENT_EMPTY", "TEST_SUITE_REQUIRED"}
+    assert {e["path"] for e in errors} == {"statement_md", "test_suite_id"}
+
+    r = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/versions/{version_id}",
+        json={
+            "statement_md": STATEMENT,
+            "allowed_languages": ["rust"],
+            "limits": {"cpu_ms": 10},
+        },
+    )
+    assert r.status_code == 200, r.text
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert r.status_code == 422
+    errors = r.json()["details"]["errors"]
+    assert {e["code"] for e in errors} == {
+        "TEST_SUITE_REQUIRED",
+        "LANGUAGE_UNAVAILABLE",
+        "LIMIT_OUT_OF_RANGE",
+    }
+    limit_err = next(e for e in errors if e["code"] == "LIMIT_OUT_OF_RANGE")
+    assert limit_err["path"] == "limits.cpu_ms"
+    # 状态未被破坏
+    r = await admin.get(f"/api/v1/admin/versions/{version_id}")
+    assert r.json()["status"] == "draft"
+
+
+# ---------- 真实闭环 ----------
+
+
+async def test_full_flow_publish_clone_immutability_archive(
+    admin: httpx.AsyncClient, client: httpx.AsyncClient
+):
+    problem_id, version_id, _ = await publish_flow(admin, slug="a-plus-b", tags=["入门"])
+
+    # 管理详情：已发布、当前版本
+    r = await admin.get(f"/api/v1/admin/problems/{problem_id}")
+    d = r.json()
+    assert d["status"] == "published"
+    assert d["published_version"]["id"] == version_id
+    assert d["published_version"]["is_current"] is True
+    assert d["versions_count"] == 1 and len(d["versions"]) == 1
+
+    # 公开可见
+    r = await client.get("/api/v1/problems/a-plus-b")
+    assert r.status_code == 200, r.text
+    assert r.json()["version"]["id"] == version_id
+
+    # 发布后不可变
+    r = await write(
+        admin, "PATCH", f"/api/v1/admin/versions/{version_id}", json={"statement_md": "改"}
+    )
+    assert r.status_code == 409 and r.json()["code"] == "VERSION_NOT_DRAFT"
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert r.status_code == 409 and r.json()["code"] == "VERSION_NOT_DRAFT"
+
+    # 新草稿克隆已发布版本（题面与测试集绑定一并克隆）
+    r = await write(
+        admin,
+        "POST",
+        f"/api/v1/admin/problems/{problem_id}/versions",
+        json={"change_note": "修订"},
+    )
+    assert r.status_code == 201, r.text
+    v2 = r.json()
+    assert v2["version_no"] == 2 and v2["status"] == "draft"
+    assert v2["statement_md"] == STATEMENT
+    assert v2["test_suite_id"] is not None
+    r = await write(admin, "POST", f"/api/v1/admin/problems/{problem_id}/versions", json={})
+    assert r.status_code == 409 and r.json()["code"] == "DRAFT_ALREADY_EXISTS"
+
+    # 发布 v2 -> 成为当前版本
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{v2['id']}/publish")
+    assert r.status_code == 200 and r.json()["is_current"] is True
+    r = await client.get("/api/v1/problems/a-plus-b")
+    assert r.json()["version"]["version_no"] == 2
+
+    # 版本列表
+    r = await admin.get(f"/api/v1/admin/problems/{problem_id}/versions")
+    items = r.json()["items"]
+    assert [i["version_no"] for i in items] == [1, 2]
+    assert items[0]["is_current"] is False and items[1]["is_current"] is True
+
+    # 归档（幂等），公开入口消失
+    r = await write(admin, "DELETE", f"/api/v1/admin/problems/{problem_id}")
+    assert r.status_code == 204
+    r = await write(admin, "DELETE", f"/api/v1/admin/problems/{problem_id}")
+    assert r.status_code == 204
+    r = await admin.get(f"/api/v1/admin/problems/{problem_id}")
+    assert r.json()["status"] == "archived"
+    r = await client.get("/api/v1/problems/a-plus-b")
+    assert r.status_code == 404 and r.json()["code"] == "PROBLEM_NOT_PUBLISHED"
+    r = await client.get("/api/v1/problems")
+    assert all(item["slug"] != "a-plus-b" for item in r.json()["items"])
+
+    actions = await audit_actions()
+    for action in (
+        "problem.create",
+        "test_suite.upload",
+        "version.update",
+        "version.publish",
+        "version.create",
+        "problem.archive",
+    ):
+        assert action in actions, action
+
+
+# ---------- 数据包上传 ----------
+
+
+async def test_upload_valid_suite_and_report(admin: httpx.AsyncClient):
+    detail = await create_problem(admin, slug="upload-case")
+    uploaded = await upload_suite(admin, detail["id"])
+    report = uploaded["report"]
+    assert report["ok"] is True
+    assert report["case_count"] == 2 and report["file_count"] == 4
+    assert report["total_bytes"] > 0
+    assert report["content_hash"].startswith("sha256:")
+    assert report["errors"] == [] and report["warnings"] == []
+    assert report["manifest"] == {"format_version": 1}
+
+    r = await admin.get(f"/api/v1/admin/test-suites/{uploaded['test_suite_id']}")
+    assert r.status_code == 200
+    fetched = r.json()
+    assert fetched["case_count"] == 2
+    assert fetched["content_hash"] == report["content_hash"]
+    assert "test_suite.upload" in await audit_actions()
+
+
+async def test_upload_invalid_package_leaves_no_residue(admin: httpx.AsyncClient):
+    detail = await create_problem(admin, slug="bad-upload")
+    url = f"/api/v1/admin/problems/{detail['id']}/test-suites"
+
+    # manifest 缺失
+    bad = build_zip({"tests/001.in": b"1 2\n"})
+    r = await write(admin, "POST", url, files={"file": ("bad.zip", bad, "application/zip")})
+    assert r.status_code == 422 and r.json()["code"] == "TEST_SUITE_INVALID"
+    assert r.json()["details"]["errors"][0]["code"] == "MANIFEST_NOT_FOUND"
+
+    # 非 ZIP
+    r = await write(admin, "POST", url, files={"file": ("x.zip", b"not-a-zip", "application/zip")})
+    assert r.status_code == 422 and r.json()["code"] == "TEST_SUITE_INVALID"
+    assert r.json()["details"]["errors"][0]["code"] == "SCHEMA_VIOLATION"
+
+    # 临时文件无残留、无测试集行
+    leftovers = [
+        p.name for p in storage.tmp_dir().iterdir() if p.name.startswith(("upload_", "extract_"))
+    ]
+    assert leftovers == []
+    async with session_scope() as db:
+        count = (await db.execute(select(func.count()).select_from(SuiteModel))).scalar_one()
+    assert count == 0
+
+    # 题目不存在 -> 404
+    r = await write(
+        admin,
+        "POST",
+        "/api/v1/admin/problems/999999/test-suites",
+        files={"file": ("p.zip", package(), "application/zip")},
+    )
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND"
+
+
+async def test_orphan_content_after_commit_failure_reclaimed_by_gc(
+    admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    detail = await create_problem(admin, slug="orphan-case")
+    url = f"/api/v1/admin/problems/{detail['id']}/test-suites"
+    headers = await get_csrf(admin)
+    content_root = storage.root_dir() / "content"
+    before = set(content_root.iterdir()) if content_root.is_dir() else set()
+    # manifest 名唯一 -> 内容指纹唯一，避免复用其它用例已落位的内容目录
+    payload = package(manifest={**BASE_MANIFEST, "name": f"orphan-{uuid4().hex}"})
+
+    async def boom(self):
+        raise RuntimeError("commit boom")
+
+    monkeypatch.setattr(AsyncSession, "commit", boom)
+    try:
+        r = await admin.post(
+            url,
+            headers=headers,
+            files={"file": ("pkg.zip", payload, "application/zip")},
+        )
+    except RuntimeError:
+        pass  # 异常穿透 ASGI（raise_app_exceptions）
+    else:
+        assert r.status_code == 500
+    finally:
+        monkeypatch.undo()
+
+    # DB 事务未提交：无测试集行；内容目录已落位（孤儿）
+    async with session_scope() as db:
+        count = (await db.execute(select(func.count()).select_from(SuiteModel))).scalar_one()
+    assert count == 0
+    after = set(content_root.iterdir()) if content_root.is_dir() else set()
+    new_dirs = after - before
+    assert len(new_dirs) == 1
+    # 临时上传文件已清理
+    leftovers = [
+        p.name for p in storage.tmp_dir().iterdir() if p.name.startswith(("upload_", "extract_"))
+    ]
+    assert leftovers == []
+
+    # 宽限期 GC 回收孤儿内容目录
+    target = new_dirs.pop()
+    old = os.stat(target).st_mtime - 72 * 3600
+    os.utime(target, (old, old))
+    async with session_scope() as db:
+        counts = await storage.gc_test_data(db, grace_hours=24)
+    assert counts["content_removed"] >= 1
+    assert not target.exists()
+
+
+# ---------- 列表与过滤 ----------
+
+
+async def test_admin_list_filters_pagination_and_validation(admin: httpx.AsyncClient):
+    await publish_flow(admin, slug="alpha", title="Alpha 题")
+    await create_problem(admin, slug="beta", title="Beta 题", visibility="private")
+
+    r = await admin.get("/api/v1/admin/problems")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["page"] == 1 and data["page_size"] == 20 and data["total"] == 2
+    # 列表项不含完整版本列表
+    assert all(item["versions"] == [] for item in data["items"])
+    assert all(item["versions_count"] >= 1 for item in data["items"])
+
+    r = await admin.get("/api/v1/admin/problems", params={"q": "alpha"})
+    assert [i["slug"] for i in r.json()["items"]] == ["alpha"]
+    r = await admin.get("/api/v1/admin/problems", params={"status": "published"})
+    assert [i["slug"] for i in r.json()["items"]] == ["alpha"]
+    r = await admin.get("/api/v1/admin/problems", params={"status": "draft"})
+    assert [i["slug"] for i in r.json()["items"]] == ["beta"]
+    r = await admin.get("/api/v1/admin/problems", params={"visibility": "private"})
+    assert [i["slug"] for i in r.json()["items"]] == ["beta"]
+    r = await admin.get("/api/v1/admin/problems", params={"q": "不存在"})
+    assert r.json()["total"] == 0 and r.json()["items"] == []
+    # 分页
+    r = await admin.get("/api/v1/admin/problems", params={"page_size": 1, "page": 2})
+    assert len(r.json()["items"]) == 1 and r.json()["total"] == 2
+    # 参数校验
+    r = await admin.get("/api/v1/admin/problems", params={"page_size": 101})
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+    r = await admin.get("/api/v1/admin/problems", params={"page": 0})
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_bad_ids_return_404(admin: httpx.AsyncClient):
+    for bad in ("abc", "0", "-3"):
+        r = await admin.get(f"/api/v1/admin/problems/{bad}")
+        assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND", bad
+    r = await write(admin, "POST", "/api/v1/admin/versions/abc/publish")
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND"
+    r = await admin.get("/api/v1/admin/test-suites/999999")
+    assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND"
+
+
+# ---------- Markdown 写入清洗 ----------
+
+
+async def test_markdown_sanitized_on_patch(admin: httpx.AsyncClient):
+    detail = await create_problem(admin, slug="xss-problem")
+    version_id = detail["versions"][0]["id"]
+    payload = (
+        "<script>alert(1)</script>\n\n"
+        "[点我](javascript:alert(2))\n\n"
+        "<img src=x onerror=alert(3)>\n\n"
+        "**保留加粗**"
+    )
+    r = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/versions/{version_id}",
+        json={"statement_md": payload},
+    )
+    assert r.status_code == 200, r.text
+    statement = r.json()["statement_md"]
+    assert "<script" not in statement
+    assert "onerror" not in statement
+    assert "javascript:" not in statement
+    assert "**保留加粗**" in statement

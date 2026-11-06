@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P1 完成并通过 A1R 验收；针对 27630ae 的小修——initPromise 释放、clock_timestamp 校验、两份回归测试——已完成并复跑完整检查，P2 待开始）。
+最后更新：2026-11-06（P2 题库与后台完成并通过 A2 验收：建题→上传数据包→发布→公开浏览真实闭环；后端 112 passed，前端 6 passed，浏览器走查 12/12 PASS）。
 
 ## 当前进度
 
@@ -10,16 +10,16 @@
 | --- | --- | --- |
 | P0 规格定稿 | ✅ 完成（2026-11-06） | A0 |
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
-| P2 题库与后台 | 🟡 待开始 | A2 |
+| P2 题库与后台 | ✅ 完成（2026-11-06） | A2（14 项已逐项回填） |
 | P3 真实判题闭环 | ⬜ 未开始 | A3、A4 |
 | P4 刷题体验与练习榜 | ⬜ 未开始 | A5 |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P2 待开始**。P0（含修订轮）与 P1（含 A1R 修订轮）均已完成，可回退提交已保留。执行入口：P2 用 `AI_EXECUTION_PROMPTS.md` 第 4 节。
+当前阶段为 **P3 待开始**。P0、P1（含 A1R 修订轮）与 P2 均已完成，可回退提交已保留。执行入口：P3 用 `AI_EXECUTION_PROMPTS.md` 第 5 节。
 
-仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/compose.dev.yml`、`docs/openapi.json`；P1 阶段已保留可回退提交。
+仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`nginx/oj.conf`）、`docs/openapi.json`；P1、P2 阶段均已保留可回退提交。
 
 ## P0 交付物
 
@@ -329,15 +329,107 @@ python 走查脚本（Playwright headless）                          # 12/12 PA
 
 ### 下一步
 
-**P2 待开始**：按 `docs/AI_EXECUTION_PROMPTS.md` 第 4 节 P2 Prompt 执行题库与后台（见下节）。
+**P3 待开始**：按 `docs/AI_EXECUTION_PROMPTS.md` 第 5 节执行真实判题闭环（go-judge 镜像、提交/评测/Worker、结果状态机与 A3/A4 验收）。
 
-## 后续 P2 输入
+## P2 交付与实际验证（2026-11-06，实测）
 
-按 `docs/AI_EXECUTION_PROMPTS.md` 第 4 节 P2 Prompt 执行题库与后台：
+### 交付物
 
-1. 题目/标签/难度模型与迁移，题目版本（草稿/发布/归档）与不可变版本语义。
-2. 管理端题目 CRUD（§10.1/§10.2 前置：管理路由非管理员 404、CSRF、422 校验信封）。
-3. 测试包 manifest format_version=1 校验（§13：JSON Schema + 错误定位 `details.errors`）。
-4. 公开题目列表/详情按可见性过滤（`PROBLEM_NOT_PUBLISHED` 404 语义）。
-5. 前端题目浏览与管理界面骨架；导出 OpenAPI 并 `pnpm gen:api` 回填类型。
-6. 验证 A2 清单，更新本文并保留可回退提交。
+| 交付项 | 位置 |
+| --- | --- |
+| 数据模型与迁移 | `backend/app/models/problem.py`（Tag/Problem/ProblemTag/ProblemVersion/TestSuite/TestCase/AuditLog）、`backend/migrations/versions/0002_problems_test_data.py`（7 表 + 循环 FK `use_alter` + 索引 + 完整 downgrade） |
+| 私有存储 | `backend/app/storage/__init__.py`：路径防穿越、`atomic_publish`（同内容去重 + 跨设备暂存改名）、`read_test_file`（Worker 只读、单文件上限）、`gc_test_data`（tmp/无引用套件/无引用内容目录，dry-run 支持） |
+| 数据包校验 | `backend/app/services/manifest_schema.py`（§13.2 Schema）、`test_package.py`（§13.4 全 15 码 + 流式解压 + 压缩率上限 + content_hash）、`markdown.py::clean_markdown`（bleach + 危险协议中和）、`audit.py` |
+| 业务服务 | `backend/app/services/problem_service.py`（建题/改题/版本克隆/草稿编辑/发布校验 errors[]/归档/标签 upsert/序列化） |
+| API | `backend/app/api/problems.py`（`GET /tags`、`GET /problems`、`GET /problems/{slug}`，公开口径统一 `PROBLEM_NOT_PUBLISHED` 404）、`backend/app/api/admin_problems.py`（§10.1 九路由 + 上传/查询套件） |
+| CLI | `backend/app/cli.py`：`seed-demo`（幂等真实链路）、`gc-test-data [--grace-hours] [--dry-run]` |
+| 前端 | `src/api/{problems,markdown}.ts`、`http.ts::apiUpload`、`views/ProblemsView.vue`、`ProblemDetailView.vue`、`views/admin/{AdminProblemsView,AdminProblemDetailView}.vue`、路由守卫与导航入口、`src/api/markdown.spec.ts` |
+| 部署 | `deploy/nginx/oj.conf`（仅 `/api/` 反代 + 前端静态路由回退；不含任何指向私有测试数据卷的 root/alias） |
+| 契约 | `docs/API_CONTRACT.md`：§13.4 增加第 15 行 `FILE_TYPE_INVALID`（目录项/设备文件等非普通条目）；§10 `AdminProblemDetail` 增加 `versions: AdminVersionSummary[]`（详情返回完整列表，列表接口项为空数组） |
+
+### 实际命令与结果
+
+```text
+wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -p fastapi-oj-test -f compose.test.yml up -d'
+                                                             # 专用测试栈 127.0.0.1:15432/16379
+cd backend && uv run alembic upgrade head                     # 业务库 0002_problems_test_data 应用成功
+uv run python -m app.cli seed-demo                            # 演示题目已发布：problem_id=1 version=v1 suite=1 cases=2
+uv run python -m app.cli seed-demo                            # 演示题目 a-plus-b 已是最新（v1，套件 1）——幂等
+uv run --frozen ruff check .                                  # All checks passed!
+uv run --frozen ruff format --check .                         # 55 files already formatted
+uv run mypy app                                               # Success: no issues found in 41 source files
+uv run python -u -m pytest -q                                 # 112 passed in 17.13s（P1 基线 46 + P2 新增 66）
+# OpenAPI 再导出：
+uv run python -c "from app.main import create_app; import json, pathlib; app=create_app(); pathlib.Path('../docs/openapi.json').write_text(json.dumps(app.openapi(), ensure_ascii=False, indent=2) + chr(10), encoding='utf-8')"
+cd frontend && pnpm gen:api                                   # schema.d.ts 同步（新增题目/版本/套件 DTO 与路由）
+pnpm test                                                     # 2 files / 6 tests passed（含 markdown XSS 4 项）
+pnpm type-check && pnpm build                                 # 通过（chunk 体积告警见已知问题）
+```
+
+### 浏览器真实闭环（Playwright headless，12/12 PASS）
+
+脚本 `%TEMP%\oj_p2_walkthrough.py`，截图 `%TEMP%\oj_p2_walk\`（12 张）；前置：dev 栈 5432/6379 + `uv run python -m app --port 8000` + `pnpm dev`（`http://localhost:5173`）+ 管理员 `walkadmin`。
+
+| # | 操作 | 预期 | 实际 |
+| --- | --- | --- | --- |
+| S1 | 管理员登录 | 登录成功、导航出现「管理」 | PASS |
+| S2 | 管理端新建公开题 | 进入详情并生成 v1 草稿 | PASS |
+| S3 | 编辑题面（含 `script`/`onerror`/`javascript:`）并保存草稿 | 保存成功、服务端清洗 | PASS |
+| S4 | 上传 A+B 数据包 | 报告 ok、2 测试点、4 文件 | PASS（自动绑定测试集） |
+| S5 | 点击发布 | 版本发布、题目状态已发布 | PASS |
+| S6 | 退出登录 | 导航回到匿名态 | PASS |
+| S7 | 匿名题库搜索 | 公开题目出现在列表 | PASS |
+| S8 | 匿名打开详情 + 复制样例 | 题面渲染；无 script/onerror/javascript:；剪贴板得到 `1 2` | PASS |
+| S9 | 匿名打开私有题 | 统一 404 错误态 | PASS |
+| S10 | 管理端查看已发布版本 | 版本只读、编辑器禁用 | PASS（`v1 编辑（已发布 · 只读）`） |
+| S11 | 归档题目 | 状态已归档、公开列表与详情均消失 | PASS |
+| S12 | 上传缺 manifest 的坏包 | 报告未通过并定位 `MANIFEST_NOT_FOUND` | PASS |
+
+### Nginx 私有数据不暴露（容器实测）
+
+`nginx:alpine` 加载 `deploy/nginx/oj.conf`，挂载 `frontend/dist` 为静态根；`curl` 结果（Windows → `127.0.0.1:18080`）：
+
+```text
+200  /
+200  /problems
+200  /problems/a-plus-b
+404  /../data/testdata/manifest.json        （curl --path-as-is）
+404  /static/../../etc/passwd               （curl --path-as-is）
+404  /%2e%2e/                               （curl --path-as-is）
+404  /etc/passwd
+```
+
+404 响应仅含 nginx 默认页（`server_tokens off`，无文件系统信息）。说明：不带 `--path-as-is` 时 curl 会在客户端把 `%2e%2e` 归一为 `/`，故验证命令必须带该参数。
+
+### 契约修订记录（2 条）
+
+1. **§13.4 新增第 15 行**：`ZIP 内目录项冒充普通文件、设备文件等非普通条目（符号链接除外，见 #9）| FILE_TYPE_INVALID | 422`。原因：原 14 项未覆盖目录项/设备文件，实现需要独立错误码区分「符号链接 #9」。
+2. **§10 `AdminProblemDetail` 增加 `versions: AdminVersionSummary[]`**：详情返回完整版本列表；列表接口每项为空数组（前端据此避免 N+1 查询）。
+
+### 可逆决策（P2）
+
+- slug 模式 `^[a-z0-9][a-z0-9-]{0,63}$`；manifest 文件名模式 `tests/(子目录/)*文件名`（段内 `[A-Za-z0-9][A-Za-z0-9_.-]*`）。
+- 标签按名 casefold upsert（全局标签池，无独立管理界面）。
+- 公开详情对「不存在/草稿/私有/归档」统一 `PROBLEM_NOT_PUBLISHED` 404，不泄露存在性。
+- `accepted_count/submission_count` P2 恒 0，P3/P4 接真实口径。
+- `/languages` 接口按契约 §11 留待 P3（前端语言标签用本地映射 `cpp17→C++17`、`python3→Python 3`）。
+- 上传限制默认值：ZIP 100 MiB、解压总量 512 MiB、单文件 16 MiB、2000 文件、500 测试点、压缩率上限 200（1 MiB 起步）、孤儿宽限期 24h。
+- `markdown-it@15` 自带类型，故未安装 `@types/markdown-it`（避免重复声明冲突）；vitest 的 DOM 环境新增 dev 依赖 `jsdom@31`。
+- 管理端上传成功后**立即**把测试集绑定到当前草稿（避免用户忘记保存导致发布校验失败）。
+- WSL 内存上限写入 `%USERPROFILE%\.wslconfig`（`memory=2GB`、`swap=1GB`）：本机物理内存紧张时 WSL VM 申请默认 50% 会报 `ERROR_NO_SYSTEM_RESOURCES`，容器随之 `Exited(0)`。
+
+### 已知问题（P2 新增）
+
+- 前端 `index` chunk 仍 ~874 KB（element-plus 全量引入 + markdown-it/DOMPurify），构建告警保留，[可逆] 后续按需拆包。
+- 浏览器走查控制台有 401/404/422 资源错误，均对应「匿名 me」「故意 404 详情」「坏包 422」的预期负向路径，无未捕获 JS 异常。
+- 开发库保留多轮走查产生的 `p2-walk-*`/`p2-private-*`/`p2-badpkg-*` 与 `debug-*` 草稿题（仅开发环境，不进入仓库）。
+
+## 后续 P3 输入
+
+按 `docs/AI_EXECUTION_PROMPTS.md` 第 5 节 P3 Prompt 执行真实判题闭环：
+
+1. 判题镜像（go-judge v1.14.0 + 固定 g++/Python，记录 digest）与 Worker 接入。
+2. 提交创建（事务内 submission + judge_run + outbox；幂等键 `(user_id, scope, idempotency_key)`）与 `effective_run_id`。
+3. go-judge 调用、结果映射、重试/attempt 语义、并发重判 409。
+4. 提交状态/结果 API 与前端提交页、Monaco 编辑器、`/languages` 接口（契约 §11）。
+5. 验证 A3/A4 清单，更新本文并保留可回退提交。

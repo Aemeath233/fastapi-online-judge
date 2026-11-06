@@ -38,6 +38,17 @@ class Settings(BaseSettings):
     # 密码规则
     password_min_length: int = 8
 
+    # 测试数据私有卷与上传限制（API_CONTRACT §10.2/§13；相对 backend 工作目录）
+    test_data_dir: str = "data/testdata"
+    upload_zip_max_bytes: int = 104857600  # ZIP 100 MiB
+    upload_total_max_bytes: int = 536870912  # 解压总量 512 MiB
+    upload_file_max_bytes: int = 16777216  # 单文件 16 MiB
+    upload_max_files: int = 2000
+    upload_max_cases: int = 500
+    upload_ratio_max: int = 200  # 压缩率上限（ZIP 炸弹）
+    upload_ratio_floor_bytes: int = 1048576  # 低于此实际字节不查压缩率
+    orphan_grace_hours: int = 24  # 孤立临时/内容目录宽限期
+
     log_level: str = "INFO"
     log_json: bool = False
 
