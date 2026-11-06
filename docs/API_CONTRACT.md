@@ -90,6 +90,7 @@
 | code | 状态 | 说明 |
 | --- | --- | --- |
 | `VALIDATION_ERROR` | 422 | 字段校验失败，`details.fields` 列出字段与原因 |
+| `BUDGET_EXCEEDED` | 422 | 发布前最坏运行预算超限，`details` 含 `worst_case_seconds`、`budget_seconds`、`case_count`、`language_key`、`wall_ms`；P3-R 追加 |
 | `AUTH_REQUIRED` | 401 | 匿名访问需要登录的资源 |
 | `SESSION_EXPIRED` | 401 | 会话过期或已撤销 |
 | `INVALID_CREDENTIALS` | 401 | 用户名或密码错误（不区分用户是否存在；**先校验密码，只有密码正确且账号禁用才返回 `ACCOUNT_DISABLED`**，避免用户枚举） |
@@ -664,8 +665,22 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | GET | `/admin/problems/{id}/versions` | 版本列表（`version_no, status, published_at, test_suite_id`） | 200 |
 | GET | `/admin/versions/{id}` | 草稿可编辑全文；已发布版本只读 | 200 |
 | PATCH | `/admin/versions/{id}` | 仅 `status=draft`，否则 409 `VERSION_NOT_DRAFT`；字段：版本级全部 | 200 |
-| POST | `/admin/versions/{id}/publish` | 校验：测试集完整、至少 1 测试点、语言可用、预算不超限；失败 422 `VALIDATION_ERROR`（`details.errors[]`） | 200 `AdminVersionDetail`（`published_at`，此后不可变） |
+| POST | `/admin/versions/{id}/publish` | 校验：测试集完整、至少 1 测试点、语言可用、最坏运行预算不超限；结构性失败 422 `VALIDATION_ERROR`（`details.errors[]`），预算超限 422 `BUDGET_EXCEEDED`（见下） | 200 `AdminVersionDetail`（`published_at`，此后不可变） |
 | DELETE | `/admin/problems/{id}` | 归档语义（`status=archived`），历史引用保留 | 204 |
+
+**发布前最坏运行预算（P3-R 追加，[定稿]）**：按题面允许语言的实际生效限制计算
+
+```text
+worst_case_seconds =
+    compile_wall_seconds
+  + case_count * max(per_case_wall_ms of allowed languages) / 1000
+  + overhead_seconds
+```
+
+- `compile_wall_seconds` 取 Worker 编译墙钟上限（默认 20s，每 attempt 编译一次）；`per_case_wall_ms` 为该语言在“版本 limits 未设置时回退到 language profile defaults”后的实际值；`overhead_seconds` 为请求/传输/调度余量（默认 5s）。
+- `case_count` 取绑定测试集的实际测试点数；允许语言集合为空或包含不可用语言时先由 `VALIDATION_ERROR` 拦截。
+- `worst_case_seconds > JUDGE_TOTAL_BUDGET_SECONDS`（默认 180s）时返回 422 `BUDGET_EXCEEDED`，管理员需下调 `limits.wall_ms`、减少测试点或受控提高该配置；不自动修改版本数据。
+- **已有发布题目**不做追溯校验：已发布版本保持只读可访问、历史提交与重判仍按原版本执行；新建草稿版本在下一次 publish 时按上述规则校验。若历史版本超出预算，重判可能以 SE 结束，需管理员评估后发布新版本或受控提高预算。
 
 状态转换：`draft → published`（publish 后禁止 PATCH，违者 409 `VERSION_NOT_DRAFT`）。题目 `status`：`draft → published → archived`，发布仅通过版本 publish 联动（首个版本发布时题目转 `published`）。
 

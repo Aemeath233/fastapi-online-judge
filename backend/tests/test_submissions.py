@@ -9,6 +9,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
 
 from app.core.db import session_factory, session_scope
 from app.judge import dispatcher, runner
@@ -529,6 +530,139 @@ async def _first_case(run_id: int) -> object:
         return case
 
 
+async def test_publish_after_lock_wait_uses_current_state(admin, alice, fake, monkeypatch):
+    """R1：发布锁等待期间 run 已完成，最终发布必须拒绝而非覆盖旧状态。"""
+    problem_id, _, _ = await publish_flow(admin, slug="p3-publish-recheck")
+    response = await submit(alice, problem_id)
+    sid = int(response.json()["submission_id"])
+    run_id = int(response.json()["current_run_id"])
+    token, _ = await runner.claim_run(run_id)  # type: ignore[misc]
+
+    async def concurrent_finish() -> None:
+        async with session_scope() as db:
+            await db.execute(
+                text(
+                    "UPDATE judge_runs SET state='FINISHED', verdict='AC', "
+                    "finished_at=clock_timestamp() WHERE id = :id"
+                ),
+                {"id": run_id},
+            )
+
+    monkeypatch.setattr(runner, "_pre_publish_lock_hook", concurrent_finish)
+    assert not await runner._finish(run_id, token, "WA")
+
+    run = await fetch_run(run_id)
+    assert run.state == "FINISHED" and run.verdict == "AC"
+    async with session_scope() as db:
+        submission = await db.get(Submission, sid)
+        assert submission is not None and submission.effective_run_id is None
+
+
+async def test_case_write_rejects_token_changed_before_lock(admin, alice, fake, monkeypatch):
+    """R2：逐点写入在令牌变更后必须按锁后数据库当前值拒绝旧结果。"""
+    problem_id, _, _ = await publish_flow(admin, slug="p3-case-stale")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    token, _ = await runner.claim_run(run_id)  # type: ignore[misc]
+    case = await _first_case(run_id)
+
+    async def replace_token() -> None:
+        async with session_scope() as db:
+            await db.execute(
+                text(
+                    "UPDATE judge_runs SET attempt_token='new-attempt', state='QUEUED' "
+                    "WHERE id = :id"
+                ),
+                {"id": run_id},
+            )
+
+    monkeypatch.setattr(runner, "_pre_case_write_lock_hook", replace_token)
+    assert not await runner._write_case_result(run_id, token, case, "AC", 1, 1, 1024, 0, None)
+    run = await fetch_run(run_id)
+    assert run.attempt_token == "new-attempt" and run.state == "QUEUED"
+    async with session_scope() as db:
+        count = (
+            await db.execute(
+                select(func.count())
+                .select_from(JudgeCaseResult)
+                .where(JudgeCaseResult.run_id == run_id)
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_case_write_holds_locks_against_token_change(admin, alice, fake, monkeypatch):
+    """R2：写入持锁期间令牌变更被阻塞；写入完成后恢复再清理旧结果。"""
+    problem_id, _, _ = await publish_flow(admin, slug="p3-case-lock")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    token, _ = await runner.claim_run(run_id)  # type: ignore[misc]
+    case = await _first_case(run_id)
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pause_after_lock() -> None:
+        entered.set()
+        await asyncio.wait_for(release.wait(), 5)
+
+    monkeypatch.setattr(runner, "_post_case_write_lock_hook", pause_after_lock)
+    writer = asyncio.create_task(
+        runner._write_case_result(run_id, token, case, "AC", 1, 1, 1024, 0, None)
+    )
+    try:
+        assert await asyncio.wait_for(entered.wait(), 5)
+
+        async def change_token() -> None:
+            async with session_factory() as db:
+                await db.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                await db.execute(
+                    text("UPDATE judge_runs SET attempt_token='new-attempt' WHERE id = :id"),
+                    {"id": run_id},
+                )
+                await db.commit()
+
+        with pytest.raises(OperationalError):
+            await asyncio.wait_for(change_token(), 3)
+
+        release.set()
+        assert await asyncio.wait_for(writer, 5) is True
+    finally:
+        release.set()
+        if not writer.done():
+            await asyncio.wait_for(writer, 5)
+
+    async with session_scope() as db:
+        written = (
+            await db.execute(
+                select(func.count())
+                .select_from(JudgeCaseResult)
+                .where(JudgeCaseResult.run_id == run_id)
+            )
+        ).scalar_one()
+    assert written == 1
+
+    async with session_scope() as db:
+        await db.execute(
+            text(
+                "UPDATE judge_runs SET attempt_token='new-attempt', state='QUEUED' WHERE id = :id"
+            ),
+            {"id": run_id},
+        )
+        await db.execute(text("DELETE FROM judge_case_results WHERE run_id = :id"), {"id": run_id})
+    async with session_scope() as db:
+        count = (
+            await db.execute(
+                select(func.count())
+                .select_from(JudgeCaseResult)
+                .where(JudgeCaseResult.run_id == run_id)
+            )
+        ).scalar_one()
+        run = await db.get(JudgeRun, run_id)
+        assert run is not None and run.attempt_token == "new-attempt"
+    assert count == 0
+
+
 # ---------- 发件箱与 Redis ----------
 
 
@@ -548,6 +682,11 @@ async def test_dispatch_publish_failure_retry_and_success(admin, alice):
         assert event.published_at is None and event.claim_token is None
         assert event.last_error and event.attempt_count == 1
 
+    async with session_scope() as db:
+        await db.execute(
+            text("UPDATE outbox_events SET available_at = clock_timestamp() WHERE run_id = :id"),
+            {"id": run_id},
+        )
     sent: list[int] = []
     assert await dispatcher.dispatch_once(sender=sent.append) == 1
     assert sent == [run_id]
@@ -557,6 +696,110 @@ async def test_dispatch_publish_failure_retry_and_success(admin, alice):
         ).scalar_one()
         assert event.published_at is not None
     assert await dispatcher.dispatch_once(sender=sent.append) == 0
+
+
+async def test_release_claim_backoff_and_superseded(admin, alice, monkeypatch):
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 0.0)
+    problem_id, _, _ = await publish_flow(admin, slug="p3-outbox-superseded")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+
+    def boom(_: int) -> None:
+        raise ConnectionError("redis down")
+
+    assert await dispatcher.dispatch_once(sender=boom) == 0
+    async with session_scope() as db:
+        event = (
+            await db.execute(select(OutboxEvent).where(OutboxEvent.run_id == run_id))
+        ).scalar_one()
+        delay = (
+            await db.execute(
+                select(func.extract("epoch", event.available_at - func.clock_timestamp()))
+            )
+        ).scalar_one()
+        assert 0.5 <= float(delay) <= 2.0, delay
+        event_id = event.id
+        event.claim_token = "new-claim-token"
+        event.claimed_until = func.clock_timestamp() + func.make_interval(0, 0, 0, 0, 0, 0, 30)
+        await db.flush()
+
+    assert not await dispatcher._release_claim(event_id, "stale-token", "stale failure", 1)
+    async with session_scope() as db:
+        event = await db.get(OutboxEvent, event_id)
+        assert event is not None
+        assert event.claim_token == "new-claim-token"
+        assert event.claimed_until is not None
+
+
+def test_dispatch_backoff_grows_and_caps(monkeypatch):
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 0.0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_base_seconds", 1.0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_max_seconds", 30.0)
+    delays = [dispatcher._dispatch_backoff_seconds(i) for i in range(1, 8)]
+    assert delays == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 1.0)
+    for attempt in range(1, 7):
+        value = dispatcher._dispatch_backoff_seconds(attempt)
+        base = delays[attempt - 1]
+        assert base <= value <= base + 1.0
+
+
+async def test_failed_dispatch_does_not_clear_new_claim(admin, alice, monkeypatch):
+    """A 的失败分支不得覆盖 B 的新 claim（显式线程同步 + 超时）。"""
+    import threading
+
+    monkeypatch.setattr(dispatcher.settings, "dispatcher_claim_seconds", 0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 0.0)
+    problem_id, _, _ = await publish_flow(admin, slug="p3-outbox-race")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+
+    a_sent = threading.Event()
+    b_sent = threading.Event()
+    release_a = threading.Event()
+    release_b = threading.Event()
+
+    def sender_a(_: int) -> None:
+        a_sent.set()
+        release_a.wait(timeout=10)
+        raise ConnectionError("a-down")
+
+    def sender_b(_: int) -> None:
+        b_sent.set()
+        release_b.wait(timeout=10)
+        raise ConnectionError("b-down")
+
+    task_a = asyncio.create_task(dispatcher.dispatch_once(sender=sender_a))
+    task_b = None
+    try:
+        assert await asyncio.wait_for(asyncio.to_thread(a_sent.wait, 5), 6)
+        task_b = asyncio.create_task(dispatcher.dispatch_once(sender=sender_b))
+        assert await asyncio.wait_for(asyncio.to_thread(b_sent.wait, 5), 6)
+
+        release_a.set()
+        assert await asyncio.wait_for(task_a, 10) == 0
+        async with session_scope() as db:
+            event = (
+                await db.execute(select(OutboxEvent).where(OutboxEvent.run_id == run_id))
+            ).scalar_one()
+            # A 的释放不得清空 B 仍有效的 claim
+            assert event.claim_token is not None
+            assert event.claimed_until is not None
+
+        release_b.set()
+        assert await asyncio.wait_for(task_b, 10) == 0
+        async with session_scope() as db:
+            event = (
+                await db.execute(select(OutboxEvent).where(OutboxEvent.run_id == run_id))
+            ).scalar_one()
+            assert event.claim_token is None and event.claimed_until is None
+            assert event.last_error == "b-down" and event.attempt_count == 2
+    finally:
+        release_a.set()
+        release_b.set()
+        if task_b is not None and not task_b.done():
+            await asyncio.wait_for(task_b, 10)
 
 
 async def test_message_loss_redelivery_for_long_queued(admin, alice):

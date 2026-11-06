@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P3 真实判题闭环完成并通过 A3、A4；真实沙箱 25 passed、替身/单元 62 passed、全量 211 passed / 26 skipped，真实 API→Celery→go-judge 闭环与 Redis/沙箱重启恢复实测通过；P4 待开始）。
+最后更新：2026-11-06（P3-R1–R4 审阅后修订完成；后端 220 passed / 26 skipped、真实沙箱 25 passed、前端 11 passed 与构建通过；P3 交付等待复核，P4 待开始）。
 
 ## 当前进度
 
@@ -11,13 +11,13 @@
 | P0 规格定稿 | ✅ 完成（2026-11-06） | A0 |
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
-| P3 真实判题闭环 | ✅ 完成（2026-11-06） | A3、A4（已逐项回填） |
+| P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ⬜ 未开始 | A5 |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P4 待开始**。P0、P1、P2（基础 + 修订）与 P3（真实判题闭环）均已完成，各阶段提交可回退。执行入口：P4 用 `AI_EXECUTION_PROMPTS.md` 第 6 节，Monaco、提交详情轮询与练习榜在该阶段交付。
+当前阶段为 **P3 交付待复核**。P0、P1、P2（基础 + 修订）与 P3（真实判题闭环 + P3-R 修订）均已完成，各阶段提交可回退；复核通过后按 `AI_EXECUTION_PROMPTS.md` 第 6 节进入 P4（Monaco、提交详情轮询与练习榜）。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1、P2、P3 阶段均已保留可回退提交。
 
@@ -639,3 +639,60 @@ cd frontend && pnpm gen:api && pnpm type-check && pnpm test && pnpm build
 ### 下一步
 
 P4：Monaco 集成、草稿、幂等提交按钮、详情轮询、源码/日志权限、练习榜与缓存重建（A5）。
+
+## P3-R1–R4 审阅后修订（2026-11-06）
+
+基线 `6cff64a`。本轮只改判题可靠性与发布预算，不改变既有接口 DTO；新增 `BUDGET_EXCEEDED` 契约错误码。
+
+### 修订内容
+
+| 编号 | 修订 | 关键实现 |
+| --- | --- | --- |
+| R1 | 最终发布锁后刷新 | 新增 `app/judge/locks.py`：`lock_submission` / `lock_run` 统一 `FOR UPDATE` + `populate_existing`；`_finish` 仅先读 submission_id 标量，再按 submission → run 顺序加锁；`claim_run`、`recover_once`、`_requeue_or_se` 同步使用同一锁顺序 |
+| R2 | 逐点写入令牌复核 | `_write_case_result` 先锁 submission → run，锁后复核 attempt_token / state / current_run_id，再 INSERT/ON CONFLICT；移除无锁 SELECT 条件写入，旧 attempt 结果无法在令牌变更后落库 |
+| R3 | Dispatcher 失败分支 | `_release_claim` 改为原子条件 UPDATE（`id + claim_token + published_at IS NULL`），新 claim 不会被旧失败覆盖；`_dispatch_backoff_seconds` 实现指数退避（1/2/4/8/16/30s 上限）+ `[0,1]s` 抖动，失败事件写入 `available_at` |
+| R4 | 发布前最坏运行预算 | 新增 `app/judge/budget.py` 与 publish 校验：`编译墙钟 + 测试点数 × 允许语言最大生效 wall + 开销余量`，超过 `JUDGE_TOTAL_BUDGET_SECONDS` 返回 422 `BUDGET_EXCEEDED`；已有发布版本不追溯阻断，新草稿发布重新校验 |
+
+### 配置与契约
+
+- `backend/app/core/config.py` / `.env.example`：新增 `JUDGE_BUDGET_OVERHEAD_SECONDS=5`、`OUTBOX_BACKOFF_BASE_SECONDS=1`、`OUTBOX_BACKOFF_MAX_SECONDS=30`、`OUTBOX_BACKOFF_JITTER_SECONDS=1`。
+- `docs/API_CONTRACT.md`：§1.6 新增 `BUDGET_EXCEEDED`（422）；§10.1 publish 行与预算公式、已有发布题目处理规则。
+
+### 新增回归（同步点/超时）
+
+| 编号 | 用例 | 捕获的旧缺陷 |
+| --- | --- | --- |
+| R1 | `test_publish_after_lock_wait_uses_current_state`（锁前同步钩子并发置 FINISHED） | 旧代码复用锁前 `run_meta`，会覆盖已完成状态并发布旧 verdict |
+| R2 | `test_case_write_rejects_token_changed_before_lock`（锁前令牌替换 → 0 行） | 旧 attempt 结果在令牌变更后仍可能落库 |
+| R2 | `test_case_write_holds_locks_against_token_change`（锁后钩子 + `lock_timeout=200ms` + 5s `wait_for`） | 无锁写入与恢复/令牌变更交错，留下旧结果 |
+| R3 | `test_release_claim_backoff_and_superseded`（新 claim 存在时旧释放返回 False） | 失败分支读取旧对象后覆盖新 claim |
+| R3 | `test_failed_dispatch_does_not_clear_new_claim`（双 Dispatcher + threading Event + 6/10s 超时） | 并发失败释放清空新 claim |
+| R3 | `test_dispatch_backoff_grows_and_caps` / `test_release_claim_backoff_and_superseded` | 失败后立即重试、无退避抖动 |
+| R4 | `test_judge_budget.py` 3 项（公式、超预算发布、历史版本） | 超预算题目可发布，运行必然 SE |
+
+### 实际命令与结果
+
+```text
+cd backend && uv run --frozen ruff check .      # All checks passed!
+uv run ruff format --check .                     # 73 files already formatted
+uv run mypy app                                  # Success: no issues found (54 source files)
+uv run python -u -m pytest -q                    # 220 passed, 26 skipped in 42.70s
+OJ_REAL_JUDGE=1 uv run python -u -m pytest -q tests/test_judge_real.py
+                                                 # 25 passed in 32.77s
+cd frontend && pnpm gen:api                      # schema.d.ts 无 diff
+pnpm type-check && pnpm test && pnpm build       # 11 passed；构建通过
+# 历史发布版本预算只读审计（dev 库）
+uv run python <审计脚本>                          # published_versions=6 over_budget=0
+                                                 # budget_seconds=180 overhead=5
+```
+
+### 修订后行为说明
+
+- 锁顺序统一为 **submission → run**；行锁等待后全部以 `populate_existing` 的数据库当前值判断，不再使用锁前对象。
+- Dispatcher 失败事件在指数退避窗口内不会被再次领取；新 claim 只能由自己成功或自身失败释放。
+- 发布预算使用版本实际 `limits`（未设置字段回退语言 profile defaults）；允许语言为空/不可用仍先由 `VALIDATION_ERROR` 拦截。
+- 历史已发布版本保持只读可访问与可重判；超出预算的历史版本需通过新版本调整限制或受控提高 `JUDGE_TOTAL_BUDGET_SECONDS`，不做追溯改写。
+
+### 提交
+
+修订提交见交付说明（父提交 `6cff64a`）。复核通过后再进入 P4。

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -30,6 +31,18 @@ from app.judge.client import (
     create_client,
 )
 from app.judge.compare import ns_to_ms, verdict_for
+from app.judge.locks import (
+    db_now as _db_now,
+)
+from app.judge.locks import (
+    lock_run as _lock_run,
+)
+from app.judge.locks import (
+    lock_submission as _lock_submission,
+)
+from app.judge.locks import (
+    submission_id_for_run as _submission_id_for_run,
+)
 from app.models import (
     JudgeCaseResult,
     JudgeRun,
@@ -44,6 +57,12 @@ from app.storage import read_test_file
 
 logger = get_logger("app.judge.worker")
 settings = get_settings()
+
+#: 测试同步点（生产始终为 None）：在取得发布/逐点写锁之前触发，
+#: 用于验证锁等待期间数据库当前值变化后资格校验仍然生效。
+_pre_publish_lock_hook: Callable[[], Awaitable[None]] | None = None
+_pre_case_write_lock_hook: Callable[[], Awaitable[None]] | None = None
+_post_case_write_lock_hook: Callable[[], Awaitable[None]] | None = None
 
 
 class InfrastructureError(RuntimeError):
@@ -89,16 +108,24 @@ def _merge_limits(
 
 
 async def claim_run(run_id: int) -> tuple[str, int] | None:
-    """短事务领取：仅 QUEUED、当前目标、到达 next_attempt_at 且未超尝试上限的 run。"""
+    """短事务领取：仅 QUEUED、当前目标、到达 next_attempt_at 且未超尝试上限的 run。
+
+    锁顺序统一为 submission → run；等待锁后以数据库当前值重新判断资格。
+    """
     async with session_scope() as db:
-        now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
-        run = (
-            await db.execute(select(JudgeRun).where(JudgeRun.id == run_id).with_for_update())
-        ).scalar_one_or_none()
-        if run is None or run.state != "QUEUED" or run.attempt_count >= settings.judge_max_attempts:
+        submission_id = await _submission_id_for_run(db, run_id)
+        if submission_id is None:
             return None
-        submission = await db.get(Submission, run.submission_id)
-        if submission is None or submission.current_run_id != run.id:
+        submission = await _lock_submission(db, submission_id)
+        run = await _lock_run(db, run_id)
+        now = await _db_now(db)
+        if (
+            submission is None
+            or run is None
+            or submission.current_run_id != run.id
+            or run.state != "QUEUED"
+            or run.attempt_count >= settings.judge_max_attempts
+        ):
             return None
         if run.next_attempt_at is not None and run.next_attempt_at > now:
             return None
@@ -411,24 +438,38 @@ async def _write_case_result(
     signal: int | None,
 ) -> bool:
     async with session_scope() as db:
-        row = (
+        submission_id = await _submission_id_for_run(db, run_id)
+        if submission_id is None:
+            return False
+        if _pre_case_write_lock_hook is not None:
+            await _pre_case_write_lock_hook()
+        submission = await _lock_submission(db, submission_id)
+        run = await _lock_run(db, run_id)
+        if (
+            submission is None
+            or run is None
+            or run.attempt_token != token
+            or run.state not in ("COMPILING", "RUNNING")
+            or submission.current_run_id != run.id
+        ):
+            logger.warning("judge_case_write_rejected", run_id=run_id, attempt=token[:12])
+            await db.rollback()
+            return False
+        if _post_case_write_lock_hook is not None:
+            await _post_case_write_lock_hook()
+        inserted = (
             await db.execute(
                 text(
                     """
                     INSERT INTO judge_case_results
                         (run_id, attempt_token, test_case_id, ordinal, verdict,
                          cpu_ms, wall_ms, memory_bytes, exit_code, signal)
-                    SELECT CAST(:run_id AS bigint), CAST(:token AS varchar),
-                           CAST(:case_id AS bigint), CAST(:ordinal AS integer),
-                           CAST(:verdict AS varchar), CAST(:cpu_ms AS integer),
-                           CAST(:wall_ms AS integer), CAST(:memory_bytes AS bigint),
-                           CAST(:exit_code AS integer), CAST(:signal AS integer)
-                    FROM judge_runs r
-                    JOIN submissions s ON s.id = r.submission_id
-                    WHERE r.id = :run_id
-                      AND r.attempt_token = CAST(:token AS varchar)
-                      AND r.state IN ('COMPILING','RUNNING')
-                      AND s.current_run_id = r.id
+                    VALUES
+                        (CAST(:run_id AS bigint), CAST(:token AS varchar),
+                         CAST(:case_id AS bigint), CAST(:ordinal AS integer),
+                         CAST(:verdict AS varchar), CAST(:cpu_ms AS integer),
+                         CAST(:wall_ms AS integer), CAST(:memory_bytes AS bigint),
+                         CAST(:exit_code AS integer), CAST(:signal AS integer))
                     ON CONFLICT (run_id, test_case_id) DO UPDATE SET
                         attempt_token = EXCLUDED.attempt_token,
                         verdict = EXCLUDED.verdict,
@@ -454,16 +495,11 @@ async def _write_case_result(
                 },
             )
         ).first()
-        if row is None:
+        if inserted is None:
             await db.rollback()
             return False
-        await db.execute(
-            text(
-                "UPDATE judge_runs SET state = 'RUNNING' "
-                "WHERE id = :run_id AND attempt_token = :token AND state = 'COMPILING'"
-            ),
-            {"run_id": run_id, "token": token},
-        )
+        if run.state == "COMPILING":
+            run.state = "RUNNING"
         return True
 
 
@@ -484,25 +520,20 @@ async def _finish(
     internal_error_code: str | None = None,
 ) -> bool:
     async with session_scope() as db:
-        run_meta = (
-            await db.execute(select(JudgeRun).where(JudgeRun.id == run_id))
-        ).scalar_one_or_none()
-        if run_meta is None:
+        submission_id = await _submission_id_for_run(db, run_id)
+        if submission_id is None:
             return False
-        submission = (
-            await db.execute(
-                select(Submission).where(Submission.id == run_meta.submission_id).with_for_update()
-            )
-        ).scalar_one_or_none()
-        run = (
-            await db.execute(select(JudgeRun).where(JudgeRun.id == run_id).with_for_update())
-        ).scalar_one_or_none()
+        if _pre_publish_lock_hook is not None:
+            await _pre_publish_lock_hook()
+        # 统一锁顺序 submission → run；锁等待后必须以数据库当前值判断发布资格。
+        submission = await _lock_submission(db, submission_id)
+        run = await _lock_run(db, run_id)
         if (
             submission is None
             or run is None
             or run.attempt_token != token
+            or run.state not in ("COMPILING", "RUNNING")
             or submission.current_run_id != run.id
-            or run.state == "FINISHED"
         ):
             logger.warning(
                 "judge_publish_rejected", run_id=run_id, state=None if run is None else run.state
@@ -546,16 +577,25 @@ async def _finish(
 
 async def _requeue_or_se(run_id: int, token: str, error: InfrastructureError) -> str:
     async with session_scope() as db:
-        run = (
-            await db.execute(select(JudgeRun).where(JudgeRun.id == run_id).with_for_update())
-        ).scalar_one_or_none()
-        if run is None or run.attempt_token != token or run.state == "FINISHED":
+        submission_id = await _submission_id_for_run(db, run_id)
+        if submission_id is None:
+            return "lost"
+        submission = await _lock_submission(db, submission_id)
+        run = await _lock_run(db, run_id)
+        now = await _db_now(db)
+        if (
+            submission is None
+            or run is None
+            or run.attempt_token != token
+            or run.state not in ("COMPILING", "RUNNING")
+            or submission.current_run_id != run.id
+        ):
             await db.rollback()
             return "lost"
         if run.attempt_count >= settings.judge_max_attempts:
             run.state = "FINISHED"
             run.verdict = "SE"
-            run.finished_at = func.clock_timestamp()
+            run.finished_at = now
             run.lease_expires_at = None
             run.attempt_token = None
             run.internal_error_code = error.code[:64]
@@ -567,11 +607,7 @@ async def _requeue_or_se(run_id: int, token: str, error: InfrastructureError) ->
             )
             return "se"
         backoff = min(5 * run.attempt_count, 30)
-        next_at = (
-            await db.execute(
-                select(func.clock_timestamp() + func.make_interval(0, 0, 0, 0, 0, 0, backoff))
-            )
-        ).scalar_one()
+        next_at = now + timedelta(seconds=backoff)
         run.state = "QUEUED"
         run.attempt_token = None
         run.lease_expires_at = None

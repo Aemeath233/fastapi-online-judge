@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     judge_run_proc_limit: int = 16
     judge_stderr_bytes: int = 262144
     judge_compile_log_bytes: int = 262144
+    judge_budget_overhead_seconds: int = 5
 
     # 提交限流与待判配额（API_CONTRACT §5.1；[可逆] 默认值）
     submit_rate_per_minute: int = 30
@@ -77,6 +78,9 @@ class Settings(BaseSettings):
     dispatcher_recovery_seconds: float = 15.0
     dispatcher_claim_seconds: int = 30
     outbox_redeliver_seconds: int = 60
+    outbox_backoff_base_seconds: float = 1.0
+    outbox_backoff_max_seconds: float = 30.0
+    outbox_backoff_jitter_seconds: float = 1.0
 
     log_level: str = "INFO"
     log_json: bool = False

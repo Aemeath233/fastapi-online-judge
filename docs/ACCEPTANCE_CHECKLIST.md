@@ -252,6 +252,44 @@
 - [x] 重判最终 SE 时旧有效结果保留，页面标注失败与时间。（`test_rejudge_final_se_keeps_previous_effective`：current SE、effective 仍为初判 AC、`internal_error_code` 可诊断）
 - [ ] 批量重判限量、限速、幂等，单项错误可追踪。→ P6/A7 管理阶段实现。
 
+## A3R、A4R P3 审阅后修订
+
+基线 `6cff64a`。本轮修复锁等待后旧 ORM 值、逐点写入令牌变更、Dispatcher 失败分支覆盖新 claim、发布前最坏运行预算四项；A3/A4 原有记录保留。
+
+### R1 最终发布锁后刷新
+
+- [x] 发布前先取得 submission → run 行锁，并用 `populate_existing` 刷新 identity map 后再判断资格。（`app/judge/locks.py` 统一锁助手；`_finish` 只先读取 submission_id 标量，不再复用锁前 ORM 对象）
+- [x] 锁等待期间 run 已完成/目标代变更时，发布被拒绝且不覆盖当前值。（`test_publish_after_lock_wait_uses_current_state`：同步钩子在加锁前将 run 置 `FINISHED/AC`，`_finish` 返回 False，verdict 保持 AC 且 effective 仍为 NULL）
+- [x] 领取、恢复、逐点写入与发布使用同一锁顺序（submission → run）。（`claim_run`、`recover_once`、`_write_case_result`、`_finish`、`_requeue_or_se` 均经 `locks.py`）
+
+### R2 逐点写入令牌复核
+
+- [x] 逐点写入先锁 submission → run，锁后复核 attempt_token、run 状态与 current_run_id，再写入结果。（`_write_case_result` 改为“锁后判断 + INSERT/ON CONFLICT”，不再依赖无锁 SELECT 条件）
+- [x] 令牌已变更时拒绝旧结果。（`test_case_write_rejects_token_changed_before_lock`：锁前令牌变为 `new-attempt` 且状态 QUEUED，写入返回 False、结果表 0 行）
+- [x] 写入持锁期间令牌变更被阻塞，写入完成后恢复流程再清理旧结果。（`test_case_write_holds_locks_against_token_change`：写入方在锁后同步点暂停，变更方 `lock_timeout=200ms` 抛 `OperationalError`；释放后写入成功 1 行，恢复清理后 0 行；全部 `wait_for` 5s 超时）
+- [x] 旧 attempt 写入/发布拒绝与恢复清理继续通过。（既有 `test_old_attempt_and_generation_cannot_publish`、`test_lease_expiry_recovery_requeues_and_reruns`）
+
+### R3 Dispatcher 失败分支与退避
+
+- [x] 失败释放只匹配本次 claim（`id + claim_token + published_at IS NULL`），已被新 claim 取代时不做任何覆盖。（`_release_claim` 原子 UPDATE；`test_release_claim_backoff_and_superseded`）
+- [x] 失败后按指数退避 + 抖动设置 `available_at`，不再立即重试。（`_dispatch_backoff_seconds`：1/2/4/8/16/30s 上限，抖动 `[0, 1]s`；`test_dispatch_backoff_grows_and_caps`、`test_release_claim_backoff_and_superseded` 实测延迟约 1s）
+- [x] 并发双 Dispatcher 下，A 的失败不覆盖 B 的有效 claim；B 释放后计数与错误正确。（`test_failed_dispatch_does_not_clear_new_claim`：threading Event + 6/10s 超时；`claim_seconds=0` 使 B 可在 A 失败前重新领取；最终 `attempt_count=2`、`last_error=b-down`）
+- [x] 失败后重试成功与已发布事件不重复投递。（`test_dispatch_publish_failure_retry_and_success`）
+
+### R4 发布前最坏运行预算
+
+- [x] 契约新增 `BUDGET_EXCEEDED`（422）并写明公式与已有题目的处理。（`API_CONTRACT.md` §1.6、§10.1）
+- [x] 预算覆盖允许语言的实际限制、编译墙钟、测试点数与开销余量。（`app/judge/budget.py`：`compile + case_count × max(effective wall_ms) + overhead`；版本 limits 优先、缺失回退 profile defaults；`test_budget_formula_units`）
+- [x] 发布超预算返回 422 详情；下调限制后可发布。（`test_publish_rejects_over_budget_and_accepts_after_limit_reduction`：60 点 × 3000ms + 20s + 5s = 205s > 180s；wall 降至 2000ms 后 145s 发布成功）
+- [x] 已有发布题目不追溯阻断，新草稿发布重新校验。（`test_existing_published_problem_is_not_retroactively_blocked`：直接数据修复历史版本为 60000ms 后公开详情仍 200；克隆草稿发布返回 `BUDGET_EXCEEDED`，调整后发布成功）
+- [x] 现网历史数据只读审计。（dev 库 6 个已发布版本，超预算 0；预算 180s、余量 5s）
+
+### 修订交付
+
+- [x] 新增回归均包含明确同步点与超时。（锁后/锁前钩子、threading Event、`asyncio.wait_for`、`lock_timeout=200ms`；无固定 sleep 轮询）
+- [x] 后端全量、真实沙箱与前端门禁复跑通过。（后端 **220 passed / 26 skipped**；真实沙箱 **25 passed**；ruff/format/mypy；前端 `gen:api` 无 diff、**11 passed**、type-check、build）
+- [x] 契约、配置示例与实施状态同步，修订提交可回退。（`API_CONTRACT.md`、`.env.example`、`IMPLEMENTATION_STATUS.md`；提交见交付说明，父提交 `6cff64a`）
+
 ## A5 刷题体验与练习榜
 
 - [ ] Monaco、语言切换、草稿隔离、样例复制和提交按钮可用。

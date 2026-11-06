@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -18,6 +19,7 @@ from sqlalchemy import delete, func, or_, select, text
 from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.logging import get_logger
+from app.judge.locks import db_now, lock_run, lock_submission
 from app.models import JudgeCaseResult, JudgeRun, OutboxEvent, Submission
 
 logger = get_logger("app.judge.dispatcher")
@@ -30,10 +32,41 @@ def _celery_send(run_id: int) -> None:
     celery_app.send_task("oj.judge_run", args=[run_id])
 
 
+def _dispatch_backoff_seconds(attempt_count: int) -> float:
+    """投递失败退避：指数增长 + 抖动，上限由配置约束。"""
+    exponent = max(0, attempt_count - 1)
+    base = min(
+        settings.outbox_backoff_max_seconds,
+        settings.outbox_backoff_base_seconds * (2**exponent),
+    )
+    if settings.outbox_backoff_jitter_seconds <= 0:
+        return base
+    return base + random.uniform(0, settings.outbox_backoff_jitter_seconds)
+
+
+async def _release_claim(event_id: int, token: str, error: str, attempt_count: int) -> bool:
+    """原子释放本次 claim；若已被新 claim 取代则绝不覆盖（R3）。"""
+    delay = _dispatch_backoff_seconds(attempt_count)
+    async with session_scope() as db:
+        result = await db.execute(
+            text(
+                "UPDATE outbox_events SET "
+                "claim_token = NULL, claimed_until = NULL, last_error = :error, "
+                "available_at = clock_timestamp() + make_interval(secs => :delay) "
+                "WHERE id = :id AND claim_token = :token AND published_at IS NULL"
+            ),
+            {"id": event_id, "token": token, "error": error[:200], "delay": delay},
+        )
+        released = int(getattr(result, "rowcount", 0) or 0)
+        if not released:
+            logger.warning("outbox_claim_superseded", event_id=event_id, delay=delay)
+        return bool(released)
+
+
 async def dispatch_once(limit: int = 20, sender: Callable[[int], None] | None = None) -> int:
     """领取到期事件并投递。返回成功投递数量。"""
     send = sender or _celery_send
-    claimed: list[tuple[int, int, str]] = []
+    claimed: list[tuple[int, int, str, int]] = []
     async with session_scope() as db:
         now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
         claim_until = now + timedelta(seconds=settings.dispatcher_claim_seconds)
@@ -62,22 +95,15 @@ async def dispatch_once(limit: int = 20, sender: Callable[[int], None] | None = 
             row.claim_token = token
             row.claimed_until = claim_until
             row.attempt_count += 1
-            claimed.append((row.id, row.run_id, token))
+            claimed.append((row.id, row.run_id, token, row.attempt_count))
 
     delivered = 0
-    for event_id, run_id, token in claimed:
+    for event_id, run_id, token, attempt_count in claimed:
         try:
             await asyncio.to_thread(send, run_id)
         except Exception as exc:
             logger.warning("outbox_dispatch_failed", run_id=run_id, error=str(exc))
-            async with session_scope() as db:
-                now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
-                event = await db.get(OutboxEvent, event_id)
-                if event is not None and event.claim_token == token:
-                    event.claim_token = None
-                    event.claimed_until = None
-                    event.last_error = str(exc)[:200]
-                    event.available_at = now
+            await _release_claim(event_id, token, str(exc), attempt_count)
             continue
         async with session_scope() as db:
             result = await db.execute(
@@ -95,38 +121,49 @@ async def dispatch_once(limit: int = 20, sender: Callable[[int], None] | None = 
 
 
 async def recover_once() -> dict[str, int]:
-    """恢复扫描：过期租约回队、尝试上限终止、长期 QUEUED 重投。"""
+    """恢复扫描：过期租约回队、尝试上限终止、长期 QUEUED 重投。
+
+    候选先无锁选取，再按 submission → run 统一顺序加锁并刷新；锁后状态不满足
+    条件则跳过（另一恢复者已处理或 run 已更换目标）。
+    """
     requeued = 0
     exhausted = 0
     redelivered = 0
 
     async with session_scope() as db:
-        now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
-        rows = (
-            (
-                await db.execute(
-                    select(JudgeRun)
-                    .join(Submission, Submission.id == JudgeRun.submission_id)
-                    .where(
-                        JudgeRun.state.in_(["COMPILING", "RUNNING"]),
-                        JudgeRun.lease_expires_at.is_not(None),
-                        JudgeRun.lease_expires_at < now,
-                        Submission.current_run_id == JudgeRun.id,
-                    )
-                    .order_by(JudgeRun.id)
-                    .limit(50)
-                    .with_for_update(skip_locked=True)
+        initial_now = await db_now(db)
+        candidates = (
+            await db.execute(
+                select(JudgeRun.id, JudgeRun.submission_id)
+                .join(Submission, Submission.id == JudgeRun.submission_id)
+                .where(
+                    JudgeRun.state.in_(["COMPILING", "RUNNING"]),
+                    JudgeRun.lease_expires_at.is_not(None),
+                    JudgeRun.lease_expires_at < initial_now,
+                    Submission.current_run_id == JudgeRun.id,
                 )
+                .order_by(JudgeRun.id)
+                .limit(50)
             )
-            .scalars()
-            .all()
-        )
-        for run in rows:
+        ).all()
+        for run_id, submission_id in candidates:
+            submission = await lock_submission(db, submission_id)
+            run = await lock_run(db, run_id)
+            now = await db_now(db)
+            if (
+                submission is None
+                or run is None
+                or submission.current_run_id != run.id
+                or run.state not in ("COMPILING", "RUNNING")
+                or run.lease_expires_at is None
+                or run.lease_expires_at >= now
+            ):
+                continue
             await db.execute(delete(JudgeCaseResult).where(JudgeCaseResult.run_id == run.id))
             if run.attempt_count >= settings.judge_max_attempts:
                 run.state = "FINISHED"
                 run.verdict = "SE"
-                run.finished_at = func.clock_timestamp()
+                run.finished_at = now
                 run.attempt_token = None
                 run.lease_expires_at = None
                 run.internal_error_code = "LEASE_EXHAUSTED"
@@ -134,11 +171,7 @@ async def recover_once() -> dict[str, int]:
                 logger.error("judge_lease_exhausted", run_id=run.id)
                 continue
             backoff = min(5 * run.attempt_count, 30)
-            next_at = (
-                await db.execute(
-                    select(func.clock_timestamp() + func.make_interval(0, 0, 0, 0, 0, 0, backoff))
-                )
-            ).scalar_one()
+            next_at = now + timedelta(seconds=backoff)
             run.state = "QUEUED"
             run.attempt_token = None
             run.lease_expires_at = None
@@ -157,30 +190,37 @@ async def recover_once() -> dict[str, int]:
 
     # 长期 QUEUED 且没有待投递事件（模拟消息丢失/Redis 丢失）→ 低频追加事件
     async with session_scope() as db:
-        now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
-        rows = (
-            (
-                await db.execute(
-                    select(JudgeRun)
-                    .join(Submission, Submission.id == JudgeRun.submission_id)
-                    .where(
-                        JudgeRun.state == "QUEUED",
-                        JudgeRun.attempt_count < settings.judge_max_attempts,
-                        Submission.current_run_id == JudgeRun.id,
-                        or_(
-                            JudgeRun.next_attempt_at.is_(None),
-                            JudgeRun.next_attempt_at <= now,
-                        ),
-                    )
-                    .order_by(JudgeRun.id)
-                    .limit(50)
-                    .with_for_update(skip_locked=True)
+        initial_now = await db_now(db)
+        candidates = (
+            await db.execute(
+                select(JudgeRun.id, JudgeRun.submission_id)
+                .join(Submission, Submission.id == JudgeRun.submission_id)
+                .where(
+                    JudgeRun.state == "QUEUED",
+                    JudgeRun.attempt_count < settings.judge_max_attempts,
+                    Submission.current_run_id == JudgeRun.id,
+                    or_(
+                        JudgeRun.next_attempt_at.is_(None),
+                        JudgeRun.next_attempt_at <= initial_now,
+                    ),
                 )
+                .order_by(JudgeRun.id)
+                .limit(50)
             )
-            .scalars()
-            .all()
-        )
-        for run in rows:
+        ).all()
+        for run_id, submission_id in candidates:
+            submission = await lock_submission(db, submission_id)
+            run = await lock_run(db, run_id)
+            now = await db_now(db)
+            if (
+                submission is None
+                or run is None
+                or submission.current_run_id != run.id
+                or run.state != "QUEUED"
+                or run.attempt_count >= settings.judge_max_attempts
+                or (run.next_attempt_at is not None and run.next_attempt_at > now)
+            ):
+                continue
             pending = (
                 await db.execute(
                     select(func.count())

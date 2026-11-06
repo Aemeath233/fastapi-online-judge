@@ -14,8 +14,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import storage
+from app.core.config import get_settings
 from app.core.errors import AppError
-from app.models import Problem, ProblemTag, ProblemVersion, Tag, TestSuite
+from app.judge.budget import estimate_worst_case
+from app.models import (
+    LanguageProfile,
+    Problem,
+    ProblemTag,
+    ProblemVersion,
+    Tag,
+    TestSuite,
+)
 from app.schemas.problem import (
     AdminProblemDetail,
     AdminVersionDetail,
@@ -458,6 +467,7 @@ async def _publish_version_locked(
 ) -> ProblemVersion:
     if version.status != "draft":
         raise _conflict("VERSION_NOT_DRAFT", "该版本已发布")
+    suite = None
     if version.test_suite_id is not None:
         suite = await db.get(TestSuite, version.test_suite_id)
         if suite is None:
@@ -483,6 +493,38 @@ async def _publish_version_locked(
     errors = collect_publish_errors(version)
     if errors:
         _raise_publish(errors)
+
+    settings = get_settings()
+    profiles = (
+        (
+            await db.execute(
+                select(LanguageProfile).where(
+                    LanguageProfile.language_key.in_(version.allowed_languages or []),
+                    LanguageProfile.enabled.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if version.test_suite_id is not None and suite is not None:
+        estimate = estimate_worst_case(
+            version_limits=version.limits,
+            language_defaults=[(p.language_key, p.defaults or {}) for p in profiles],
+            case_count=suite.case_count,
+            compile_wall_ms=settings.judge_compile_wall_ms,
+            overhead_seconds=settings.judge_budget_overhead_seconds,
+        )
+        if estimate.total_seconds > settings.judge_total_budget_seconds:
+            raise AppError(
+                "BUDGET_EXCEEDED",
+                "最坏运行预算超出单次评测总预算，请下调限制或受控提高预算",
+                422,
+                details={
+                    **estimate.as_details(),
+                    "budget_seconds": settings.judge_total_budget_seconds,
+                },
+            )
 
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None  # problem_versions.problem_id 外键保证
