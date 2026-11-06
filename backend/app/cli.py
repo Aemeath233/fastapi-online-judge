@@ -83,7 +83,7 @@ async def seed_demo() -> int:
     """幂等导入演示题目与样例数据包（走 validate→publish→绑定→发布 真实链路）。"""
     zip_path = storage.tmp_dir() / f"seed_{uuid4().hex}.zip"
     extract_dir = storage.tmp_dir() / f"seed_extract_{uuid4().hex}"
-    with storage.tmp_lease(zip_path), storage.tmp_lease(extract_dir):
+    async with storage.tmp_lease(zip_path, extract_dir):
         try:
             zip_path.write_bytes(build_demo_zip())
             async with session_scope() as db:

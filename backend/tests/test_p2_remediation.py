@@ -419,7 +419,7 @@ async def test_active_tmp_lease_protected():
     leaked = storage.tmp_dir() / f"lease_{uuid4().hex}.zip"
     leaked.write_bytes(b"zip")
     _old_mtime(leaked, hours=72)
-    with storage.tmp_lease(leaked):
+    async with storage.tmp_lease(leaked):
         async with session_scope() as db:
             counts = await storage.gc_test_data(db, grace_hours=0)
         assert counts["tmp_removed"] == 0
@@ -428,6 +428,83 @@ async def test_active_tmp_lease_protected():
         counts = await storage.gc_test_data(db, grace_hours=0)
     assert counts["tmp_removed"] >= 1
     assert not leaked.exists()
+
+
+_LEASE_SCRIPT = """
+import asyncio, sys
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+from pathlib import Path
+from app import storage
+
+async def main():
+    path = Path(sys.argv[1])
+    async with storage.tmp_lease(path):
+        print("LOCKED", flush=True)
+        await asyncio.sleep(float(sys.argv[2]))
+
+asyncio.run(main())
+"""
+
+
+def _lease_holder(path: Path, seconds: float) -> subprocess.Popen[str]:
+    return subprocess.Popen(
+        [sys.executable, "-c", _LEASE_SCRIPT, str(path), str(seconds)],
+        cwd=cf.BACKEND_DIR,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=dict(os.environ),
+    )
+
+
+async def _gc_counts() -> dict[str, int]:
+    async with session_scope() as db:
+        return await storage.gc_test_data(db, grace_hours=0)
+
+
+async def test_cross_process_tmp_lease_blocks_gc():
+    """进程 A 持租约，进程 B（本测试）以 grace_hours=0 执行 GC：活动文件保留；
+    对方正常结束后按回收规则清理。"""
+    leaked = storage.tmp_dir() / f"xproc_{uuid4().hex}.zip"
+    leaked.write_bytes(b"zip")
+    _old_mtime(leaked, hours=72)
+    proc = _lease_holder(leaked, 3)
+    try:
+        assert (await _read_line(proc)).strip() == "LOCKED"
+        counts = await asyncio.wait_for(_gc_counts(), 30)
+        assert counts["tmp_removed"] == 0, counts
+        assert leaked.exists()
+        await asyncio.to_thread(proc.wait, 20)  # 正常退出，会话级锁释放
+        counts = await asyncio.wait_for(_gc_counts(), 30)
+        assert counts["tmp_removed"] >= 1, counts
+        assert not leaked.exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            await asyncio.to_thread(proc.wait, 10)
+
+
+async def test_cross_process_tmp_lease_abnormal_exit_cleanup():
+    """持租约进程被强杀（异常退出）后锁随会话释放，GC 可正常回收。"""
+    leaked = storage.tmp_dir() / f"xproc_kill_{uuid4().hex}.zip"
+    leaked.write_bytes(b"zip")
+    _old_mtime(leaked, hours=72)
+    proc = _lease_holder(leaked, 30)
+    try:
+        assert (await _read_line(proc)).strip() == "LOCKED"
+        counts = await asyncio.wait_for(_gc_counts(), 30)
+        assert counts["tmp_removed"] == 0, counts
+        assert leaked.exists()
+        proc.kill()
+        await asyncio.to_thread(proc.wait, 10)
+        counts = await asyncio.wait_for(_gc_counts(), 30)
+        assert counts["tmp_removed"] >= 1, counts
+        assert not leaked.exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            await asyncio.to_thread(proc.wait, 10)
 
 
 # ---------- P2-R3 版本不可变 ----------

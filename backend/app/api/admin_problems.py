@@ -287,7 +287,7 @@ async def admin_upload_test_suite(
     limits = PackageLimits.from_settings()
     zip_path = storage.tmp_dir() / f"upload_{uuid4().hex}.zip"
     extract_dir = storage.tmp_dir() / f"extract_{uuid4().hex}"
-    with storage.tmp_lease(zip_path), storage.tmp_lease(extract_dir):
+    async with storage.tmp_lease(zip_path, extract_dir):
         try:
             written = 0
             try:

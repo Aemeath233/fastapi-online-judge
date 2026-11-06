@@ -13,14 +13,14 @@ import os
 import shutil
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import engine
@@ -29,8 +29,6 @@ from app.models import ProblemVersion, TestSuite
 
 #: 同一异步任务内的可重入深度（嵌套调用共享一把锁，避免同进程自锁）
 _lock_depth: ContextVar[int] = ContextVar("storage_write_lock_depth", default=0)
-#: 进程内仍在使用的临时文件/目录（GC 不回收活动租约）
-_ACTIVE_TMP: set[Path] = set()
 
 
 def root_dir() -> Path:
@@ -80,15 +78,54 @@ async def storage_write_lock(namespace: str | None = None):
                 _lock_depth.reset(token)
 
 
-@contextmanager
-def tmp_lease(path: Path):
-    """标记进程内活动临时文件/目录，GC 在租约期间跳过。"""
-    resolved = path.resolve()
-    _ACTIVE_TMP.add(resolved)
-    try:
+async def _lease_key(path: Path) -> str:
+    """临时租约的稳定键：解析后的绝对路径（跨进程/跨 API-CLI 一致）。"""
+    return str(path.resolve())
+
+
+@asynccontextmanager
+async def tmp_lease(*paths: Path):
+    """跨进程活动临时租约（PostgreSQL 会话级 advisory lock，按路径加锁）。
+
+    上传/CLI 在写入临时文件前持有租约；GC 用 ``pg_try_advisory_lock`` 核验，
+    只要任一进程仍持锁即跳过该条目。持锁进程正常结束或异常退出时，会话结束
+    自动释放，后续 GC 按回收规则清理。多路径在同一连接上加锁以减少连接占用。
+    """
+    keys = sorted({await _lease_key(p) for p in paths})
+    if not keys:
         yield
-    finally:
-        _ACTIVE_TMP.discard(resolved)
+        return
+    async with engine.connect() as conn:
+        for key in keys:
+            await conn.execute(
+                text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"), {"key": key}
+            )
+        try:
+            yield
+        finally:
+            for key in keys:
+                try:
+                    await conn.execute(
+                        text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"),
+                        {"key": key},
+                    )
+                except Exception:
+                    # 连接断开时锁随会话自动释放，不覆盖原始异常
+                    pass
+
+
+async def tmp_is_active(conn: AsyncConnection, path: Path) -> bool:
+    """核验临时条目是否被任一进程持有租约（try-lock 成功即无活动使用方）。"""
+    key = await _lease_key(path)
+    acquired = (
+        await conn.execute(
+            text("SELECT pg_try_advisory_lock(hashtextextended(:key, 0))"), {"key": key}
+        )
+    ).scalar_one()
+    if not acquired:
+        return True
+    await conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), {"key": key})
+    return False
 
 
 def _resolve_within(root: Path, relative: str) -> Path:
@@ -198,21 +235,22 @@ async def _gc_locked(
 
     counts = {"tmp_removed": 0, "suites_removed": 0, "content_removed": 0, "commit_failed": 0}
 
-    # 1) 超期临时文件/目录（活动租约保护）
-    for child in tmp_dir().iterdir():
-        try:
-            if child.resolve() in _ACTIVE_TMP:
+    # 1) 超期临时文件/目录（跨进程租约核验：任一进程仍在写入则跳过）
+    async with engine.connect() as probe:
+        for child in tmp_dir().iterdir():
+            try:
+                if await tmp_is_active(probe, child):
+                    continue
+                if child.stat().st_mtime >= cutoff:
+                    continue
+                counts["tmp_removed"] += 1
+                if not dry_run:
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+            except OSError:
                 continue
-            if child.stat().st_mtime >= cutoff:
-                continue
-            counts["tmp_removed"] += 1
-            if not dry_run:
-                if child.is_dir():
-                    shutil.rmtree(child, ignore_errors=True)
-                else:
-                    child.unlink(missing_ok=True)
-        except OSError:
-            continue
 
     # 2) 超期且无版本引用的测试集行（先删行，再据此判断内容目录引用）
     stmt = (

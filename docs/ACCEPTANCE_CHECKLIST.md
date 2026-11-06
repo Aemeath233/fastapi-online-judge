@@ -116,7 +116,7 @@
 ## A2R P2 审阅后修订
 
 对应 `P2_REMEDIATION_PLAN.md`，基线为 `8e944b4`。A2 历史记录与本轮修订证据分别保留，通过本节后进入 A3/A4。
-验收日期 2026-11-06；后端全量 **147 passed / 1 skipped**（原 112 + 新增 35），前端 **11 passed**（原 6 + 新增 5），浏览器 **7/7 PASS**。
+验收日期 2026-11-06；后端全量 **149 passed / 1 skipped**（原 112 + 新增 37），前端 **11 passed**（原 6 + 新增 5），浏览器 **7/7 PASS**。
 
 ### P2-R1 测试文件隔离
 
@@ -134,7 +134,8 @@
 - [x] GC 快照后上传复用超期内容的并发回归通过，套件和文件始终对应。（`test_gc_waits_for_upload_reuses_stale_content`：GC 在 `_snapshot_hook` 暂停，上传任务被锁阻塞；恢复后 GC 删除旧套件/目录，上传重新落位并提交；最终 201、套件行存在、目录存在、`tests/001.in` 可读）
 - [x] 上传未提交、绑定旧套件与 GC 并发时，最终状态一致且错误符合契约。（上传落位后未提交时 GC 无法进入（锁内提交完成才释放），提交失败遗留目录进入宽限期 GC；绑定旧套件在锁内重新校验，套件行已被 GC 删除时返回 422 `VALIDATION_ERROR`（fields test_suite_id））
 - [x] 多套件共享内容和历史版本引用均获得保护。（`test_shared_content_partial_gc_keeps_referenced`：同 `storage_key` 两个套件，仅无版本引用的行被删，内容目录保留；`test_gc_removes_orphans_keeps_referenced` 继续覆盖历史引用保留）
-- [x] 提交失败、文件失败和回收中断后可重试，活动上传临时文件受到保护。（`test_gc_commit_failure_keeps_files`：注入 `commit` 异常 → `commit_failed=1`、行与文件均保留；恢复后重跑成功回收；`test_active_tmp_lease_protected`：`tmp_lease` 期间 GC 不删、解除后回收）
+- [x] 提交失败、文件失败和回收中断后可重试，活动上传临时文件受到保护。（`test_gc_commit_failure_keeps_files`：注入 `commit` 异常 → `commit_failed=1`、行与文件均保留；恢复后重跑成功回收；`test_active_tmp_lease_protected`：租约期间 GC 不删、解除后回收）
+- [x] 跨进程临时文件租约：一进程持租约时另一进程以 grace_hours=0 执行 GC，活动文件保留；持有者正常结束或异常退出后，文件按回收规则清理。（`tmp_lease` 改为 PostgreSQL 会话级 advisory lock（按解析后路径 `hashtextextended` 加锁），GC 用 `pg_try_advisory_lock` 核验；`test_cross_process_tmp_lease_blocks_gc`（独立子进程持租约 3s，GC 保留文件；正常退出后回收）与 `test_cross_process_tmp_lease_abnormal_exit_cleanup`（强杀后会话释放，GC 回收））
 - [x] 至少一次独立进程验证锁互斥与异常退出后的释放。（`test_cross_process_lock_mutual_exclusion_and_release`：子进程持锁 1.5s，本进程等待 ≥1s 后取得，随后立即再次取得；`test_cross_process_abnormal_exit_releases_lock`：强杀持锁进程后 10s 内取得）
 - [x] dry-run 与实际回收规则一致，报告可定位删除对象和失败结果。（dry-run 排除待删套件行后计算引用（与真实删除后一致）；计数 `tmp/suites/content` + `commit_failed` 由 CLI 输出；`test_gc_removes_orphans_keeps_referenced` 断言 dry-run 计数等于实际）
 
@@ -168,7 +169,7 @@
 
 ### 修订交付
 
-- [x] 原后端 112 项、前端 6 项及新增回归通过，记录实际数量。（后端 **147 passed / 1 skipped**（新增：remediation 18 + package 8 + admin 2 + envcheck 8，含 skip 为符号链接权限）；前端 **11 passed**（新增 5））
+- [x] 原后端 112 项、前端 6 项及新增回归通过，记录实际数量。（后端 **149 passed / 1 skipped**（新增：remediation 20 + package 8 + admin 2 + envcheck 8，含 skip 为符号链接权限）；前端 **11 passed**（新增 5））
 - [x] ruff、format、mypy、前端 type-check/build 通过。（`ruff check` All checks passed / `ruff format --check` 55 files / `mypy app` Success 40 files / `gen:api` 无 diff / `type-check` / `build`）
 - [x] 契约、OpenAPI、生成类型、配置和锁文件按实际变更同步。（`API_CONTRACT.md` §13.1/§13.4/§10 修订；OpenAPI 再导出（schema 无变化，`schema.d.ts` 无 diff）；`pyproject.toml` 移除 bleach → `uv.lock` 重新解析 71 包；`config.py` 新增 `storage_lock_namespace`）
 - [x] 并发测试具有明确同步点与超时，修复前后行为差异具备证据。（Event/`_snapshot_hook`/子进程 stdout + `asyncio.timeout`；反向验证：R5 去掉条目扫描后重复条目被接受且落盘为后者、R3 去掉锁后刷新后迟到 PATCH 改写 published、R2 旧时序快照后上传复用内容被删除、R4 旧清洗器把 `#include <iostream>` 变为 `#include `、`1 < 2` 变为 `1 &lt; 2`）

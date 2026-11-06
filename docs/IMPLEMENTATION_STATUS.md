@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P2-R1 至 P2-R5 审阅后修订完成并通过 A2R；后端 147 passed / 1 skipped，前端 11 passed，浏览器回归 7/7 PASS；P3 待开始）。
+最后更新：2026-11-06（P2-R1 至 P2-R5 审阅后修订完成并通过 A2R，含跨进程临时文件租约补修；后端 149 passed / 1 skipped，前端 11 passed，浏览器回归 7/7 PASS；P3 待开始）。
 
 ## 当前进度
 
@@ -451,7 +451,7 @@ P2-R1 依据配置和调用链核对，其余使用真实专用测试数据库�
 | 编号 | 修订 | 关键实现 |
 | --- | --- | --- |
 | P2-R1 | 测试文件空间隔离 | `tests/envcheck.py` 新增 `prepare_test_storage`/`check_storage_isolation`/`cleanup_test_storage`；`tests/conftest.py` 在导入 app 前创建 `%TEMP%/oj-p2-testdata-<rand>/{run.json,testdata}` 并覆盖 `TEST_DATA_DIR`、`OJ_TEST_RUN_ID`、`STORAGE_LOCK_NAMESPACE`；每测试后清空本轮 `content/` 与 `tmp/` |
-| P2-R2 | GC 与内容发布并发一致 | `app/storage.storage_write_lock`（PostgreSQL 会话级 advisory lock + 专用连接 + 异常解锁 + 同任务可重入）；上传、seed-demo、create_version、patch_version、publish_version、gc_test_data 接入；GC 锁内重查引用并保持到文件删除；`tmp_lease` 保护活动上传；`atomic_publish` 复用前校验 `manifest.json` |
+| P2-R2 | GC 与内容发布并发一致 | `app/storage.storage_write_lock`（PostgreSQL 会话级 advisory lock + 专用连接 + 异常解锁 + 同任务可重入）；上传、seed-demo、create_version、patch_version、publish_version、gc_test_data 接入；GC 锁内重查引用并保持到文件删除；`tmp_lease` 为跨进程路径级 advisory lock（GC 用 `pg_try_advisory_lock` 核验）；`atomic_publish` 复用前校验 `manifest.json` |
 | P2-R3 | 发布版本并发不可变 | `_lock_problem`/`_lock_version`（`with_for_update()` + `populate_existing`）；PATCH/publish 锁后按数据库当前行判断 draft；`create_version` 以 Problem 行锁串行化单草稿 |
 | P2-R4 | Markdown 源文保真 | 删除 `app/services/markdown.py` 与 bleach 依赖；PATCH 保存原始 Markdown；前端 `renderMarkdown`（markdown-it → DOMPurify）为唯一清洗入口 |
 | P2-R5 | ZIP 条目与跨平台路径 | 建立字典/落盘前扫描全部 ZipInfo：NFC+casefold 归一化、重复 manifest/同名/大小写别名/尾随点空格/Windows 设备名/文件-目录前缀冲突；解压后逐文件重算大小/SHA256 交叉校验（`FILE_CONTENT_MISMATCH`） |
@@ -463,6 +463,13 @@ P2-R1 依据配置和调用链核对，其余使用真实专用测试数据库�
 - 顺序：存储写锁 → Problem 行（`FOR UPDATE`）→ ProblemVersion 行（`FOR UPDATE`）→ TestSuite 行（读取/受存储锁保护）。同任务嵌套调用通过 ContextVar 深度计数避免自锁。
 - GC：锁内读取候选 → 删除无引用套件行并提交 → 重新读取引用 → 删除超期且无引用内容目录 → 释放；DB 删除失败返回 `commit_failed=1` 并保留文件；活动租约跳过。
 
+### 跨进程临时文件租约（补修，2026-11-06 第二轮）
+
+- 机制：`tmp_lease(*paths)` 改为 **跨进程路径级 PostgreSQL 会话级 advisory lock**（`pg_advisory_lock(hashtextextended(<解析后绝对路径>, 0))`），多个路径在同一连接上加锁；`upload` 与 CLI `seed-demo` 改为 `async with storage.tmp_lease(zip_path, extract_dir)`。
+- GC：对每个超期 tmp 条目调用 `tmp_is_active`（`pg_try_advisory_lock` 成功即无活动使用方并立即解锁；失败即仍有进程持租约 → 跳过）。API/CLI 进程与 GC 共用同一测试/业务数据库，路径键在进程间一致。
+- 结束语义：持锁进程正常结束或异常退出时，PostgreSQL 会话结束自动释放锁，无需额外心跳/TTL；下一次 GC 按 `mtime + grace_hours` 规则回收。
+- 回归：`test_cross_process_tmp_lease_blocks_gc`（独立子进程持租约 3s，本进程 `grace_hours=0` GC 保留文件；子进程正常退出后 GC 删除）与 `test_cross_process_tmp_lease_abnormal_exit_cleanup`（强杀持租约进程后 GC 删除）；原进程内 `test_active_tmp_lease_protected` 继续通过。
+
 ### 实际命令与结果（A2R）
 
 ```text
@@ -471,8 +478,8 @@ wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker com
 cd backend && uv run --frozen ruff check .                   # All checks passed!
 uv run ruff format --check .                                 # 55 files already formatted
 uv run mypy app                                              # Success: no issues found (40 files)
-uv run python -u -m pytest -q                                # 147 passed, 1 skipped in 24.60s
-                                                             # （原 112 + remediation 18 + package 8 + admin 2 + envcheck 8）
+uv run python -u -m pytest -q                                # 149 passed, 1 skipped in 27.93s
+                                                             # （原 112 + remediation 20 + package 8 + admin 2 + envcheck 8）
 cd frontend && pnpm gen:api                                  # schema.d.ts 无 diff
 pnpm test                                                    # 2 files / 11 tests passed
 pnpm type-check && pnpm build                                # 通过
