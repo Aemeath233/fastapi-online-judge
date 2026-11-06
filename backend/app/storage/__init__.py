@@ -12,16 +12,25 @@ from __future__ import annotations
 import os
 import shutil
 import time
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.db import engine
 from app.core.errors import AppError
 from app.models import ProblemVersion, TestSuite
+
+#: 同一异步任务内的可重入深度（嵌套调用共享一把锁，避免同进程自锁）
+_lock_depth: ContextVar[int] = ContextVar("storage_write_lock_depth", default=0)
+#: 进程内仍在使用的临时文件/目录（GC 不回收活动租约）
+_ACTIVE_TMP: set[Path] = set()
 
 
 def root_dir() -> Path:
@@ -34,6 +43,52 @@ def tmp_dir() -> Path:
     d = root_dir() / "tmp"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+@asynccontextmanager
+async def storage_write_lock(namespace: str | None = None):
+    """跨进程存储写锁（PostgreSQL 会话级 advisory lock）。
+
+    覆盖内容落位、数据库引用建立/提交与文件删除决定。锁在专用连接上持有：
+    业务事务提交后仍保持，直到文件清理完成；异常路径显式解锁并归还连接。
+    同一异步任务内可重入（嵌套调用不重复加锁，避免同进程自锁）。
+
+    锁顺序约定：存储写锁 -> Problem 行 -> ProblemVersion 行 -> TestSuite 行。
+    """
+    depth = _lock_depth.get()
+    if depth:
+        token = _lock_depth.set(depth + 1)
+        try:
+            yield
+        finally:
+            _lock_depth.reset(token)
+        return
+
+    key = namespace or get_settings().storage_lock_namespace
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT pg_advisory_lock(hashtext(:key))"), {"key": key})
+        token = _lock_depth.set(1)
+        try:
+            yield
+        finally:
+            try:
+                await conn.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+            except Exception:
+                # 连接已断开时锁随会话结束自动释放；不覆盖原始异常
+                pass
+            finally:
+                _lock_depth.reset(token)
+
+
+@contextmanager
+def tmp_lease(path: Path):
+    """标记进程内活动临时文件/目录，GC 在租约期间跳过。"""
+    resolved = path.resolve()
+    _ACTIVE_TMP.add(resolved)
+    try:
+        yield
+    finally:
+        _ACTIVE_TMP.discard(resolved)
 
 
 def _resolve_within(root: Path, relative: str) -> Path:
@@ -58,8 +113,12 @@ def atomic_publish(extract_dir: Path, content_hash: str) -> str:
     storage_key = f"content/{digest}"
     target = root / storage_key
     if target.exists():
-        shutil.rmtree(extract_dir, ignore_errors=True)
-        return storage_key
+        if not (target / "manifest.json").is_file():
+            # 复用前核验完整性：不完整目录在锁内清除后重新落位
+            shutil.rmtree(target, ignore_errors=True)
+        else:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            return storage_key
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.replace(extract_dir, target)
@@ -108,23 +167,42 @@ async def gc_test_data(
     *,
     grace_hours: int | None = None,
     dry_run: bool = False,
+    _snapshot_hook: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, int]:
-    """回收超宽限期的临时目录、无引用测试集行与无引用内容目录。
+    """在存储写锁内回收超期临时目录、无引用测试集行与无引用内容目录。
 
+    锁覆盖「读取候选 -> 删除行并提交 -> 重新读取引用 -> 删除内容目录」全过程，
+    与上传/绑定/克隆/发布互斥，避免 GC 删除刚被复用的内容。
     引用校验：测试集行须被 ``problem_versions.test_suite_id`` 引用；
-    内容目录须被（校验后仍存留的）``test_suites.storage_key`` 引用。
-    有历史引用的测试集与版本一律保留。
+    内容目录须被（提交后仍存留的）``test_suites.storage_key`` 引用。
+
+    ``_snapshot_hook`` 仅供并发回归测试在「候选快照后、删除前」插入同步点。
     """
+    async with storage_write_lock():
+        return await _gc_locked(
+            db, grace_hours=grace_hours, dry_run=dry_run, snapshot_hook=_snapshot_hook
+        )
+
+
+async def _gc_locked(
+    db: AsyncSession,
+    *,
+    grace_hours: int | None,
+    dry_run: bool,
+    snapshot_hook: Callable[[], Awaitable[None]] | None,
+) -> dict[str, int]:
     settings = get_settings()
     grace = settings.orphan_grace_hours if grace_hours is None else grace_hours
     cutoff = time.time() - grace * 3600
     cutoff_dt = datetime.now(UTC) - timedelta(hours=grace)
 
-    counts = {"tmp_removed": 0, "suites_removed": 0, "content_removed": 0}
+    counts = {"tmp_removed": 0, "suites_removed": 0, "content_removed": 0, "commit_failed": 0}
 
-    # 1) 超期临时目录（上传残余与解压暂存）
+    # 1) 超期临时文件/目录（活动租约保护）
     for child in tmp_dir().iterdir():
         try:
+            if child.resolve() in _ACTIVE_TMP:
+                continue
             if child.stat().st_mtime >= cutoff:
                 continue
             counts["tmp_removed"] += 1
@@ -143,11 +221,20 @@ async def gc_test_data(
         .where(TestSuite.created_at < cutoff_dt, ProblemVersion.id.is_(None))
     )
     stale_ids = list((await db.execute(stmt)).scalars())
+    if snapshot_hook is not None:
+        await snapshot_hook()
     if stale_ids:
         counts["suites_removed"] = len(stale_ids)
         if not dry_run:
-            await db.execute(delete(TestSuite).where(TestSuite.id.in_(stale_ids)))
-            await db.commit()
+            try:
+                await db.execute(delete(TestSuite).where(TestSuite.id.in_(stale_ids)))
+                await db.commit()
+            except Exception:
+                # DB 删除失败：保留文件，交由下一次 GC 依据数据库事实恢复
+                await db.rollback()
+                counts["suites_removed"] = 0
+                counts["commit_failed"] = 1
+                return counts
 
     # 3) 无引用内容目录（dry-run 下待删测试集行仍存在，需显式排除）
     stmt_ref = select(TestSuite.storage_key)

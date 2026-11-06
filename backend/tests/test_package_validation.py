@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import time
+import warnings
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -100,6 +102,12 @@ async def test_valid_flat_package(tmp_path: Path):
     assert [r["case_key"] for r in rows] == ["001", "002"]
     assert rows[0]["input_key"] == "tests/001.in"
     assert len(rows[0]["input_sha256"]) == 64
+    # R5：TestCase 记录的大小/SHA256 与实际落盘文件逐项一致
+    for row in rows:
+        for key in ("input", "answer"):
+            path = tmp_path / "extract" / row[f"{key}_key"]
+            assert path.stat().st_size == row[f"{key}_bytes"]
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == row[f"{key}_sha256"]
     assert (tmp_path / "extract" / "tests" / "001.in").read_bytes() == b"1 2\n"
     # 同内容再次校验得到相同指纹（原子发布去重依据）
     again = validate_package(write_pkg(tmp_path, package()), tmp_path / "extract2")
@@ -314,6 +322,101 @@ async def test_compression_bomb_rejected(tmp_path: Path):
 
 async def test_bad_zip_rejected(tmp_path: Path):
     expect_error(tmp_path, b"this is not a zip", "SCHEMA_VIOLATION")
+
+
+# ---------- R5：跨平台条目冲突与别名 ----------
+
+
+def build_duplicate_zip(entries: list[tuple[str, bytes]]) -> bytes:
+    """允许重复条目的构造器（zipfile 默认允许同名写入）。"""
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, payload in entries:
+                zf.writestr(name, payload)
+    return buf.getvalue()
+
+
+async def test_duplicate_entry_name_rejected(tmp_path: Path):
+    payload = build_duplicate_zip(
+        [
+            ("manifest.json", json.dumps(BASE_MANIFEST).encode()),
+            ("tests/001.in", b"1 2\n"),
+            ("tests/001.in", b"9 9\n"),
+            ("tests/001.out", b"3\n"),
+            ("tests/002.in", b"-5 7\n"),
+            ("tests/002.out", b"2\n"),
+        ]
+    )
+    expect_error(tmp_path, payload, "DUPLICATE_PATH")
+
+
+async def test_duplicate_manifest_rejected(tmp_path: Path):
+    payload = build_duplicate_zip(
+        [
+            ("manifest.json", json.dumps(BASE_MANIFEST).encode()),
+            ("manifest.json", json.dumps(BASE_MANIFEST).encode()),
+            *BASE_FILES.items(),
+        ]
+    )
+    expect_error(tmp_path, payload, "DUPLICATE_PATH")
+
+
+async def test_case_insensitive_alias_rejected(tmp_path: Path):
+    # tests/A.in 与 tests/a.in 在 Windows 上落盘为同一文件
+    manifest = {
+        **BASE_MANIFEST,
+        "cases": [
+            {"id": "001", "input": "tests/A.in", "answer": "tests/001.out"},
+            {"id": "002", "input": "tests/a.in", "answer": "tests/002.out"},
+        ],
+    }
+    payload = build_duplicate_zip(
+        [
+            ("manifest.json", json.dumps(manifest).encode()),
+            ("tests/A.in", b"1 2\n"),
+            ("tests/a.in", b"1 2\n"),
+            ("tests/001.out", b"3\n"),
+            ("tests/002.out", b"2\n"),
+        ]
+    )
+    expect_error(tmp_path, payload, "DUPLICATE_PATH")
+
+
+@pytest.mark.parametrize("name", ["tests/001.in.", "tests/001.in ", "tests/CON.in", "tests/com1"])
+async def test_unportable_names_rejected(tmp_path: Path, name: str):
+    payload = build_duplicate_zip(
+        [
+            ("manifest.json", json.dumps(BASE_MANIFEST).encode()),
+            (name, b"x\n"),
+            *BASE_FILES.items(),
+        ]
+    )
+    expect_error(tmp_path, payload, "PATH_INVALID")
+
+
+async def test_file_directory_prefix_conflict_rejected(tmp_path: Path):
+    payload = build_duplicate_zip(
+        [
+            ("manifest.json", json.dumps(BASE_MANIFEST).encode()),
+            ("tests/a", b"file\n"),
+            ("tests/a/b.in", b"child\n"),
+            *BASE_FILES.items(),
+        ]
+    )
+    expect_error(tmp_path, payload, "DUPLICATE_PATH")
+
+
+async def test_directory_entries_accepted(tmp_path: Path):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(BASE_MANIFEST).encode())
+        zf.writestr(zipfile.ZipInfo("tests/"), b"")
+        for name, payload in BASE_FILES.items():
+            zf.writestr(name, payload)
+    outcome = validate_package(write_pkg(tmp_path, buf.getvalue()), tmp_path / "ex")
+    assert outcome["report"]["case_count"] == 2
 
 
 # ---------- 存储：原子发布、只读访问、GC ----------

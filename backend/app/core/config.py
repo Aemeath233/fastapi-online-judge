@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     upload_ratio_max: int = 200  # 压缩率上限（ZIP 炸弹）
     upload_ratio_floor_bytes: int = 1048576  # 低于此实际字节不查压缩率
     orphan_grace_hours: int = 24  # 孤立临时/内容目录宽限期
+    # 跨进程存储写锁的 PostgreSQL advisory lock 命名空间（API 与 CLI 必须一致）
+    storage_lock_namespace: str = "oj-testdata-write"
 
     log_level: str = "INFO"
     log_json: bool = False

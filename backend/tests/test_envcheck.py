@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import os
+import tempfile
+from pathlib import Path
+
 import pytest
 
-from tests.envcheck import TestEnvError, prepare_test_env, redact
+from tests.envcheck import (
+    TestEnvError,
+    check_storage_isolation,
+    cleanup_test_storage,
+    prepare_test_env,
+    prepare_test_storage,
+    redact,
+)
 
 VALID_FILE = {
     "TEST_DATABASE_URL": "postgresql+psycopg://oj:oj@localhost:15432/oj_test",
@@ -96,3 +108,76 @@ def test_redact_hides_password():
     masked = redact("postgresql+psycopg://oj:secret-pass@localhost:15432/oj_test")
     assert "secret-pass" not in masked
     assert "***" in masked
+
+
+# ---------- P2-R1 文件存储隔离 ----------
+
+
+def test_storage_equal_to_business_rejected(tmp_path):
+    with pytest.raises(TestEnvError, match="相同"):
+        check_storage_isolation(str(tmp_path / "data"), str(tmp_path / "data"))
+
+
+def test_storage_inside_business_rejected(tmp_path):
+    with pytest.raises(TestEnvError, match="位于业务存储目录内"):
+        check_storage_isolation(str(tmp_path / "data" / "test"), str(tmp_path / "data"))
+
+
+def test_business_inside_storage_rejected(tmp_path):
+    with pytest.raises(TestEnvError, match="业务存储目录位于测试存储目录内"):
+        check_storage_isolation(str(tmp_path), str(tmp_path / "business"))
+
+
+def test_storage_filesystem_root_rejected():
+    with pytest.raises(TestEnvError, match="文件系统根"):
+        check_storage_isolation(str(Path(Path.cwd().anchor)), str(Path.cwd().anchor))
+
+
+def test_storage_link_alias_rejected(tmp_path):
+    business = tmp_path / "business"
+    business.mkdir()
+    link = tmp_path / "link"
+    try:
+        os.symlink(business, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("当前平台不允许创建目录符号链接")
+    with pytest.raises(TestEnvError, match="相同"):
+        check_storage_isolation(str(link), str(business))
+
+
+def test_prepare_test_storage_owns_marker_and_isolated_dir(tmp_path):
+    environ = dict(VALID_FILE)
+    environ["TEST_DATA_DIR"] = str(tmp_path / "business" / "testdata")
+    info = prepare_test_storage(environ, None, str(tmp_path))
+    try:
+        assert info["business_dir"] == str((tmp_path / "business" / "testdata").resolve())
+        assert Path(info["test_data_dir"]).is_dir()
+        assert Path(info["parent"]) != Path(info["business_dir"])
+        marker = json.loads((Path(info["parent"]) / "run.json").read_text(encoding="utf-8"))
+        assert marker["run_id"] == info["run_id"]
+        assert marker["purpose"] == "fastapi-oj-tests"
+        ok, _ = cleanup_test_storage(info["parent"], info["run_id"])
+        assert ok is True
+        assert not Path(info["parent"]).exists()
+    finally:
+        if Path(info["parent"]).exists():
+            cleanup_test_storage(info["parent"], info["run_id"])
+
+
+def test_prepare_test_storage_rejects_business_overlap(tmp_path):
+    # 业务目录取系统临时根：本轮临时目录必然位于其内，必须创建失败并清理临时父目录
+    business = str(Path(tempfile.gettempdir()).resolve())
+    with pytest.raises(TestEnvError, match="位于业务存储目录内"):
+        prepare_test_storage({"TEST_DATA_DIR": business}, None, str(tmp_path))
+
+
+def test_cleanup_refuses_foreign_or_outside(tmp_path):
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "run.json").write_text(
+        json.dumps({"purpose": "other", "run_id": "x"}), encoding="utf-8"
+    )
+    ok, reason = cleanup_test_storage(str(foreign), "x")
+    assert ok is False and "不匹配" in reason
+    ok2, reason2 = cleanup_test_storage(str(tmp_path), "x")
+    assert ok2 is False and "标记" in reason2

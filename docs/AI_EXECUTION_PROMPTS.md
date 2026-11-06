@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-2026-11-06 P1 审阅后的当前入口为 `P1_REMEDIATION_PLAN.md` 第 8 节。先完成 R1–R6 和 A1R 修订验收，再进入第 4 节 P2。
+2026-11-06 当前入口为 `P2_REMEDIATION_PLAN.md` 第 8 节。先完成 P2-R1 至 P2-R5 和 A2R 修订验收，再进入第 5 节 P3。此前 P1 修订记录见 `P1_REMEDIATION_PLAN.md`。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
@@ -145,6 +145,8 @@
 ```
 
 ## 5. P3 真实判题闭环 Prompt
+
+前置条件为 P2 题库基线和 `P2_REMEDIATION_PLAN.md` 的 A2R 修订验收通过。
 
 ```text
 执行 P3。该阶段交付真实可恢复的判题链路。
@@ -335,10 +337,20 @@
 
 ## 13. P1 审阅后修订入口
 
+本节保留为 P1 修订历史。当前 P2 修订入口见第 14 节。
+
 发送以下短指令即可进入本轮任务。详细执行 Prompt 和逐项实现要求见 `P1_REMEDIATION_PLAN.md`。
 
 ```text
 请读取 docs/P1_REMEDIATION_PLAN.md，执行第 8 节的完整 Prompt。
 先完成 R1 测试环境隔离，再依次修复 R2–R6，按 ACCEPTANCE_CHECKLIST 的 A1R 验收。
 完成后提交 P1 修订结果、实际验证记录和可回退提交号，将 P2 标记为待开始。
+```
+
+## 14. P2 审阅后修订入口
+
+```text
+请读取 docs/P2_REMEDIATION_PLAN.md，执行第 8 节完整 Prompt。
+先完成测试文件隔离，再修复 GC 并发、发布版本不可变、Markdown 保真和 ZIP 路径冲突。
+按 A2R 验收，交付修订提交与实际验证记录，通过后将 P3 标记为待开始。
 ```

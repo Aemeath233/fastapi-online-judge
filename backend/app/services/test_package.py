@@ -12,6 +12,7 @@ import json
 import posixpath
 import re
 import stat
+import unicodedata
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,15 @@ _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _CHUNK = 65536
 #: 未引用文件告警上限（避免报告体失控）
 _MAX_WARNINGS = 100
+#: Windows 保留设备名（跨平台可移植性约束，含带扩展名写法）
+_RESERVED_WINDOWS_NAMES = {
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+}
 
 
 @dataclass
@@ -114,6 +124,78 @@ def _check_dot_segments(value: str, locator: str) -> None:
             _raise(_invalid("PATH_INVALID", "路径段不允许为 . 或 ..", locator))
 
 
+def _portable_entry_key(name: str, *, is_dir: bool) -> str:
+    """ZIP 条目名的跨平台归一化键（保留原文用于显示，键用于冲突检测）。
+
+    规则：逐段 NFC + casefold；拒绝空段/`.`/`..`/反斜杠/尾随点或空格/Windows 设备名。
+    """
+    raw = name[:-1] if is_dir and name.endswith("/") else name
+    if not raw:
+        _raise(_invalid("PATH_INVALID", "ZIP 条目名为空", f"zip:{name}"))
+    parts: list[str] = []
+    for seg in raw.split("/"):
+        if seg in ("", ".", ".."):
+            _raise(_invalid("PATH_INVALID", "条目名包含空段或点段", f"zip:{name}"))
+        if "\\" in seg:
+            _raise(_invalid("PATH_INVALID", "条目名不允许包含反斜杠", f"zip:{name}"))
+        if seg.endswith((" ", ".")):
+            _raise(_invalid("PATH_INVALID", "条目名不允许尾随空格或点", f"zip:{name}"))
+        if seg.split(".")[0].casefold() in _RESERVED_WINDOWS_NAMES:
+            _raise(_invalid("PATH_INVALID", "条目名使用了 Windows 保留设备名", f"zip:{name}"))
+        parts.append(unicodedata.normalize("NFC", seg).casefold())
+    return "/".join(parts)
+
+
+def _check_entry_collisions(infos: list[zipfile.ZipInfo]) -> None:
+    """建立文件名索引前扫描全部条目：重复、大小写别名、文件/目录前缀冲突。"""
+    seen: dict[str, str] = {}
+    files: set[str] = set()
+    manifest_entries = 0
+    for info in infos:
+        name = info.filename
+        locator = f"zip:{name}"
+        key = _portable_entry_key(name, is_dir=info.is_dir())
+        if key in seen:
+            _raise(
+                _invalid(
+                    "DUPLICATE_PATH",
+                    f"ZIP 条目归一化后重复：{name}（与 {seen[key]} 冲突）",
+                    locator,
+                )
+            )
+        if key == "manifest.json":
+            manifest_entries += 1
+            if manifest_entries > 1:
+                _raise(_invalid("DUPLICATE_PATH", "manifest.json 重复出现", locator))
+        seen[key] = name
+        if not info.is_dir():
+            files.add(key)
+    # 文件被用作目录（a 与 a/b 同时存在）
+    for key in sorted(files):
+        segments = key.split("/")
+        for idx in range(1, len(segments)):
+            prefix = "/".join(segments[:idx])
+            if prefix in files:
+                _raise(
+                    _invalid(
+                        "DUPLICATE_PATH",
+                        f"文件与目录前缀冲突：{seen[prefix]} vs {seen[key]}",
+                        f"zip:{seen[key]}",
+                    )
+                )
+
+
+def _file_meta(path: Path) -> tuple[int, str]:
+    """从实际落盘文件重算大小与 SHA256（用于与解压流摘要交叉校验）。"""
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as fh:
+        while chunk := fh.read(_CHUNK):
+            size += len(chunk)
+            digest.update(chunk)
+    return size, digest.hexdigest()
+
+
 def validate_package(
     zip_path: Path,
     extract_dir: Path,
@@ -147,6 +229,9 @@ def validate_package(
             header_total += info.file_size
         if header_total > limits.total_max_bytes:
             _raise(_too_large("解压总量超过上限"))
+
+        # 跨平台条目冲突/别名先于任何落盘（R5）
+        _check_entry_collisions(infos)
 
         by_name: dict[str, zipfile.ZipInfo] = {i.filename: i for i in infos}
 
@@ -291,6 +376,20 @@ def validate_package(
             dest = extract_dir / normalized
             file_digests[normalized] = _extract_file(zf, info, dest, limits, counters)
 
+        # 落盘完整性：逐文件重算大小/SHA256 与解压流摘要交叉校验（R5）
+        file_meta: dict[str, tuple[int, str]] = {}
+        for normalized in sorted(file_digests):
+            size, sha = _file_meta(extract_dir / normalized)
+            if sha != file_digests[normalized]:
+                _raise(
+                    _invalid(
+                        "FILE_CONTENT_MISMATCH",
+                        f"落盘文件摘要与解压流不一致：{normalized}",
+                        f"zip:{normalized}",
+                    )
+                )
+            file_meta[normalized] = (size, sha)
+
         for idx, case in enumerate(cases):
             in_norm = _normalize_ref(case["input"], f"cases[{idx}].input")
             ans_norm = _normalize_ref(case["answer"], f"cases[{idx}].answer")
@@ -300,10 +399,10 @@ def validate_package(
                     "ordinal": idx + 1,
                     "input_key": in_norm,
                     "answer_key": ans_norm,
-                    "input_bytes": (extract_dir / in_norm).stat().st_size,
-                    "answer_bytes": (extract_dir / ans_norm).stat().st_size,
-                    "input_sha256": file_digests[in_norm],
-                    "answer_sha256": file_digests[ans_norm],
+                    "input_bytes": file_meta[in_norm][0],
+                    "answer_bytes": file_meta[ans_norm][0],
+                    "input_sha256": file_meta[in_norm][1],
+                    "answer_sha256": file_meta[ans_norm][1],
                 }
             )
 

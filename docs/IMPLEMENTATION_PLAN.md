@@ -2,7 +2,7 @@
 
 文档日期为 2026-11-06。本文是项目实现基线，配套文件为 `AI_EXECUTION_PROMPTS.md` 和 `ACCEPTANCE_CHECKLIST.md`。
 
-P1 审阅后的补充实施要求见 `P1_REMEDIATION_PLAN.md`，对应验收为 A1R。现阶段先完成该修订，再进入 P2 题库与后台。
+P1 审阅后的补充实施要求见 `P1_REMEDIATION_PLAN.md`，对应验收为 A1R。当前 P2 审阅后修订见 `P2_REMEDIATION_PLAN.md`，对应 A2R，完成后进入 P3 真实判题闭环。
 
 ## 1. 目标与默认决策
 

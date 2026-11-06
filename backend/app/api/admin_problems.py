@@ -202,14 +202,15 @@ async def admin_create_version(
     user: AdminUser,
 ) -> AdminVersionDetail:
     problem = await _get_problem(db, problem_id)
-    version = await create_version(
-        db,
-        problem=problem,
-        body=body,
-        actor_id=user.id,
-        request_id=getattr(request.state, "request_id", None),
-    )
-    await db.commit()
+    async with storage.storage_write_lock():
+        version = await create_version(
+            db,
+            problem=problem,
+            body=body,
+            actor_id=user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        await db.commit()
     return version_detail(version, problem.published_version_id)
 
 
@@ -238,14 +239,15 @@ async def admin_patch_version(
     user: AdminUser,
 ) -> AdminVersionDetail:
     version = await _get_version(db, version_id)
-    await patch_version(
-        db,
-        version=version,
-        body=body,
-        actor_id=user.id,
-        request_id=getattr(request.state, "request_id", None),
-    )
-    await db.commit()
+    async with storage.storage_write_lock():
+        await patch_version(
+            db,
+            version=version,
+            body=body,
+            actor_id=user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        await db.commit()
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None
     return version_detail(version, problem.published_version_id)
@@ -256,13 +258,14 @@ async def admin_publish_version(
     request: Request, version_id: str, db: DbSession, user: AdminUser
 ) -> AdminVersionDetail:
     version = await _get_version(db, version_id)
-    await publish_version(
-        db,
-        version=version,
-        actor_id=user.id,
-        request_id=getattr(request.state, "request_id", None),
-    )
-    await db.commit()
+    async with storage.storage_write_lock():
+        await publish_version(
+            db,
+            version=version,
+            actor_id=user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        await db.commit()
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None
     return version_detail(version, problem.published_version_id)
@@ -284,62 +287,67 @@ async def admin_upload_test_suite(
     limits = PackageLimits.from_settings()
     zip_path = storage.tmp_dir() / f"upload_{uuid4().hex}.zip"
     extract_dir = storage.tmp_dir() / f"extract_{uuid4().hex}"
-    try:
-        written = 0
+    with storage.tmp_lease(zip_path), storage.tmp_lease(extract_dir):
         try:
-            with zip_path.open("wb") as fh:
-                while chunk := await file.read(_UPLOAD_CHUNK):
-                    written += len(chunk)
-                    if written > limits.zip_max_bytes:
-                        raise PackageError(
-                            "UPLOAD_TOO_LARGE",
-                            "数据包体积超出限制",
-                            413,
-                            [{"code": "UPLOAD_TOO_LARGE", "message": "ZIP 超过大小上限"}],
-                        )
-                    fh.write(chunk)
+            written = 0
+            try:
+                with zip_path.open("wb") as fh:
+                    while chunk := await file.read(_UPLOAD_CHUNK):
+                        written += len(chunk)
+                        if written > limits.zip_max_bytes:
+                            raise PackageError(
+                                "UPLOAD_TOO_LARGE",
+                                "数据包体积超出限制",
+                                413,
+                                [{"code": "UPLOAD_TOO_LARGE", "message": "ZIP 超过大小上限"}],
+                            )
+                        fh.write(chunk)
+            finally:
+                await file.close()
+
+            # 锁外：接收与校验；锁内：内容落位 + 引用建立 + 提交（与 GC 互斥）
+            outcome = validate_package(zip_path, extract_dir, limits)
+            async with storage.storage_write_lock():
+                storage_key = storage.atomic_publish(extract_dir, outcome["content_hash"])
+
+                suite = TestSuite(
+                    content_hash=outcome["content_hash"],
+                    storage_key=storage_key,
+                    manifest=outcome["manifest"],
+                    case_count=outcome["report"]["case_count"],
+                    file_count=outcome["report"]["file_count"],
+                    total_bytes=outcome["report"]["total_bytes"],
+                    created_by=user.id,
+                )
+                db.add(suite)
+                await db.flush()
+                for row in outcome["cases"]:
+                    db.add(TestCase(test_suite_id=suite.id, **row))
+                await audit.record(
+                    db,
+                    actor_id=user.id,
+                    action="test_suite.upload",
+                    object_type="test_suite",
+                    object_id=suite.id,
+                    summary=(
+                        f"题目 {problem.slug} 上传数据包：{suite.case_count} 测试点 / "
+                        f"{suite.file_count} 文件 / {suite.total_bytes} 字节"
+                    ),
+                    request_id=getattr(request.state, "request_id", None),
+                )
+                # DB 失败时 content 目录已落位：由宽限期 GC 回收（§6.1 孤立文件）
+                await db.commit()
+            return TestSuiteUploadResponse(
+                test_suite_id=suite.id,
+                report=ValidationReport.model_validate(outcome["report"]),
+            )
+        except PackageError as exc:
+            raise AppError(
+                exc.top_code, exc.message, exc.status_code, {"errors": exc.errors}
+            ) from exc
         finally:
-            await file.close()
-
-        outcome = validate_package(zip_path, extract_dir, limits)
-        storage_key = storage.atomic_publish(extract_dir, outcome["content_hash"])
-
-        suite = TestSuite(
-            content_hash=outcome["content_hash"],
-            storage_key=storage_key,
-            manifest=outcome["manifest"],
-            case_count=outcome["report"]["case_count"],
-            file_count=outcome["report"]["file_count"],
-            total_bytes=outcome["report"]["total_bytes"],
-            created_by=user.id,
-        )
-        db.add(suite)
-        await db.flush()
-        for row in outcome["cases"]:
-            db.add(TestCase(test_suite_id=suite.id, **row))
-        await audit.record(
-            db,
-            actor_id=user.id,
-            action="test_suite.upload",
-            object_type="test_suite",
-            object_id=suite.id,
-            summary=(
-                f"题目 {problem.slug} 上传数据包：{suite.case_count} 测试点 / "
-                f"{suite.file_count} 文件 / {suite.total_bytes} 字节"
-            ),
-            request_id=getattr(request.state, "request_id", None),
-        )
-        # DB 失败时 content 目录已落位：由宽限期 GC 回收（§6.1 孤立文件）
-        await db.commit()
-        return TestSuiteUploadResponse(
-            test_suite_id=suite.id,
-            report=ValidationReport.model_validate(outcome["report"]),
-        )
-    except PackageError as exc:
-        raise AppError(exc.top_code, exc.message, exc.status_code, {"errors": exc.errors}) from exc
-    finally:
-        zip_path.unlink(missing_ok=True)
-        shutil.rmtree(extract_dir, ignore_errors=True)
+            zip_path.unlink(missing_ok=True)
+            shutil.rmtree(extract_dir, ignore_errors=True)
 
 
 @router.get("/test-suites/{suite_id}", response_model=ValidationReport)

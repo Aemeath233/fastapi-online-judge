@@ -480,11 +480,58 @@ async def test_bad_ids_return_404(admin: httpx.AsyncClient):
     assert r.status_code == 404 and r.json()["code"] == "NOT_FOUND"
 
 
-# ---------- Markdown 写入清洗 ----------
+# ---------- Markdown 源文保真（R4） ----------
+
+CODE_BLOCK = """## 题解示例
+
+```cpp
+#include <iostream>
+#include <bits/stdc++.h>
+int main() { std::vector<int> v; if (1 < 2 && 3 > 2) return 0; }
+```
+
+行内代码：`vector<int>`、`a < b`、`x && y`。
+"""
 
 
-async def test_markdown_sanitized_on_patch(admin: httpx.AsyncClient):
-    detail = await create_problem(admin, slug="xss-problem")
+async def test_markdown_source_fidelity(admin: httpx.AsyncClient):
+    """服务端保存原始 Markdown：代码块/尖括号/运算符/实体不被改写，反复读写稳定。"""
+    detail = await create_problem(admin, slug="fidelity-problem")
+    version_id = detail["versions"][0]["id"]
+    payload = CODE_BLOCK + "\n**加粗保留**，[正常链接](https://example.com)"
+    for _ in range(2):
+        r = await write(
+            admin,
+            "PATCH",
+            f"/api/v1/admin/versions/{version_id}",
+            json={"statement_md": payload},
+        )
+        assert r.status_code == 200, r.text
+        stored = r.json()["statement_md"]
+        assert stored == payload
+        assert "#include <iostream>" in stored
+        assert "#include <bits/stdc++.h>" in stored
+        assert "1 < 2 && 3 > 2" in stored
+        assert "`vector<int>`" in stored
+        assert "&lt;" not in stored and "&amp;" not in stored
+
+    # 经发布与公开读取后仍为同一源文
+    uploaded = await upload_suite(admin, detail["id"])
+    r = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/versions/{version_id}",
+        json={"test_suite_id": int(uploaded["test_suite_id"])},
+    )
+    assert r.status_code == 200
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert r.status_code == 200, r.text
+    assert r.json()["statement_md"] == payload
+
+
+async def test_markdown_raw_html_stored_but_frontend_sanitizes(admin: httpx.AsyncClient):
+    """原始 HTML/危险链接按源码保存（前端渲染入口负责清洗），不再服务端改写。"""
+    detail = await create_problem(admin, slug="raw-md-problem")
     version_id = detail["versions"][0]["id"]
     payload = (
         "<script>alert(1)</script>\n\n"
@@ -499,8 +546,4 @@ async def test_markdown_sanitized_on_patch(admin: httpx.AsyncClient):
         json={"statement_md": payload},
     )
     assert r.status_code == 200, r.text
-    statement = r.json()["statement_md"]
-    assert "<script" not in statement
-    assert "onerror" not in statement
-    assert "javascript:" not in statement
-    assert "**保留加粗**" in statement
+    assert r.json()["statement_md"] == payload

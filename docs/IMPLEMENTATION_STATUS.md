@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P2 题库与后台完成并通过 A2 验收：建题→上传数据包→发布→公开浏览真实闭环；后端 112 passed，前端 6 passed，浏览器走查 12/12 PASS）。
+最后更新：2026-11-06（P2-R1 至 P2-R5 审阅后修订完成并通过 A2R；后端 147 passed / 1 skipped，前端 11 passed，浏览器回归 7/7 PASS；P3 待开始）。
 
 ## 当前进度
 
@@ -10,14 +10,14 @@
 | --- | --- | --- |
 | P0 规格定稿 | ✅ 完成（2026-11-06） | A0 |
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
-| P2 题库与后台 | ✅ 完成（2026-11-06） | A2（14 项已逐项回填） |
+| P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ⬜ 未开始 | A3、A4 |
 | P4 刷题体验与练习榜 | ⬜ 未开始 | A5 |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P3 待开始**。P0、P1（含 A1R 修订轮）与 P2 均已完成，可回退提交已保留。执行入口：P3 用 `AI_EXECUTION_PROMPTS.md` 第 5 节。
+当前阶段为 **P3 待开始**。P0、P1、P2（基础 + P2-R1–R5 修订）均已完成，修订提交可回退。执行入口：P3 用 `AI_EXECUTION_PROMPTS.md` 第 5 节，并沿用本轮文件隔离、引用与版本基线。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`nginx/oj.conf`）、`docs/openapi.json`；P1、P2 阶段均已保留可回退提交。
 
@@ -329,7 +329,7 @@ python 走查脚本（Playwright headless）                          # 12/12 PA
 
 ### 下一步
 
-**P3 待开始**：按 `docs/AI_EXECUTION_PROMPTS.md` 第 5 节执行真实判题闭环（go-judge 镜像、提交/评测/Worker、结果状态机与 A3/A4 验收）。
+先完成当前 P2 审阅后修订与 A2R，随后按 `docs/AI_EXECUTION_PROMPTS.md` 第 5 节执行 P3。
 
 ## P2 交付与实际验证（2026-11-06，实测）
 
@@ -423,6 +423,101 @@ pnpm type-check && pnpm build                                 # 通过（chunk �
 - 前端 `index` chunk 仍 ~874 KB（element-plus 全量引入 + markdown-it/DOMPurify），构建告警保留，[可逆] 后续按需拆包。
 - 浏览器走查控制台有 401/404/422 资源错误，均对应「匿名 me」「故意 404 详情」「坏包 422」的预期负向路径，无未捕获 JS 异常。
 - 开发库保留多轮走查产生的 `p2-walk-*`/`p2-private-*`/`p2-badpkg-*` 与 `debug-*` 草稿题（仅开发环境，不进入仓库）。
+
+## P2 独立审阅与修订计划
+
+审阅基线为 `8e944b4`。审阅者复跑后端 112 项、前端 6 项测试和其余静态/构建门禁，均通过。新增审阅项如下。
+
+| 编号 | 问题 | 审阅证据 | 状态 |
+| --- | --- | --- | --- |
+| P2-R1 | 测试文件目录与应用默认目录共享 | 测试环境覆盖改变数据库，存储目录保持相同 | ✅ 已修订（2026-11-06） |
+| P2-R2 | GC 删除并发上传复用的内容 | 上传 201、套件行存在，GC 后目录消失 | ✅ 已修订（2026-11-06） |
+| P2-R3 | 并发编辑改变已发布版本 | 发布与迟到 PATCH 均为 200，published 题面改变 | ✅ 已修订（2026-11-06） |
+| P2-R4 | Markdown 清洗改写代码 | C++ include 头文件消失，小于号转为实体文本 | ✅ 已修订（2026-11-06） |
+| P2-R5 | ZIP 名称冲突覆盖数据 | 同名条目被接受，Windows 大小写别名导致摘要与文件不一致 | ✅ 已修订（2026-11-06） |
+
+P2-R1 依据配置和调用链核对，其余使用真实专用测试数据库、独立临时目录与受控交错复现。复现临时资源已清理。浏览器基础结果沿用执行者历史记录，本轮需补修订回归。
+
+当前默认决策为每轮临时文件空间、跨进程存储写锁、Markdown 源文保真与渲染清洗、统一跨平台 ZIP 冲突策略。先按 AGENTS.md 更新必要契约，再由执行者实现并回填 A2R。完整实现与验收要求见 `P2_REMEDIATION_PLAN.md`。
+
+## 下一步（P2 修订）
+
+✅ 已完成 P2-R1 至 P2-R5，A2R 逐项回填，修订提交见对话交付（父提交 `8e944b4`）。下一步按 P3 Prompt 执行真实判题闭环。
+
+## P2-R1–R5 修订实施记录（2026-11-06）
+
+### 修订内容
+
+| 编号 | 修订 | 关键实现 |
+| --- | --- | --- |
+| P2-R1 | 测试文件空间隔离 | `tests/envcheck.py` 新增 `prepare_test_storage`/`check_storage_isolation`/`cleanup_test_storage`；`tests/conftest.py` 在导入 app 前创建 `%TEMP%/oj-p2-testdata-<rand>/{run.json,testdata}` 并覆盖 `TEST_DATA_DIR`、`OJ_TEST_RUN_ID`、`STORAGE_LOCK_NAMESPACE`；每测试后清空本轮 `content/` 与 `tmp/` |
+| P2-R2 | GC 与内容发布并发一致 | `app/storage.storage_write_lock`（PostgreSQL 会话级 advisory lock + 专用连接 + 异常解锁 + 同任务可重入）；上传、seed-demo、create_version、patch_version、publish_version、gc_test_data 接入；GC 锁内重查引用并保持到文件删除；`tmp_lease` 保护活动上传；`atomic_publish` 复用前校验 `manifest.json` |
+| P2-R3 | 发布版本并发不可变 | `_lock_problem`/`_lock_version`（`with_for_update()` + `populate_existing`）；PATCH/publish 锁后按数据库当前行判断 draft；`create_version` 以 Problem 行锁串行化单草稿 |
+| P2-R4 | Markdown 源文保真 | 删除 `app/services/markdown.py` 与 bleach 依赖；PATCH 保存原始 Markdown；前端 `renderMarkdown`（markdown-it → DOMPurify）为唯一清洗入口 |
+| P2-R5 | ZIP 条目与跨平台路径 | 建立字典/落盘前扫描全部 ZipInfo：NFC+casefold 归一化、重复 manifest/同名/大小写别名/尾随点空格/Windows 设备名/文件-目录前缀冲突；解压后逐文件重算大小/SHA256 交叉校验（`FILE_CONTENT_MISMATCH`） |
+
+### 锁方案与顺序
+
+- 锁对象：PostgreSQL 会话级 advisory lock（`pg_advisory_lock(hashtext(namespace))`），命名空间由 `settings.storage_lock_namespace` 统一（API/CLI 相同，测试每轮 `oj-test-<run_id>`）。
+- 生命周期：上传在锁外接收/校验；锁内内容落位、TestSuite/TestCase/审计写入、`commit`；释放前显式 `pg_advisory_unlock` 并归还连接；异常路径同样解锁（进程异常退出则由会话结束自动释放）。
+- 顺序：存储写锁 → Problem 行（`FOR UPDATE`）→ ProblemVersion 行（`FOR UPDATE`）→ TestSuite 行（读取/受存储锁保护）。同任务嵌套调用通过 ContextVar 深度计数避免自锁。
+- GC：锁内读取候选 → 删除无引用套件行并提交 → 重新读取引用 → 删除超期且无引用内容目录 → 释放；DB 删除失败返回 `commit_failed=1` 并保留文件；活动租约跳过。
+
+### 实际命令与结果（A2R）
+
+```text
+wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -p fastapi-oj-test -f compose.test.yml up -d'
+                                                             # 专用测试栈 healthy（15432/16379）
+cd backend && uv run --frozen ruff check .                   # All checks passed!
+uv run ruff format --check .                                 # 55 files already formatted
+uv run mypy app                                              # Success: no issues found (40 files)
+uv run python -u -m pytest -q                                # 147 passed, 1 skipped in 24.60s
+                                                             # （原 112 + remediation 18 + package 8 + admin 2 + envcheck 8）
+cd frontend && pnpm gen:api                                  # schema.d.ts 无 diff
+pnpm test                                                    # 2 files / 11 tests passed
+pnpm type-check && pnpm build                                # 通过
+uv run python - <<'PY' ... 导出 docs/openapi.json ...        # 已再导出，schema 无变化
+```
+
+### 资源隔离与清理范围（P2-R1）
+
+- 每轮测试父目录：`%TEMP%/oj-p2-testdata-<uuid>/`，含 `run.json`（`purpose=fastapi-oj-tests`、`run_id`、创建时间）与 `testdata/`。
+- 业务目录解析优先级：进程环境 `TEST_DATA_DIR` > `backend/.env` > 默认 `backend/data/testdata`，比较发生在覆盖之前；相等/父子/链接别名重合一律在连接前拒绝。
+- 清理条件：路径必须无链接重定向、位于系统临时目录内、不是文件系统根、与业务目录无重合、`run.json` 的 purpose/run_id 与本轮一致；全部满足才 `rmtree`，失败输出可定位残留路径。
+- 数据库/Redis 仍为专用测试栈（`fastapi-oj-test` project，15432/16379，Redis logical DB 互异）；测试结束检查无 `oj-p2-testdata-*` 残留。
+
+### 契约修改（P2-R）
+
+1. §10 `statement_md`：由“Markdown，服务端清洗”改为“Markdown 原文（保存与返回均为源文；HTML 清洗由前端统一渲染入口完成）”。
+2. §13.1 新增跨平台可移植性规则（大小写别名/重复 manifest/文件-目录前缀 → `DUPLICATE_PATH`；尾随点空格/设备名/空段/点段 → `PATH_INVALID`）。
+3. §13.4 新增 #16 `FILE_CONTENT_MISMATCH`（落盘摘要与解压流不一致的完整性交叉校验，正常路径不可达）。
+
+### 反向验证（修复前后差异）
+
+| 编号 | 反向操作 | 旧行为复现 |
+| --- | --- | --- |
+| P2-R5 | 临时禁用 `_check_entry_collisions` | 重复 `tests/001.in` 被接受，落盘为最后一个条目内容 `9 9`，记录摘要与首个引用不一致 |
+| P2-R3 | 临时替换 `_lock_version`（不刷新） | 已发布版本被迟到 PATCH 改写为「迟到编辑写入已发布版本」 |
+| P2-R2 | 模拟旧无锁时序（引用快照后上传复用目录） | GC 继续删除刚被上传复用的内容目录 |
+| P2-R4 | 用 `8e944b4` 的旧 `clean_markdown`（bleach 6.4.0）处理同一源文 | `#include <iostream>` 变为 `#include `、`1 < 2` 变为 `1 &lt; 2`、`vector<int>` 变为 `vector` |
+
+### 历史数据只读核对
+
+- dev 库（oj）：6 个发布版本、13 个草稿；仅 1 条 `#include` 命中为本次修复后的合法源文，无 `&lt;`/`&amp;` 污染；7 个测试集 manifest 全部存在，28 条 case 的大小/SHA256 与实际文件逐项一致。测试库（oj_test）为空。**无需恢复**；如后续发现受损历史源文，按可信原文或原 ZIP 重新上传（指纹去重）并绑定新版本。
+
+### 浏览器回归（`%TEMP%\oj_p2r_walkthrough.py`，7/7 PASS）
+
+| # | 操作 | 预期 | 实际 |
+| --- | --- | --- | --- |
+| R1 | 管理端新建公开题 | 进入详情 | PASS |
+| R2 | 保存含 C++/XSS 的题面后刷新 | 编辑器源码含 `#include <iostream>` 与 `1 < 2 && 3 > 2` | PASS |
+| R3 | 上传 A+B 数据包 | 报告通过、2 测试点 | PASS |
+| R4 | 发布 | 状态已发布 | PASS |
+| R5 | 匿名详情 | 代码文本保真、无 script/onerror/javascript: 链接 | PASS |
+| R6 | 匿名访问私有题 | 统一 404 | PASS |
+| R7 | 归档 | 状态已归档 | PASS |
+
+截图 `%TEMP%\oj_p2r_walk\`（4 张）。环境：WSL2 Ubuntu（`memory=2GB`、`swap=1GB`）、dev 栈 5432/6379、`uv run python -m app --port 8000`、vite `http://localhost:5173`。
 
 ## 后续 P3 输入
 

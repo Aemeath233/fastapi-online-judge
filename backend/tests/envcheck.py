@@ -6,8 +6,14 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import tempfile
 from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 # 业务目标（app/core/config.py 默认值），用于“测试指向业务目标”的预检
 _DEV_DATABASE_URL = "postgresql+psycopg://oj:oj@localhost:5432/oj"
@@ -35,6 +41,107 @@ class TestEnvError(RuntimeError):
     """测试配置无效；发生在任何连接、迁移与清理之前。"""
 
     __test__ = False  # 非测试类，避免 pytest 收集
+
+
+# --- 文件存储隔离（P2-R1） ---
+
+STORAGE_MARKER_NAME = "run.json"
+STORAGE_MARKER_PURPOSE = "fastapi-oj-tests"
+
+
+def resolve_business_test_data_dir(
+    environ: Mapping[str, str], env_file: str | None, backend_dir: str
+) -> str:
+    """业务存储目录：进程环境 > 项目 .env > 应用默认 data/testdata（相对 backend）。"""
+    raw = environ.get("TEST_DATA_DIR") or load_env_file(env_file or "").get("TEST_DATA_DIR")
+    path = Path(raw or "data/testdata")
+    if not path.is_absolute():
+        path = Path(backend_dir) / path
+    return str(path.resolve())
+
+
+def check_storage_isolation(test_dir: str, business_dir: str) -> None:
+    """测试存储目录必须与业务目录解析后互不相等、互不包含（含符号链接重定向）。"""
+    test_path = Path(test_dir).resolve()
+    business_path = Path(business_dir).resolve()
+    if test_path == Path(test_path.anchor):
+        raise TestEnvError(f"测试存储目录不能是文件系统根：{test_path}")
+    if test_path == business_path:
+        raise TestEnvError(
+            f"测试存储目录与业务存储目录相同（{test_path}）；拒绝在业务目录上执行测试清理"
+        )
+    if business_path in test_path.parents:
+        raise TestEnvError(
+            f"测试存储目录位于业务存储目录内（{test_path} ⊂ {business_path}）；拒绝执行测试清理"
+        )
+    if test_path in business_path.parents:
+        raise TestEnvError(
+            f"业务存储目录位于测试存储目录内（{business_path} ⊂ {test_path}）；拒绝执行测试清理"
+        )
+
+
+def prepare_test_storage(
+    environ: Mapping[str, str], env_file: str | None, backend_dir: str
+) -> dict[str, str]:
+    """创建本轮独立临时存储空间并校验归属，返回注入进程的环境信息。
+
+    目录布局：<parent>/run.json（用途 + run_id 标记）、<parent>/testdata（应用存储根）。
+    任何校验失败都会先清理临时父目录再抛错，不留下无主资源。
+    """
+    business = resolve_business_test_data_dir(environ, env_file, backend_dir)
+    run_id = uuid4().hex
+    parent = Path(tempfile.mkdtemp(prefix="oj-p2-testdata-")).resolve()
+    test_root = parent / "testdata"
+    try:
+        test_root.mkdir(parents=True, exist_ok=False)
+        marker = {
+            "purpose": STORAGE_MARKER_PURPOSE,
+            "run_id": run_id,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        (parent / STORAGE_MARKER_NAME).write_text(
+            json.dumps(marker, ensure_ascii=False), encoding="utf-8"
+        )
+        check_storage_isolation(str(test_root), business)
+    except BaseException:
+        shutil.rmtree(parent, ignore_errors=True)
+        raise
+    return {
+        "parent": str(parent),
+        "test_data_dir": str(test_root),
+        "run_id": run_id,
+        "business_dir": business,
+    }
+
+
+def cleanup_test_storage(
+    parent: str, run_id: str, business_dir: str | None = None
+) -> tuple[bool, str]:
+    """仅清理本轮拥有的临时空间；标记/位置/归属不符时拒绝并返回原因。"""
+    path = Path(parent)
+    resolved = path.resolve()
+    if resolved != path:
+        return False, f"临时目录存在链接重定向：{path} -> {resolved}"
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    if temp_root not in resolved.parents:
+        return False, f"临时目录不在系统临时目录内：{resolved}"
+    if resolved == Path(resolved.anchor):
+        return False, f"拒绝删除文件系统根：{resolved}"
+    if business_dir is not None:
+        business = Path(business_dir).resolve()
+        if resolved == business or business in resolved.parents or resolved in business.parents:
+            return False, f"临时目录与业务存储目录重合或包含，拒绝清理：{resolved} vs {business}"
+    try:
+        marker = json.loads((resolved / STORAGE_MARKER_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"运行标记缺失或不可读（{resolved}）：{exc}"
+    if marker.get("purpose") != STORAGE_MARKER_PURPOSE or marker.get("run_id") != run_id:
+        return False, f"运行标记不匹配，拒绝清理：{resolved}"
+    try:
+        shutil.rmtree(resolved)
+    except OSError as exc:
+        return False, f"清理失败，残留资源 {resolved}：{exc}"
+    return True, ""
 
 
 def load_env_file(path: str) -> dict[str, str]:

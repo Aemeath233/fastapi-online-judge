@@ -19,9 +19,11 @@ import json
 import shutil
 import sys
 import zipfile
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import storage
 from app.core.db import session_scope
@@ -81,132 +83,134 @@ async def seed_demo() -> int:
     """幂等导入演示题目与样例数据包（走 validate→publish→绑定→发布 真实链路）。"""
     zip_path = storage.tmp_dir() / f"seed_{uuid4().hex}.zip"
     extract_dir = storage.tmp_dir() / f"seed_extract_{uuid4().hex}"
-    try:
-        zip_path.write_bytes(build_demo_zip())
-        async with session_scope() as db:
-            actor_id = await _actor_id(db)
-            problem = (
-                await db.execute(select(Problem).where(Problem.slug == DEMO_SLUG))
-            ).scalar_one_or_none()
-            if problem is None:
-                problem = await problem_service.create_problem(
-                    db,
-                    body=problem_service.CreateProblemRequest(
-                        title=DEMO_TITLE,
-                        slug=DEMO_SLUG,
-                        difficulty="easy",
-                        visibility="public",
-                        tags=["入门", "模拟"],
-                    ),
-                    actor_id=actor_id,
-                    request_id="cli.seed-demo",
-                )
-            else:
-                await problem_service.patch_problem(
-                    db,
-                    problem=problem,
-                    body=problem_service.UpdateProblemRequest(
-                        title=DEMO_TITLE,
-                        difficulty="easy",
-                        visibility="public",
-                        tags=["入门", "模拟"],
-                    ),
-                    actor_id=actor_id,
-                    request_id="cli.seed-demo",
-                )
-
-            # 先校验（含 content_hash），再判断是否已是最新
-            outcome = validate_package(zip_path, extract_dir)
-            content_hash = outcome["content_hash"]
-
-            published: ProblemVersion | None = None
-            if problem.published_version_id is not None:
-                published = await db.get(ProblemVersion, problem.published_version_id)
-            if published is not None and published.statement_md == DEMO_STATEMENT:
-                suite = (
-                    (
-                        await db.execute(
-                            select(TestSuite).where(TestSuite.content_hash == content_hash)
-                        )
+    with storage.tmp_lease(zip_path), storage.tmp_lease(extract_dir):
+        try:
+            zip_path.write_bytes(build_demo_zip())
+            async with session_scope() as db:
+                actor_id = await _actor_id(db)
+                problem = (
+                    await db.execute(select(Problem).where(Problem.slug == DEMO_SLUG))
+                ).scalar_one_or_none()
+                if problem is None:
+                    problem = await problem_service.create_problem(
+                        db,
+                        body=problem_service.CreateProblemRequest(
+                            title=DEMO_TITLE,
+                            slug=DEMO_SLUG,
+                            difficulty="easy",
+                            visibility="public",
+                            tags=["入门", "模拟"],
+                        ),
+                        actor_id=actor_id,
+                        request_id="cli.seed-demo",
                     )
-                    .scalars()
-                    .first()
-                )
-                if suite is not None and published.test_suite_id == suite.id:
-                    print(
-                        f"演示题目 {DEMO_SLUG} 已是最新（v{published.version_no}，套件 {suite.id}）"
+                else:
+                    await problem_service.patch_problem(
+                        db,
+                        problem=problem,
+                        body=problem_service.UpdateProblemRequest(
+                            title=DEMO_TITLE,
+                            difficulty="easy",
+                            visibility="public",
+                            tags=["入门", "模拟"],
+                        ),
+                        actor_id=actor_id,
+                        request_id="cli.seed-demo",
                     )
-                    return 0
 
-            suite = (
-                (await db.execute(select(TestSuite).where(TestSuite.content_hash == content_hash)))
-                .scalars()
-                .first()
-            )
-            if suite is None:
-                storage_key = storage.atomic_publish(extract_dir, content_hash)
-                suite = TestSuite(
-                    content_hash=content_hash,
-                    storage_key=storage_key,
-                    manifest=outcome["manifest"],
-                    case_count=outcome["report"]["case_count"],
-                    file_count=outcome["report"]["file_count"],
-                    total_bytes=outcome["report"]["total_bytes"],
-                    created_by=actor_id,
-                )
-                db.add(suite)
-                await db.flush()
-                for row in outcome["cases"]:
-                    db.add(TestCase(test_suite_id=suite.id, **row))
-            else:
-                storage.atomic_publish(extract_dir, content_hash)
+                # 校验（含 content_hash）在锁外完成
+                outcome = validate_package(zip_path, extract_dir)
+                async with storage.storage_write_lock():
+                    message = await _seed_apply(db, problem, outcome, actor_id)
+                    await db.commit()
+                print(message)
+            return 0
+        finally:
+            zip_path.unlink(missing_ok=True)
+            shutil.rmtree(extract_dir, ignore_errors=True)
 
-            draft = (
-                await db.execute(
-                    select(ProblemVersion).where(
-                        ProblemVersion.problem_id == problem.id,
-                        ProblemVersion.status == "draft",
-                    )
-                )
-            ).scalar_one_or_none()
-            if draft is None:
-                draft = await problem_service.create_version(
-                    db,
-                    problem=problem,
-                    body=problem_service.CreateVersionRequest(change_note="演示数据导入"),
-                    actor_id=actor_id,
-                    request_id="cli.seed-demo",
-                )
-            await problem_service.patch_version(
-                db,
-                version=draft,
-                body=problem_service.UpdateVersionRequest(
-                    statement_md=DEMO_STATEMENT,
-                    input_spec_md=DEMO_INPUT_SPEC,
-                    output_spec_md=DEMO_OUTPUT_SPEC,
-                    hint_md=DEMO_HINT,
-                    samples=[problem_service.SampleInput.model_validate(s) for s in DEMO_SAMPLES],
-                    checker="tokens",
-                    allowed_languages=["cpp17", "python3"],
-                    test_suite_id=suite.id,
-                    change_note="演示数据导入",
-                ),
-                actor_id=actor_id,
-                request_id="cli.seed-demo",
+
+async def _seed_apply(
+    db: AsyncSession, problem: Problem, outcome: dict[str, Any], actor_id: int | None
+) -> str:
+    """存储写锁内：复用/发布内容、绑定草稿并发布，返回结果说明。"""
+    content_hash = outcome["content_hash"]
+    published: ProblemVersion | None = None
+    if problem.published_version_id is not None:
+        published = await db.get(ProblemVersion, problem.published_version_id)
+    if published is not None and published.statement_md == DEMO_STATEMENT:
+        suite = (
+            (await db.execute(select(TestSuite).where(TestSuite.content_hash == content_hash)))
+            .scalars()
+            .first()
+        )
+        if suite is not None and published.test_suite_id == suite.id:
+            return f"演示题目 {DEMO_SLUG} 已是最新（v{published.version_no}，套件 {suite.id}）"
+
+    suite = (
+        (await db.execute(select(TestSuite).where(TestSuite.content_hash == content_hash)))
+        .scalars()
+        .first()
+    )
+    if suite is None:
+        storage_key = storage.atomic_publish(outcome["extract_dir"], content_hash)
+        suite = TestSuite(
+            content_hash=content_hash,
+            storage_key=storage_key,
+            manifest=outcome["manifest"],
+            case_count=outcome["report"]["case_count"],
+            file_count=outcome["report"]["file_count"],
+            total_bytes=outcome["report"]["total_bytes"],
+            created_by=actor_id,
+        )
+        db.add(suite)
+        await db.flush()
+        for row in outcome["cases"]:
+            db.add(TestCase(test_suite_id=suite.id, **row))
+    else:
+        storage.atomic_publish(outcome["extract_dir"], content_hash)
+
+    draft = (
+        await db.execute(
+            select(ProblemVersion).where(
+                ProblemVersion.problem_id == problem.id,
+                ProblemVersion.status == "draft",
             )
-            await problem_service.publish_version(
-                db, version=draft, actor_id=actor_id, request_id="cli.seed-demo"
-            )
-            await db.commit()
-            print(
-                f"演示题目已发布：slug={DEMO_SLUG} problem_id={problem.id} "
-                f"version=v{draft.version_no}({draft.id}) suite={suite.id} "
-                f"cases={suite.case_count}"
-            )
-        return 0
-    finally:
-        zip_path.unlink(missing_ok=True)
-        shutil.rmtree(extract_dir, ignore_errors=True)
+        )
+    ).scalar_one_or_none()
+    if draft is None:
+        draft = await problem_service.create_version(
+            db,
+            problem=problem,
+            body=problem_service.CreateVersionRequest(change_note="演示数据导入"),
+            actor_id=actor_id,
+            request_id="cli.seed-demo",
+        )
+    await problem_service.patch_version(
+        db,
+        version=draft,
+        body=problem_service.UpdateVersionRequest(
+            statement_md=DEMO_STATEMENT,
+            input_spec_md=DEMO_INPUT_SPEC,
+            output_spec_md=DEMO_OUTPUT_SPEC,
+            hint_md=DEMO_HINT,
+            samples=[problem_service.SampleInput.model_validate(s) for s in DEMO_SAMPLES],
+            checker="tokens",
+            allowed_languages=["cpp17", "python3"],
+            test_suite_id=suite.id,
+            change_note="演示数据导入",
+        ),
+        actor_id=actor_id,
+        request_id="cli.seed-demo",
+    )
+    await problem_service.publish_version(
+        db, version=draft, actor_id=actor_id, request_id="cli.seed-demo"
+    )
+    return (
+        f"演示题目已发布：slug={DEMO_SLUG} problem_id={problem.id} "
+        f"version=v{draft.version_no}({draft.id}) suite={suite.id} "
+        f"cases={suite.case_count}"
+    )
 
 
 async def gc_test_data(grace_hours: int | None, dry_run: bool) -> int:
@@ -216,6 +220,7 @@ async def gc_test_data(grace_hours: int | None, dry_run: bool) -> int:
     print(
         f"GC{mode}: tmp={counts['tmp_removed']} "
         f"suites={counts['suites_removed']} content={counts['content_removed']}"
+        f"{'（提交失败，文件保留待重试）' if counts.get('commit_failed') else ''}"
     )
     return 0
 

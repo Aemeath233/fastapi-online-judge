@@ -42,3 +42,56 @@ describe('renderMarkdown XSS 清洗', () => {
     expect(renderMarkdown('')).toBe('')
   })
 })
+
+/** 渲染为 DOM 并取文本，验证“显示出来的字符”而非 HTML 转义形式。 */
+function renderText(source: string): string {
+  const host = document.createElement('div')
+  host.innerHTML = renderMarkdown(source)
+  return host.textContent ?? ''
+}
+
+function renderDoc(source: string): HTMLDivElement {
+  const host = document.createElement('div')
+  host.innerHTML = renderMarkdown(source)
+  return host
+}
+
+describe('renderMarkdown Markdown 保真（P2-R4）', () => {
+  it('fenced C++ 头文件与比较符按原文显示', () => {
+    const source = '```cpp\n#include <iostream>\n#include <bits/stdc++.h>\nif (1 < 2) {}\n```'
+    const text = renderText(source)
+    expect(text).toContain('#include <iostream>')
+    expect(text).toContain('#include <bits/stdc++.h>')
+    expect(text).toContain('if (1 < 2) {}')
+  })
+
+  it('行内代码中的尖括号与运算符显示为字符', () => {
+    const source = '`vector<int>`、`a < b`、`x && y`'
+    const host = renderDoc(source)
+    const codes = Array.from(host.querySelectorAll('code')).map((c) => c.textContent)
+    expect(codes).toEqual(['vector<int>', 'a < b', 'x && y'])
+  })
+
+  it('代码块内的攻击字符串作为代码文本保留，不生成元素', () => {
+    const host = renderDoc('```html\n<script>alert(1)</script>\n<img onerror=x>\n```')
+    expect(host.querySelectorAll('pre script').length).toBe(0)
+    expect(host.querySelectorAll('pre img').length).toBe(0)
+    expect(host.textContent).toContain('<script>alert(1)</script>')
+  })
+
+  it('列表、表格、引用与链接结构保留', () => {
+    const host = renderDoc(
+      '- a\n- b\n\n> 引用\n\n| x | y |\n| --- | --- |\n| 1 | 2 |\n\n[官网](https://example.com)'
+    )
+    expect(host.querySelectorAll('li').length).toBe(2)
+    expect(host.querySelector('blockquote')).not.toBeNull()
+    expect(host.querySelectorAll('table th').length).toBe(2)
+    const link = host.querySelector('a')
+    expect(link?.getAttribute('href')).toBe('https://example.com')
+  })
+
+  it('重复渲染同一源文得到稳定输出', () => {
+    const source = '## 标题\n\n```cpp\n#include <iostream>\n```'
+    expect(renderMarkdown(source)).toBe(renderMarkdown(source))
+  })
+})

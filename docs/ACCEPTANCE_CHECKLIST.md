@@ -94,6 +94,8 @@
 
 ## A2 题库、版本和文件
 
+本节保留 `8e944b4` 的基础验收记录。当前审阅后修订要求见 A2R，Markdown 与 ZIP 路径语义由执行者按修订方案同步契约并补充证据。
+
 > 验收日期 2026-11-06；证据：后端 `tests/test_admin_problems.py`、`tests/test_package_validation.py`、`tests/test_public_problems.py`（全量 **112 passed**），前端 `src/api/markdown.spec.ts`（6 passed），浏览器 `%TEMP%\oj_p2_walkthrough.py`（**12/12 PASS**，截图 `%TEMP%\oj_p2_walk`）。
 
 - [x] 管理员可编辑、验证、发布题目，用户可按真实入口浏览。（走查 S1–S9：建题→编辑→上传→发布→退出→匿名列表→详情；`test_full_flow_publish_clone_immutability_archive`）
@@ -110,6 +112,68 @@
 - [x] 有历史引用的测试集和版本保留，垃圾回收校验引用。（`test_gc_removes_orphans_keeps_referenced`：被 `problem_versions.test_suite_id` 引用的套件与内容目录超期仍保留，仅回收无引用行/目录）
 - [x] Nginx 静态 URL 和目录遍历均无法读取私有测试数据。（`deploy/nginx/oj.conf` 不含任何指向 `test_data_dir` 的 root/alias；容器实测：`/`、`/problems` 200；`/../data/testdata/manifest.json`、`/static/../../etc/passwd`、`/%2e%2e/` 用 `curl --path-as-is` 均 **404**，响应体无文件系统信息；`server_tokens off`）
 - [x] 演示题目和样例数据包可重复导入。（`uv run python -m app.cli seed-demo` 首次输出 `problem_id=1 version=v1 suite=1 cases=2`；第二次输出「演示题目 a-plus-b 已是最新（v1，套件 1）」，无新增版本）
+
+## A2R P2 审阅后修订
+
+对应 `P2_REMEDIATION_PLAN.md`，基线为 `8e944b4`。A2 历史记录与本轮修订证据分别保留，通过本节后进入 A3/A4。
+验收日期 2026-11-06；后端全量 **147 passed / 1 skipped**（原 112 + 新增 35），前端 **11 passed**（原 6 + 新增 5），浏览器 **7/7 PASS**。
+
+### P2-R1 测试文件隔离
+
+- [x] 应用配置首次加载前建立本轮独立临时存储目录和归属标识。（`tests/conftest.py` 在导入 app 前调用 `prepare_test_storage`：`%TEMP%/oj-p2-testdata-<rand>/` + `run.json`（purpose/run_id）+ `testdata/`；`test_test_storage_is_isolated`）
+- [x] 测试目录与实际业务目录相等、父子重合或通过链接别名重合时，清理前校验失败。（`envcheck.check_storage_isolation` + `test_envcheck.py::test_storage_equal_to_business_rejected` / `test_storage_inside_business_rejected` / `test_business_inside_storage_rejected` / `test_storage_filesystem_root_rejected` / `test_storage_link_alias_rejected`（无符号链接权限时 skip））
+- [x] 环境变量与项目 .env 的业务存储配置均纳入隔离检查。（`resolve_business_test_data_dir` 读取进程环境 > `backend/.env` > 默认 `data/testdata`，且在写入 `TEST_DATA_DIR` 覆盖之前比较；`test_prepare_test_storage_rejects_business_overlap`）
+- [x] 用例、CLI 和 Celery 子进程按需要继承本轮目录与运行标识。（`test_subprocess_inherits_storage_space` 以独立 Python 子进程读取 `TEST_DATA_DIR`/`OJ_TEST_RUN_ID`/`run.json`，与实际目录一致）
+- [x] 在独立临时空间验证业务标记经过测试 GC 后完整保留。（`test_business_storage_marker_survives_test_gc`：另一独立目录写入标记，执行测试内 GC 后字节摘要不变）
+- [x] 成功、失败和取消后的清理范围可核验，原数据库与 Redis 隔离回归通过。（session 级 `test_storage_space` 结束清理并校验 run_id/临时根/业务目录；`cleanup_test_storage` 拒绝外来标记（`test_cleanup_rejects_foreign_marker` / `test_cleanup_refuses_foreign_or_outside`）；原 `test_envcheck.py` 数据库/Redis 隔离用例继续通过；每个测试后清空本轮 `content/` 与 `tmp/`）
+
+### P2-R2 GC 与引用一致性
+
+- [x] 上传、CLI、套件复用、草稿绑定、克隆/发布、GC 共用明确的跨进程协调规则。（`app/storage.storage_write_lock`：PostgreSQL 会话级 `pg_advisory_lock(hashtext(namespace))`，API/CLI 使用同一 `storage_lock_namespace`，测试每轮使用 `oj-test-<run_id>`；上传、`seed-demo`、`create_version`、`patch_version`（绑定/清空 test_suite_id）、`publish_version`、`gc_test_data` 全部接入）
+- [x] 锁覆盖内容落位、引用建立、数据库提交和文件删除决定，顺序与异常释放有记录。（顺序：存储写锁 → Problem 行 → ProblemVersion 行；上传在锁内 `atomic_publish` + suite/case/audit 写入 + `commit`；路由在锁内提交；异常路径 `finally` 显式 unlock 并归还连接（`test_lock_released_after_exception`），同任务可重入（`test_lock_is_reentrant_in_same_task`））
+- [x] GC 快照后上传复用超期内容的并发回归通过，套件和文件始终对应。（`test_gc_waits_for_upload_reuses_stale_content`：GC 在 `_snapshot_hook` 暂停，上传任务被锁阻塞；恢复后 GC 删除旧套件/目录，上传重新落位并提交；最终 201、套件行存在、目录存在、`tests/001.in` 可读）
+- [x] 上传未提交、绑定旧套件与 GC 并发时，最终状态一致且错误符合契约。（上传落位后未提交时 GC 无法进入（锁内提交完成才释放），提交失败遗留目录进入宽限期 GC；绑定旧套件在锁内重新校验，套件行已被 GC 删除时返回 422 `VALIDATION_ERROR`（fields test_suite_id））
+- [x] 多套件共享内容和历史版本引用均获得保护。（`test_shared_content_partial_gc_keeps_referenced`：同 `storage_key` 两个套件，仅无版本引用的行被删，内容目录保留；`test_gc_removes_orphans_keeps_referenced` 继续覆盖历史引用保留）
+- [x] 提交失败、文件失败和回收中断后可重试，活动上传临时文件受到保护。（`test_gc_commit_failure_keeps_files`：注入 `commit` 异常 → `commit_failed=1`、行与文件均保留；恢复后重跑成功回收；`test_active_tmp_lease_protected`：`tmp_lease` 期间 GC 不删、解除后回收）
+- [x] 至少一次独立进程验证锁互斥与异常退出后的释放。（`test_cross_process_lock_mutual_exclusion_and_release`：子进程持锁 1.5s，本进程等待 ≥1s 后取得，随后立即再次取得；`test_cross_process_abnormal_exit_releases_lock`：强杀持锁进程后 10s 内取得）
+- [x] dry-run 与实际回收规则一致，报告可定位删除对象和失败结果。（dry-run 排除待删套件行后计算引用（与真实删除后一致）；计数 `tmp/suites/content` + `commit_failed` 由 CLI 输出；`test_gc_removes_orphans_keeps_referenced` 断言 dry-run 计数等于实际）
+
+### P2-R3 版本不可变
+
+- [x] PATCH 与 publish 在统一保护范围内刷新记录并检查 draft 状态。（`problem_service._lock_problem/_lock_version` 使用 `with_for_update()` + `populate_existing`；PATCH/publish 均先存储写锁再锁 Problem → Version，锁后重新判断）
+- [x] 发布先提交、迟到 PATCH 返回 409，发布内容完整保留。（`test_late_patch_after_publish_returns_409`：持有旧 draft 对象调用 PATCH → 409 `VERSION_NOT_DRAFT`，库内发布题面不变）
+- [x] 编辑先提交，发布使用并校验编辑后的题面、限制和测试集。（`test_publish_uses_edited_content`：发布返回编辑后的题面；`test_publish_after_suite_cleared_fails_validation`：清空测试集后发布 → 422 `TEST_SUITE_REQUIRED`）
+- [x] 并发创建草稿恰好一个成功，另一请求返回 DRAFT_ALREADY_EXISTS。（`test_concurrent_create_version_exactly_one`：两独立会话并发 `create_version`，结果恰为 `ok` + `DRAFT_ALREADY_EXISTS`）
+- [x] 并发发布恰好一次成功，审计与当前发布指针一致。（`test_concurrent_publish_exactly_one`：两并发发布 → `ok` + `VERSION_NOT_DRAFT`；`published_version_id` 指向版本且仅一条 `version.publish` 审计）
+- [x] 历史版本和测试集引用保留，相关故障注入后状态一致。（`test_full_flow_publish_clone_immutability_archive` 覆盖 v1 保留与 v2 发布；上传提交失败注入见 R2）
+
+### P2-R4 Markdown 保真
+
+- [x] 契约明确 Markdown 源文保存与最终 HTML 清洗的语义，原 A2 断言同步修订。（`API_CONTRACT.md` §10 `statement_md` 改为“Markdown 原文，HTML 清洗由前端统一渲染入口完成”；`test_markdown_sanitized_on_patch` 已替换为 `test_markdown_source_fidelity` 与 `test_markdown_raw_html_stored_but_frontend_sanitizes`）
+- [x] fenced/缩进代码、C++ 头文件、尖括号、运算符和行内代码保存读取一致。（`test_markdown_source_fidelity`：`#include <iostream>`、`#include <bits/stdc++.h>`、`1 < 2 && 3 > 2`、`vector<int>` 原样保存与发布后返回；无 `&lt;`/`&amp;`）
+- [x] 重复保存和读取保持源码及实体语义稳定。（同上用例连续两次 PATCH 断言 `stored == payload`；前端 `markdown.spec.ts::重复渲染同一源文得到稳定输出`）
+- [x] 真实 renderMarkdown 与 jsdom 验证危险 HTML/链接的最终 DOM 已清洗。（`markdown.spec.ts` 9 项：script/onerror/危险 href 清洗、合法 https 链接保留、DOM 文本断言）
+- [x] 代码块内的攻击字符串作为代码文本保留并安全展示。（`markdown.spec.ts::代码块内的攻击字符串作为代码文本保留，不生成元素`：`pre` 内无 script/img 元素，文本含 `<script>alert(1)</script>`）
+- [x] 管理预览、重新打开、发布与匿名详情经过浏览器验证。（`%TEMP%\oj_p2r_walkthrough.py` R2/R5：保存后刷新编辑器源码一致；匿名详情 `pre` 文本含 C++ 头文件、无 script/onerror/javascript: 链接；截图 `%TEMP%\oj_p2r_walk\`）
+- [x] 既有损坏内容的处理范围和可信恢复来源已记录。（只读核对 dev 库 6 个发布版本 / 13 个草稿：无 `&lt;`/`&amp;` 污染（唯一 `#include` 命中为本次修复后的合法源文）；测试库为空。**无需恢复**；恢复来源约定为可信原文或原 ZIP 新建版本）
+
+### P2-R5 ZIP 与落盘完整性
+
+- [x] 构造字典与写文件前检查重复 manifest、同名条目和规范化名称重复。（`test_package._check_entry_collisions` 在 `by_name` 与落盘前执行；`test_duplicate_entry_name_rejected` / `test_duplicate_manifest_rejected` / `test_case_insensitive_alias_rejected`）
+- [x] 大小写、尾随点/空格、设备名和文件/目录冲突按统一策略拒绝。（`_portable_entry_key`（NFC+casefold+尾随点空格+Windows 设备名）；`test_unportable_names_rejected` 4 变体 → `PATH_INVALID`；`test_file_directory_prefix_conflict_rejected` → `DUPLICATE_PATH`）
+- [x] 错误响应含契约状态码与定位信息，失败暂存可清理。（422 `TEST_SUITE_INVALID` + `details.errors[].code/path`（`zip:<条目名>`）；`test_upload_invalid_package_leaves_no_residue` 断言 `tmp/` 无 `upload_*`/`extract_*` 残留）
+- [x] 正常子目录与普通目录条目可处理，相同合法包可重复校验和上传。（`test_valid_subdir_package`、`test_directory_entries_accepted`；同包二次校验 `content_hash` 相同；`test_concurrent_uploads_same_content_share_key` 两个 201 共享 `storage_key`）
+- [x] 每个测试点的大小、SHA256 与实际落盘文件逐项一致。（解压后 `_file_meta` 重算并与解压流摘要交叉校验（不一致 → `FILE_CONTENT_MISMATCH`）；`test_valid_flat_package` 对 4 个文件逐项比对；审计脚本核对 dev 库 28 个 case 文件 0 不一致）
+- [x] 历史测试集只读核对结果和异常恢复方式已记录。（dev 库 7 个测试集 manifest 全部存在、28 条 case 摘要/大小与实际文件一致；异常恢复方式为从可信原始 ZIP 重新上传（内容指纹去重）并绑定新版本）
+
+### 修订交付
+
+- [x] 原后端 112 项、前端 6 项及新增回归通过，记录实际数量。（后端 **147 passed / 1 skipped**（新增：remediation 18 + package 8 + admin 2 + envcheck 8，含 skip 为符号链接权限）；前端 **11 passed**（新增 5））
+- [x] ruff、format、mypy、前端 type-check/build 通过。（`ruff check` All checks passed / `ruff format --check` 55 files / `mypy app` Success 40 files / `gen:api` 无 diff / `type-check` / `build`）
+- [x] 契约、OpenAPI、生成类型、配置和锁文件按实际变更同步。（`API_CONTRACT.md` §13.1/§13.4/§10 修订；OpenAPI 再导出（schema 无变化，`schema.d.ts` 无 diff）；`pyproject.toml` 移除 bleach → `uv.lock` 重新解析 71 包；`config.py` 新增 `storage_lock_namespace`）
+- [x] 并发测试具有明确同步点与超时，修复前后行为差异具备证据。（Event/`_snapshot_hook`/子进程 stdout + `asyncio.timeout`；反向验证：R5 去掉条目扫描后重复条目被接受且落盘为后者、R3 去掉锁后刷新后迟到 PATCH 改写 published、R2 旧时序快照后上传复用内容被删除、R4 旧清洗器把 `#include <iostream>` 变为 `#include `、`1 < 2` 变为 `1 &lt; 2`）
+- [x] 浏览器记录覆盖正常题面与恶意内容，原私有/归档访问规则通过。（`oj_p2r_walkthrough.py` 7/7 PASS：建题→保存代码→刷新源码一致→上传→发布→匿名代码/XSS→私有 404→归档）
+- [x] 实施状态逐项回填 P2-R1 至 P2-R5，修订提交可回退，通过后将 P3 标记为待开始。（`IMPLEMENTATION_STATUS.md` 已回填；修订提交见对话交付，父提交 `8e944b4`）
 
 ## A3 判题正确性
 

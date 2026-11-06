@@ -261,7 +261,7 @@ Verdict 语义与方案 §8.1 一致：
 | `title` | string | 否 | |
 | `difficulty` | `difficulty` | 否 | |
 | `tags` | Tag[] | 否 | |
-| `statement_md` | string | 否 | Markdown，服务端清洗 |
+| `statement_md` | string | 否 | Markdown 原文（保存与返回均为源文；HTML 清洗由前端统一渲染入口完成） |
 | `input_spec_md` | string | 否 | |
 | `output_spec_md` | string | 否 | |
 | `hint_md` | string \| null | 是 | |
@@ -867,6 +867,11 @@ package.zip
 
 - ZIP 内除 `manifest.json` 与被引用文件外允许存在多余文件（记 warning，不入测试集）；`tests/` 下未被引用的文件同样忽略并记 warning。
 - 所有引用路径必须是 `tests/` 下的相对路径，仅 `/` 分隔。
+- **跨平台可移植性（P2-R5 修订，2026-11-06）**：路径保留原始大小写用于展示与报告，但校验时按确定性规则归一化：逐段 NFC + casefold；以下情况统一拒绝——
+  - 归一化后条目重复（完全同名、大小写别名、Unicode 归一化别名）→ `DUPLICATE_PATH`（422）；
+  - 重复 `manifest.json`、文件与目录前缀冲突（同一路径既是文件又是目录父级）→ `DUPLICATE_PATH`（422）；
+  - 段内空段/`.`/`..`、反斜杠、尾随空格或点、Windows 保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，含带扩展名）→ `PATH_INVALID`（422）。
+- 校验在建立文件名索引与落盘之前完成；解压后逐文件重算大小与 SHA256，与解压流摘要不一致时返回 `FILE_CONTENT_MISMATCH`（422）。
 
 ### 13.2 JSON Schema（draft 2020-12）
 
@@ -980,8 +985,11 @@ contest-set.zip
 | 13 | ZIP > 100 MiB、单文件 > 16 MiB、解压总量 > 512 MiB | `UPLOAD_TOO_LARGE` | 413 |
 | 14 | JSON 语法错误 | `SCHEMA_VIOLATION`（`details` 附解析位置） | 422 |
 | 15 | ZIP 内目录项冒充普通文件、设备文件等非普通条目（符号链接除外，见 #9） | `FILE_TYPE_INVALID` | 422 |
+| 16 | 落盘文件重算摘要与解压流不一致（完整性交叉校验） | `FILE_CONTENT_MISMATCH` | 422 |
 
 > P2 修订记录：#15 为 P2 实现期补充——§13.2 第 5 条要求拒绝"符号链接、目录项冒充、设备文件"，原表仅给出符号链接错误码，目录项/设备文件缺少定位码，故补 `FILE_TYPE_INVALID`（2026-11-06，见 IMPLEMENTATION_STATUS P2 契约修订）。
+>
+> P2-R5 修订记录（2026-11-06）：#16 `FILE_CONTENT_MISMATCH` 为落盘完整性交叉校验错误码（正常路径不可达，用于证明记录摘要与实际文件一致）；同时 §13.1 增补跨平台文件名可移植性规则（大小写别名/尾随点空格/设备名 → `DUPLICATE_PATH`/`PATH_INVALID`）。
 
 ---
 

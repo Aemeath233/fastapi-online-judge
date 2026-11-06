@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import storage
 from app.core.errors import AppError
 from app.models import Problem, ProblemTag, ProblemVersion, Tag, TestSuite
 from app.schemas.problem import (
@@ -34,7 +35,6 @@ from app.schemas.problem import (
     Tag as TagDto,
 )
 from app.services import audit
-from app.services.markdown import clean_markdown
 
 #: V1 固定语言（§2 language_key）
 AVAILABLE_LANGUAGES = ("cpp17", "python3")
@@ -62,6 +62,34 @@ def _field_error(field: str, message: str) -> AppError:
 
 def _conflict(code: str, message: str) -> AppError:
     return AppError(code, message, 409)
+
+
+async def _lock_problem(db: AsyncSession, problem_id: int) -> Problem:
+    """按统一锁顺序取得 Problem 行锁，并刷新 identity map 中的旧值。"""
+    result = await db.execute(
+        select(Problem)
+        .where(Problem.id == problem_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
+
+
+async def _lock_version(db: AsyncSession, version_id: int) -> ProblemVersion:
+    """取得 ProblemVersion 行锁并刷新（PATCH/publish 必须以数据库当前状态判断）。"""
+    result = await db.execute(
+        select(ProblemVersion)
+        .where(ProblemVersion.id == version_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
+
+
+async def _version_problem_id(db: AsyncSession, version_id: int) -> int:
+    return (
+        await db.execute(select(ProblemVersion.problem_id).where(ProblemVersion.id == version_id))
+    ).scalar_one()
 
 
 def normalize_tags(names: list[str]) -> list[str]:
@@ -181,6 +209,8 @@ async def patch_problem(
     actor_id: int | None,
     request_id: str | None,
 ) -> Problem:
+    # 行锁 + populate_existing：并发修改/归档以数据库当前值为准
+    problem = await _lock_problem(db, problem.id)
     fields = body.model_fields_set
     if "slug" in fields and body.slug is not None and body.slug != problem.slug:
         taken = await db.execute(
@@ -211,6 +241,22 @@ async def patch_problem(
 
 
 async def create_version(
+    db: AsyncSession,
+    *,
+    problem: Problem,
+    body: CreateVersionRequest,
+    actor_id: int | None,
+    request_id: str | None,
+) -> ProblemVersion:
+    """在存储写锁与 Problem 行锁内创建草稿（并发创建恰好一个成功）。"""
+    async with storage.storage_write_lock():
+        problem = await _lock_problem(db, problem.id)
+        return await _create_version_locked(
+            db, problem=problem, body=body, actor_id=actor_id, request_id=request_id
+        )
+
+
+async def _create_version_locked(
     db: AsyncSession,
     *,
     problem: Problem,
@@ -288,18 +334,40 @@ async def patch_version(
     actor_id: int | None,
     request_id: str | None,
 ) -> ProblemVersion:
+    """在存储写锁 + Problem/Version 行锁内编辑草稿。
+
+    锁后按数据库当前行刷新：迟到的 PATCH 在版本已发布后返回 409，
+    不会把旧内存状态写回已发布版本。
+    """
+    async with storage.storage_write_lock():
+        await _lock_problem(db, await _version_problem_id(db, version.id))
+        version = await _lock_version(db, version.id)
+        return await _patch_version_locked(
+            db, version=version, body=body, actor_id=actor_id, request_id=request_id
+        )
+
+
+async def _patch_version_locked(
+    db: AsyncSession,
+    *,
+    version: ProblemVersion,
+    body: UpdateVersionRequest,
+    actor_id: int | None,
+    request_id: str | None,
+) -> ProblemVersion:
     if version.status != "draft":
         raise _conflict("VERSION_NOT_DRAFT", "已发布版本不可编辑")
     fields = body.model_fields_set
 
+    # R4：Markdown 字段保存原始源文，HTML 清洗由前端统一渲染入口完成
     if "statement_md" in fields and body.statement_md is not None:
-        version.statement_md = clean_markdown(body.statement_md)
+        version.statement_md = body.statement_md
     if "input_spec_md" in fields and body.input_spec_md is not None:
-        version.input_spec_md = clean_markdown(body.input_spec_md)
+        version.input_spec_md = body.input_spec_md
     if "output_spec_md" in fields and body.output_spec_md is not None:
-        version.output_spec_md = clean_markdown(body.output_spec_md)
+        version.output_spec_md = body.output_spec_md
     if "hint_md" in fields:
-        version.hint_md = clean_markdown(body.hint_md) if body.hint_md is not None else None
+        version.hint_md = body.hint_md
     if "samples" in fields and body.samples is not None:
         version.samples = _dump_samples(body.samples)
     if "limits" in fields and body.limits is not None:
@@ -372,6 +440,22 @@ async def publish_version(
     actor_id: int | None,
     request_id: str | None,
 ) -> ProblemVersion:
+    """在存储写锁 + Problem/Version 行锁内发布；锁后校验数据库当前内容。"""
+    async with storage.storage_write_lock():
+        await _lock_problem(db, await _version_problem_id(db, version.id))
+        version = await _lock_version(db, version.id)
+        return await _publish_version_locked(
+            db, version=version, actor_id=actor_id, request_id=request_id
+        )
+
+
+async def _publish_version_locked(
+    db: AsyncSession,
+    *,
+    version: ProblemVersion,
+    actor_id: int | None,
+    request_id: str | None,
+) -> ProblemVersion:
     if version.status != "draft":
         raise _conflict("VERSION_NOT_DRAFT", "该版本已发布")
     if version.test_suite_id is not None:
@@ -431,6 +515,7 @@ async def archive_problem(
     actor_id: int | None,
     request_id: str | None,
 ) -> None:
+    problem = await _lock_problem(db, problem.id)
     if problem.status == "archived":
         return
     problem.status = "archived"
