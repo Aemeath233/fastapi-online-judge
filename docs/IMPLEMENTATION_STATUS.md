@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P1 基础实现与审阅后修订 R1–R6 均已完成并通过 A1R 验收，P2 待开始）。
+最后更新：2026-11-06（P1 完成并通过 A1R 验收；针对 27630ae 的小修——initPromise 释放、clock_timestamp 校验、两份回归测试——已完成并复跑完整检查，P2 待开始）。
 
 ## 当前进度
 
@@ -139,7 +139,7 @@ docker run --rm hello-world   # "Hello from Docker!" 通过
 | | | ruff | 0.17.4 |
 | | | mypy | 2.4.1 |
 
-注：Celery 5.7 与 redis-py 8.1.0 兼容性**已由 `uv lock` 解析 + 实际收发消息测试确认**（2026-11-06），无版本冲突。前端 `vitest`、`eslint`、`monaco-editor` 未纳入 P1 的 `package.json`（[可逆]：在 P4/P5 需要时再引入，避免 P1 过度铺开；monaco 属 P4 编辑器依赖）。前端候选表中的 `@vue/tsconfig`、`vitest`、`eslint*` 同此处理，其余固定版本均已解析锁定。
+注：Celery 5.7 与 redis-py 8.1.0 兼容性**已由 `uv lock` 解析 + 实际收发消息测试确认**（2026-11-06），无版本冲突。前端 `eslint`、`monaco-editor` 未纳入 `package.json`（[可逆]：在 P4/P5 需要时再引入；monaco 属 P4 编辑器依赖）；`vitest` 已于 A1R 小修轮引入（5.1.0，`pnpm test`）。前端候选表中的 `@vue/tsconfig`、`eslint*` 同 eslint 处理，其余固定版本均已解析锁定。
 
 | 前端（Node 24 / pnpm 10） | 版本 |
 | --- | --- |
@@ -230,7 +230,7 @@ GET localhost:5173/api/v1/health/live（vite 代理）      # 200 {"status":"ok"
 ## 已知问题
 
 - **前端 `pnpm build` 告警**：index chunk ~1MB（element-plus 全量引入）——后续阶段按需 `unplugin-auto-import`/手摇优化，[可逆]。
-- **未纳入 P1 的依赖**（[可逆]，按需再引入）：前端 eslint、vitest、monaco-editor、@vue/tsconfig。
+- **未纳入 P1 的依赖**（[可逆]，按需再引入）：前端 eslint、monaco-editor、@vue/tsconfig（vitest 已于 A1R 小修轮引入 5.1.0）。
 - WSL VM 空闲关闭问题靠 keepalive 规避（见上），未改 `wsl.conf` 级配置；如复发可考虑 `wsl --manage` 保活方案。
 - 性能验收目标（A8）在硬件确定前保持清单建议值，P7 按实测记录调整。
 
@@ -239,7 +239,7 @@ GET localhost:5173/api/v1/health/live（vite 代理）      # 200 {"status":"ok"
 ### 修订内容与实际结果（R1–R6 逐项）
 
 1. **R1 测试环境隔离**：新增 `deploy/compose.test.yml`（独立 project `fastapi-oj-test`，仅回环发布 15432/16379）、`backend/.env.test`、`backend/tests/envcheck.py` 纯函数校验（缺失 TEST_*、目标与业务重合、端口/库名/协议/回环/Redis logical DB 互异 → 连接与清理前直接失败）、`tests/conftest.py` 在导入 app 之前执行 `prepare_test_env` 并覆盖 `DATABASE_URL/REDIS_URL/CELERY_*`；新增 `tests/test_envcheck.py` 11 项单测。**关键发现**：compose 仅发布 IPv4 回环，`localhost` 解析到 `::1` 时连接永久挂起（测试随机卡死根因），`.env.test` 目标统一固定 `127.0.0.1`。
-2. **R2 一次性凭据**：`auth_service.complete_reset` 改为 `SELECT … FOR UPDATE` 行锁 + 锁后取 `func.now()` 校验有效期 + 同事务写密码与撤销会话（锁顺序 password_reset_tokens → users → user_sessions）；新增并发恰一次（`asyncio.Barrier` 同步 + 15s 等待上限）、提交前注入失败回滚、过期/随机凭据 422、成功后既有会话撤销回归。
+2. **R2 一次性凭据**：`auth_service.complete_reset` 改为 `SELECT … FOR UPDATE` 行锁 + 锁后取数据库当前时间校验有效期（初版用 `func.now()` 存在锁等待缺陷，小修轮更正为 `func.clock_timestamp()`，见“小修记录”）+ 同事务写密码与撤销会话（锁顺序 password_reset_tokens → users → user_sessions）；新增并发恰一次（`asyncio.Barrier` 同步 + 15s 等待上限）、提交前注入失败回滚、过期/随机凭据 422、成功后既有会话撤销回归。
 3. **R3 会话恢复**：新增 `auth_service.evaluate_session`（SESSION_OK/MISSING/EXPIRED/INVALID_USER）作为认证、`resolve_session` 与 `/auth/csrf` 的统一判定；`GET /auth/csrf` 换发矩阵——过期/失效会话持久化删除旧记录后新建预会话并轮换 Cookie，有效会话复用不轮换；`set_session_cookie` 按 `pre_session_ttl_hours`/`session_ttl_days` 设置 TTL。
 4. **R4 限流**：`_client_ip` 仅取 `request.client.host`（不读 X-Forwarded-For）；`app/__main__.py` `uvicorn.run(..., forwarded_allow_ips="")` 开发不信任任何转发头（生产由 Nginx 清洗 XFF 并限定受信来源）；登录拆分账号 5 次/分 与 IP 10 次/分，注册 5 次/时（对齐契约 §5.1 的 10/5/5）；修正 `.env.example` 过时键（`RATE_LOGIN_PER_MINUTE`→`RATE_LOGIN_ACCOUNT_PER_MINUTE`、IP 30→10）。
 5. **R5 前端 401 分流**：`main.ts` 仅在错误码为 `AUTH_REQUIRED`/`SESSION_EXPIRED` 时清空登录态；`INVALID_CREDENTIALS` 等其余 401 不影响登录态。
@@ -304,6 +304,28 @@ ALLOWED_ORIGINS=http://testserver,http://localhost:5173,http://localhost:8000
 ### A1R 验收结果
 
 `docs/ACCEPTANCE_CHECKLIST.md` A1R 共 34 项已逐项勾选（2026-11-06）。证据分类：**自动化实测**——`test_envcheck.py` 11 项、`test_p1_remediation.py` 16 项、既有回归 → 合计 45 passed；**浏览器实测**——上表 12 步；**代码核对**——CSRF 单次重试、并发合并/迟到作废、代理受信配置（`forwarded_allow_ips=""` + uvicorn `ProxyHeadersMiddleware` 受信/不受信双向单元验证）。
+
+### A1R 小修记录（2026-11-06 第二轮，针对提交 27630ae）
+
+1. **initPromise 释放**：`stores/auth.ts` 的 `initSession` 改为最外层 `try/finally`——原 `finally` 只挂在其后的 try 上，`ensureCsrf()` 首次失败走提前 `return` 时绕过释放，`initPromise` 永久停留非空，后续导航一直拿到已结算的旧 Promise、会话恢复永不重试。
+2. **锁后有效期检查**：`auth_service.complete_reset` 锁后取时改用 `func.clock_timestamp()`——`now()` 是事务开始时间（BEGIN 早于锁等待），锁等待跨过 `expires_at` 后仍会放行已过期凭据；`clock_timestamp()` 取值时求值，锁等待时长纳入过期判断。
+3. **回归测试（各 1 份，均已反向验证可捕获旧缺陷）**：
+   - 后端 `test_p1_remediation.py::test_reset_token_expired_during_lock_wait_rejected`（现 17 项）：凭据有效期置为 300ms 后届满，独立会话 `with_for_update()` 持行锁迫使消费方等待 500ms，解锁后断言 422、凭据未消费、旧密码有效。临时换回 `func.now()` 实测失败（204 放行，锁等待 521ms），随后恢复。
+   - 前端：引入 **vitest 5.1.0**（`package.json` 增 `"test": "vitest run"`，新增 `vitest.config.ts`、`src/stores/auth.spec.ts` 2 项——首次 CSRF 失败不抛出且状态回 uninitialized、下一次导航真正重试成功）；临时还原旧结构实测失败（getCsrf 仅 1 次、getMe 未调用），随后恢复。`pnpm-lock.yaml` 已随本轮提交（vitest 由“按需再引入”提前至本小修，锁文件已更新）。
+4. **实际命令与结果（复跑完整检查）**：
+
+```text
+cd backend && uv run --frozen ruff check .                    # All checks passed!
+uv run --frozen ruff format --check .                         # 41 files already formatted
+uv run --frozen mypy app                                      # Success: no issues found (31 files)
+uv run python -u -m pytest -q                                 # 46 passed in 8.80s（A1R 基线 45 + 本轮 1）
+cd frontend && pnpm gen:api                                   # schema.d.ts 无 diff
+pnpm test                                                     # 2 passed（vitest 5.1.0）
+pnpm type-check && pnpm build                                 # 通过（chunk 体积告警同已知问题）
+python 走查脚本（Playwright headless）                          # 12/12 PASS，S10a/S10b 失败→重试链路仍通过
+```
+
+5. **A1R 回填**：`ACCEPTANCE_CHECKLIST.md` A1R 追加“小修补充”3 项已勾选；本节为实施状态回填。修订提交号见对话记录（父提交 `27630ae`）。
 
 ### 下一步
 

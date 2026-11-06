@@ -76,30 +76,34 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStatus.value = 'loading'
     initPromise = (async () => {
       try {
-        await ensureCsrf()
-      } catch {
-        if (mySeq === sessionSeq) sessionStatus.value = 'uninitialized'
-        return // 网络失败：不改变登录态，留待下一次导航重试
-      }
-      try {
-        const resp = await authApi.getMe()
-        if (mySeq !== sessionSeq) return // 期间已发生会话变化，丢弃迟到响应
-        user.value = resp.user
-        sessionStatus.value = 'authenticated'
-      } catch (error) {
-        if (mySeq !== sessionSeq) return
-        if (
-          error instanceof ApiError &&
-          (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
-        ) {
-          user.value = null
-          sessionStatus.value = 'anonymous'
-        } else {
-          // 网络/服务端错误：不伪造匿名态；抛出让导航中止而非跳登录
-          sessionStatus.value = 'uninitialized'
-          throw error
+        try {
+          await ensureCsrf()
+        } catch {
+          if (mySeq === sessionSeq) sessionStatus.value = 'uninitialized'
+          return // 网络失败：不改变登录态，留待下一次导航重试
+        }
+        try {
+          const resp = await authApi.getMe()
+          if (mySeq !== sessionSeq) return // 期间已发生会话变化，丢弃迟到响应
+          user.value = resp.user
+          sessionStatus.value = 'authenticated'
+        } catch (error) {
+          if (mySeq !== sessionSeq) return
+          if (
+            error instanceof ApiError &&
+            (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
+          ) {
+            user.value = null
+            sessionStatus.value = 'anonymous'
+          } else {
+            // 网络/服务端错误：不伪造匿名态；抛出让导航中止而非跳登录
+            sessionStatus.value = 'uninitialized'
+            throw error
+          }
         }
       } finally {
+        // 任何路径（含 CSRF 首次失败提前返回）都必须释放，否则后续导航
+        // 会一直拿到已结算的旧 Promise，会话恢复永远无法重试
         if (mySeq === sessionSeq) initPromise = null
       }
     })()

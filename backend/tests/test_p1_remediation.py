@@ -241,6 +241,65 @@ async def test_reset_rollback_on_failure_before_commit(client, monkeypatch):
     assert (await login(client, "rollback-user", "brand-new-pass")).status_code == 200
 
 
+async def test_reset_token_expired_during_lock_wait_rejected(client):
+    """行锁等待跨过有效期后必须拒绝消费（clock_timestamp 而非 now）。
+
+    有效期检查在取锁之后、以真实墙钟求值：有效期设为 300ms 后届满，
+    另一会话持行锁迫使消费方等待 500ms，解锁后必须 422。
+    若用 now()（事务开始时间，早于锁等待），跨期仍会被放行（204），此用例即捕获该回归。
+    """
+    from sqlalchemy import text
+
+    from app.core.db import session_factory, session_scope
+    from app.core.security import token_digest
+    from app.models.user import PasswordResetToken
+
+    await register(client, "lockwait-user", "old-password-1")
+    token = await _issue_reset_token("lockwait-user")
+
+    async with session_scope() as db:
+        await db.execute(
+            text(
+                "UPDATE password_reset_tokens "
+                "SET expires_at = clock_timestamp() + interval '300 milliseconds' "
+                "WHERE token_hash = :h"
+            ),
+            {"h": token_digest(token)},
+        )
+
+    locker = session_factory()
+    try:
+        locked = (
+            await locker.execute(
+                select(PasswordResetToken)
+                .where(PasswordResetToken.token_hash == token_digest(token))
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        assert locked is not None  # 行锁已持有
+
+        task = asyncio.create_task(
+            write(
+                client,
+                "POST",
+                "/api/v1/auth/reset-password/complete",
+                json={"token": token, "new_password": "after-wait-pass"},
+            )
+        )
+        await asyncio.sleep(0.5)  # 锁等待跨过有效期
+        await locker.rollback()  # 释放行锁，被阻塞的消费继续
+        r = await asyncio.wait_for(task, timeout=15)
+    finally:
+        await locker.rollback()
+        await locker.close()
+
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+    # 凭据未被消费、旧密码仍有效
+    assert await _reset_row_state(token) == (True, False)
+    assert (await login(client, "lockwait-user", "old-password-1")).status_code == 200
+    assert (await login(client, "lockwait-user", "after-wait-pass")).status_code == 401
+
+
 # ---------- R3：过期会话与 CSRF 恢复 ----------
 
 

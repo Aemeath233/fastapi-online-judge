@@ -178,8 +178,10 @@ async def complete_reset(db: AsyncSession, *, token: str, new_password: str) -> 
         .with_for_update()
     )
     row = (await db.execute(stmt)).scalar_one_or_none()
-    # 锁定后再取数据库当前时间：锁等待时长纳入过期判断
-    db_now = (await db.execute(select(func.now()))).scalar_one()
+    # 锁定后再取当前时间：必须用 clock_timestamp()——now() 是事务开始时间，
+    # 若锁等待期间有效期届满，事务开始时间早于届满时刻，会放行已过期凭据；
+    # clock_timestamp() 返回取值时的真实墙钟时间，锁等待时长纳入过期判断
+    db_now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
     if row is None or row.used_at is not None or row.expires_at <= db_now:
         raise AppError(
             "VALIDATION_ERROR",
