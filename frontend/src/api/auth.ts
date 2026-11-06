@@ -1,0 +1,48 @@
+/** 认证接口封装（types 来自后端真实 OpenAPI：pnpm gen:api）。 */
+
+import { apiFetch } from './http'
+import type { components } from './schema'
+
+export type User = components['schemas']['User']
+export type MeResponse = components['schemas']['MeResponse']
+export type PublicProfile = components['schemas']['PublicProfile']
+export type CsrfResponse = components['schemas']['CsrfResponse']
+
+export function getCsrf(): Promise<CsrfResponse> {
+  return apiFetch<CsrfResponse>('/auth/csrf')
+}
+
+export function login(body: { username: string; password: string }): Promise<{ user: User }> {
+  return apiFetch('/auth/login', { method: 'POST', body })
+}
+
+export function register(body: {
+  username: string
+  password: string
+  nickname?: string
+}): Promise<{ user: User }> {
+  return apiFetch('/auth/register', { method: 'POST', body })
+}
+
+export function logout(): Promise<void> {
+  return apiFetch('/auth/logout', { method: 'POST' })
+}
+
+export function getMe(): Promise<{ user: User }> {
+  return apiFetch('/auth/me')
+}
+
+export function changePassword(body: {
+  current_password: string
+  new_password: string
+}): Promise<void> {
+  return apiFetch('/auth/change-password', { method: 'POST', body })
+}
+
+export function getMyProfile(): Promise<MeResponse> {
+  return apiFetch<MeResponse>('/users/me')
+}
+
+export function updateMyProfile(body: { nickname?: string }): Promise<MeResponse> {
+  return apiFetch<MeResponse>('/users/me', { method: 'PATCH', body })
+}

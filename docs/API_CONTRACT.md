@@ -1,0 +1,1143 @@
+# FastAPI OJ 接口契约（API Contract）
+
+文档日期 2026-11-06。本文是 P0 定稿产物，配套基线文档为 `IMPLEMENTATION_PLAN.md`、`AI_EXECUTION_PROMPTS.md`、`ACCEPTANCE_CHECKLIST.md`。验收依据为 A0。
+
+状态标注约定：
+
+- **[定稿]**：P0 固定，后续阶段按此实现并加测试。
+- **[可逆]**：执行者做出的细节选择，不改变产品规则，可低成本调整。
+- **[已确认]**：2026-11-06 项目所有者确认采用的默认规则（原第 15.3 节五项，见 §15.3），不再是待确认项。
+
+本文覆盖：通用约定、枚举、最小接口契约（登录 / CSRF / 公开题目 / 比赛题面 / 提交 / 评测 / 排行榜 / 管理版本与数据包）、核心对象关系与状态机、manifest format_version=1 规范、练习榜与比赛榜计算样例。
+
+---
+
+## 1. 通用约定
+
+### 1.1 部署与前缀
+
+- 统一 API 前缀 `/api/v1`，同源部署，Nginx 为唯一入口。
+- 开发环境 Vite dev server 代理 `/api` 到 FastAPI，Cookie 与 CSRF 按同源语义处理。
+- 文中路由若以 `/` 开头均隐含 `/api/v1` 前缀（`/health/*` 同样挂载在 `/api/v1` 下，同时在根路径暴露别名以便探活，属 [可逆]）。
+
+### 1.2 认证与 CSRF
+
+- Cookie 名 `oj_session`，属性：`HttpOnly`、`SameSite=Lax`、`Path=/`、生产环境 `Secure`（由 `SESSION_COOKIE_SECURE` 配置）。
+- 会话令牌：256 bit 随机值，Cookie 保存原令牌，数据库仅保存 SHA-256 摘要。正式会话默认 7 天；匿名预会话默认 24 小时，用于登录/注册前的 CSRF 流程 [可逆]。
+- **CSRF 流程 [定稿]**：
+  1. 任意客户端先 `GET /auth/csrf`，服务端创建或复用会话，返回 `{"csrf_token": "..."}`；同一会话内该值稳定（多标签页共享）。
+  2. 所有非 `GET/HEAD/OPTIONS` 请求必须携带 `X-CSRF-Token` 头，且与服务端会话中的 `csrf_token` 匹配。
+  3. 写请求同时校验 `Origin`（缺失时回退 `Referer`），必须属于配置的站点地址集合。
+  4. 登录、注册成功后会话轮换（新 Cookie、新 csrf_token），客户端须重新 `GET /auth/csrf`。
+  5. CSRF 校验覆盖：注册、登录、退出、改密码、资料编辑、提交、比赛报名/取消、比赛提交、全部管理写操作、multipart 数据包上传。
+- 会话撤销：退出删除当前会话；改密码、管理员禁用账号、管理员重置密码均撤销该用户全部会话。
+
+### 1.3 时间格式
+
+- 所有时间字段为 RFC 3339 UTC 字符串，**小数部分固定 3 位毫秒**，以 `Z` 结尾，例如 `"2026-11-06T08:00:00.000Z"`、`"2026-11-06T08:00:00.123Z"` [定稿]。
+- 服务端写入与比较使用数据库时间戳的微秒精度；序列化到 API 时四舍五入到毫秒；**任何窗口判定（含比赛 `start <= t < end`）都在服务端用数据库时间以微秒精度完成**，毫秒序列化只影响展示，不影响判定。
+- 边界用例以毫秒构造：`start_at` 与 `end_at` 本身含毫秒位（如 `14:00:00.000Z`、`17:00:00.000Z`），等于 `end_at` 的受理一律拒绝。
+- 服务器时间以响应中的 `server_time` 字段为基准；前端展示按 Asia/Shanghai 转换，倒计时只用 `server_time` 校准。
+
+### 1.4 编号格式
+
+- 所有数据库 bigint 主键在 JSON 中序列化为**字符串**：`"12"`、`"10001"` [定稿]。适用于 `user_id`、`problem_id`、`problem_version_id`、`submission_id`、`run_id`、`contest_id`、`test_suite_id`（不透明 id）、`tag_id` 等。
+- `page`、`page_size`、`total`、`rank`、计数、限制、耗时、内存等**统计与分页数值为 JSON 整数**，不字符串化 [定稿]。
+- slug、username、label（如 `"A"`）、case id（如 `"001"`）为普通字符串。
+
+### 1.5 分页
+
+- 查询参数：`page`（默认 1，最小 1）、`page_size`（默认 20，最小 1，最大 100）。超限返回 422 `VALIDATION_ERROR`。
+- 响应信封：`{"items": [...], "page": 1, "page_size": 20, "total": 137}`。`total` 为 JSON 整数。
+- 排行榜响应在此基础上附加 `generated_at`、`rule_version`（见第 8、9 节）。
+
+### 1.6 错误对象与状态码 [定稿]
+
+所有非 2xx 响应体：
+
+```json
+{
+  "code": "RATE_LIMITED",
+  "message": "提交过于频繁，请稍后再试",
+  "details": null,
+  "request_id": "01J..."
+}
+```
+
+- `code`：大写蛇式错误码，必有，程序判断依据。
+- `message`：可直接展示的中文说明。
+- `details`：`object | null`，仅承载可公开结构化信息（如字段错误列表、验证报告错误）。
+- `request_id`：与结构化日志关联。
+
+| 状态码 | 使用场景 |
+| --- | --- |
+| 200 | 读取、幂等写操作成功 |
+| 201 | 创建资源成功 |
+| 202 | 提交受理、重判受理（含幂等重放，见 1.7；数据包上传为同步校验，成功用 201，见 §10.2） |
+| 204 | 无响应体的删除/退出 |
+| 401 | 未登录、会话失效，或凭据错误（`AUTH_REQUIRED`、`SESSION_EXPIRED`、`INVALID_CREDENTIALS`） |
+| 403 | 已知公开资源的操作/读取权限不足，或账号状态不足（CSRF、Origin、`ACCOUNT_DISABLED`）；管理路由对非管理员不用 403（见 §1.8） |
+| 404 | 资源不存在，或私有资源对当前身份表现为不存在 |
+| 409 | 状态冲突（幂等冲突、窗口冲突、重复操作） |
+| 413 | 请求体/源码/数据包体积超限（对方案 §11 状态码表的最小扩展，[可逆]） |
+| 422 | 结构或业务校验失败 |
+| 429 | 限流或配额超限，带 `Retry-After` 头 |
+| 500 | 未预期服务端错误，`code=INTERNAL_ERROR`，仅回 `request_id` |
+| 503 | 依赖未就绪，`code=SERVICE_UNAVAILABLE` |
+
+错误码表（`code` → 状态码）：
+
+| code | 状态 | 说明 |
+| --- | --- | --- |
+| `VALIDATION_ERROR` | 422 | 字段校验失败，`details.fields` 列出字段与原因 |
+| `AUTH_REQUIRED` | 401 | 匿名访问需要登录的资源 |
+| `SESSION_EXPIRED` | 401 | 会话过期或已撤销 |
+| `INVALID_CREDENTIALS` | 401 | 用户名或密码错误（不区分用户是否存在；**先校验密码，只有密码正确且账号禁用才返回 `ACCOUNT_DISABLED`**，避免用户枚举） |
+| `ACCOUNT_DISABLED` | 403 | 密码正确但账号已禁用时的登录尝试，或禁用账号的其他操作 |
+| `CSRF_TOKEN_MISSING` | 403 | 缺少 `X-CSRF-Token` |
+| `CSRF_TOKEN_INVALID` | 403 | 令牌不匹配（含登录后未重新获取） |
+| `ORIGIN_NOT_ALLOWED` | 403 | Origin/Referer 校验失败 |
+| `FORBIDDEN` | 403 | 已知公开资源上的角色/状态权限不足；**保留码**——管理路由 `/admin/*` 对非管理员一律 404（§1.8），V1 无其他使用点 |
+| `NOT_FOUND` | 404 | 不存在或无权访问（私有资源统一 404） |
+| `USERNAME_TAKEN` | 409 | 用户名已存在（按小写规范化判重） |
+| `IDEMPOTENCY_KEY_REQUIRED` | 422 | 提交/重判缺少 `Idempotency-Key` |
+| `IDEMPOTENCY_KEY_CONFLICT` | 409 | 同键不同内容 |
+| `CONTEST_NOT_FOUND` | 404 | 比赛不存在或未发布 |
+| `CONTEST_NOT_STARTED` | 403 | 比赛开始前读取题面/提交 |
+| `CONTEST_NOT_REGISTERED` | 403 | 未报名读取赛中题面或提交 |
+| `CONTEST_ENDED` | 409 | `submitted_at >= end_at` 或已取消 |
+| `REGISTRATION_CLOSED` | 409 | 报名窗口外 |
+| `REGISTRATION_ALREADY_EXISTS` | 409 | 重复报名 |
+| `CONTEST_CANCELLED` | 409 | 已取消比赛的写操作 |
+| `CONTEST_ALREADY_STARTED` | 409 | 开始后修改锁定的规则、时间或题目版本 |
+| `LANGUAGE_NOT_ALLOWED` | 422 | 语言不在题目/比赛白名单 |
+| `SOURCE_TOO_LARGE` | 413 | 源码超 64 KiB |
+| `PENDING_LIMIT_REACHED` | 429 | 本人待判提交超配额（默认 5） |
+| `PROBLEM_NOT_PUBLISHED` | 404 | 草稿/私有题目对当前身份不可见 |
+| `VERSION_NOT_DRAFT` | 409 | 对已发布版本执行编辑 |
+| `NO_DRAFT_VERSION` | 409 | 需要草稿版本但不存在 |
+| `TEST_SUITE_INVALID` | 422 | manifest/文件校验失败，`details.errors` 定位 |
+| `UPLOAD_TOO_LARGE` | 413 | ZIP 超 100 MiB 或单文件/解压总量超限 |
+| `REJUDGE_IN_PROGRESS` | 409 | 当前目标评测尚未到终态时再次重判 |
+| `RATE_LIMITED` | 429 | 触发频率限制 |
+| `QUEUE_UNAVAILABLE` | 503 | 队列依赖暂不可用 |
+| `SERVICE_UNAVAILABLE` | 503 | 就绪检查失败 |
+| `INTERNAL_ERROR` | 500 | 未预期错误 |
+
+### 1.7 幂等 [定稿]
+
+- `POST /submissions`、`POST /contests/{id}/submissions`、`POST /admin/submissions/{id}/rejudge` 必须携带 `Idempotency-Key` 头：8–128 字符，可打印 ASCII（推荐 UUID v4）。
+- **作用域与哈希 [定稿]**：唯一键为 `(user_id, scope, idempotency_key)`，其中 `scope ∈ {submit.practice, submit.contest, rejudge}`，同一用户在不同 scope 下可复用相同键而互不冲突。
+  - `request_hash = SHA-256(canonical_request)`；`canonical_request` 为按固定字段顺序拼接的规范序列：`scope`、路由模板标识（比赛提交含 `contest_id`，重判含 `submission_id`）、请求体全部字段（字符串值按原字节，源码先单独取 `SHA-256(source_code 原始 UTF-8 字节)` 再参与拼接），字段缺失记为空串。`reason` 等请求体字段全部参与哈希，任何内容差异都视为不同请求。
+  - 练习与比赛提交即使源码相同，也因 `scope` 不同而互不冲突；重判哈希由 `submission_id` 与 `reason` 决定。
+- 相同 `scope` 下相同键 + 相同 `request_hash`：返回**原受理结果**，状态码同为 202，响应体与首次一致（同一 `submission_id`、原 `submitted_at`）。幂等重放**不重新校验比赛窗口**，但重新执行身份与访问权限检查 [定稿，回应方案 §7.1 的 202/200 二选一]。
+- 相同 `scope` 下相同键 + 不同内容：409 `IDEMPOTENCY_KEY_CONFLICT`。
+- 缺少键：422 `IDEMPOTENCY_KEY_REQUIRED`。
+- 提交按钮网络重试必须复用同一键（前端约定，A5 验收）。
+
+### 1.8 权限总则
+
+- 无权访问的私有资源（私有/草稿题面、他人源码与编译日志、隐藏测试数据、未发布比赛）一律返回 404 `NOT_FOUND`，不泄露存在性；已知公开资源因状态不可用返回 403/409。
+- **管理路由 `/admin/*` 对非管理员（含匿名）统一 404 `NOT_FOUND`**，不暴露管理接口的存在性；`FORBIDDEN` 403 不用于管理入口（权限状态码冲突已按此收敛，[已确认] 口径见方案 §11：403 仅表示已知公开资源操作权限不足）。
+- 隐藏测试输入、标准答案、沙箱内用户输出、存储路径、内部错误诊断，不出现在任何面向普通用户的响应模型中。
+- 通用提交详情 `GET /submissions/{id}` 按提交上下文（practice/contest）重新授权；比赛提交的列表只在比赛路由内提供。
+
+---
+
+## 2. 枚举与状态 [定稿]
+
+| 枚举 | 取值 |
+| --- | --- |
+| `role` | `user`, `admin` |
+| `account_status` | `active`, `disabled` |
+| `problem_visibility` | `private`, `public` |
+| `problem_status` | `draft`, `published`, `archived` |
+| `difficulty` | `easy`, `medium`, `hard` |
+| `checker` | `tokens`（默认）, `exact` |
+| `submission_context` | `practice`, `contest` |
+| `run_state` | `QUEUED`, `COMPILING`, `RUNNING`, `FINISHED` |
+| `verdict` | `AC`, `WA`, `CE`, `TLE`, `MLE`, `OLE`, `RE`, `SE`, `SKIPPED` |
+| `contest_status`（管理状态） | `draft`, `published`, `cancelled` |
+| `contest_phase`（按数据库时间派生） | `upcoming`, `running`, `ended` |
+| `registration_status` | `active`, `cancelled` |
+| `language_key`（V1 固定） | `cpp17`, `python3` |
+
+Verdict 语义与方案 §8.1 一致：
+
+- `run_state=FINISHED` 且 `verdict=null` 不允许出现（FINISHED 必带 verdict）。
+- 未到终态时 `verdict` 字段为 `null`。
+- `CE`：用户源码编译失败或触及编译资源限制；`SE`：评测基础设施/环境/数据配置错误，用户程序与编译失败不映射为 SE。
+- `SKIPPED`：首个失败点之后未执行的测试点。
+- go-judge 返回 `Accepted` 表示执行成功，Worker 随后执行答案比较产生 `AC/WA`。
+
+---
+
+## 3. 认证与账号
+
+### 3.1 DTO
+
+**User**
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string(bigint) | 否 | |
+| `username` | string | 否 | 登录用，小写规范化后唯一，1–32 位 `[A-Za-z0-9_-]` |
+| `nickname` | string | 否 | 展示名，1–32 字符 |
+| `role` | `role` | 否 | |
+| `status` | `account_status` | 否 | |
+| `created_at` | string(RFC3339 UTC) | 否 | |
+
+**PublicProfile**（`GET /users/{username}`）
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `user` | User | 否 |
+| `stats` | `PublicPracticeStats` | 否 |
+
+**PublicPracticeStats**（全部字段始终存在）：`practice_solved` int、`practice_submissions` int、`practice_accepted` int、`last_ac_at` string **| null**（零通过为 null）。口径 = 公开已发布练习题 + 有效（effective）结果 + 普通启用账号资格；对无资格展示的用户返回 404。
+
+**MeResponse**（全部字段非空）：`user: User` + `own_stats: PublicPracticeStats`（本人全部提交口径，含比赛上下文，与公开榜口径分开展示）。
+
+### 3.2 接口
+
+| 方法 | 路由 | 请求 | 成功 | 权限/说明 |
+| --- | --- | --- | --- | --- |
+| GET | `/auth/csrf` | — | 200 `{"csrf_token": string, "expires_at": string}` | 匿名可用；创建或复用预会话 |
+| POST | `/auth/register` | `{username, password, nickname?}` | 201 `{user: User}` + 轮换 Cookie | 匿名；需 `X-CSRF-Token`；限流 |
+| POST | `/auth/login` | `{username, password}` | 200 `{user: User}` + 轮换 Cookie | 匿名；需 CSRF；**先验密码**：错误统一 401 `INVALID_CREDENTIALS`，密码正确但账号禁用 → 403 `ACCOUNT_DISABLED`；限流 |
+| POST | `/auth/logout` | — | 204 | 删除当前会话；需 CSRF |
+| GET | `/auth/me` | — | 200 `{user}` / 401 | |
+| POST | `/auth/change-password` | `{current_password, new_password}` | 204 | 登录；撤销该用户全部会话（含当前），客户端回登录页 |
+| POST | `/auth/reset-password/complete` | `{token, new_password}` | 204 | 匿名 + CSRF；令牌一次性，成功后撤销该用户全部会话 |
+| GET | `/users/me` | — | 200 `MeResponse` | 登录 |
+| PATCH | `/users/me` | `{nickname?}` | 200 `MeResponse` | 登录；V1 仅允许改昵称，用户名不可修改 [可逆] |
+| GET | `/users/{username}` | — | 200 `PublicProfile` / 404 | 公开；按资格过滤 |
+
+密码规则：Argon2id（argon2-cffi，参数在 P1 按服务器负载标定并记录），最小 8 位。响应与日志不得出现密码、完整会话令牌、csrf_token（日志中会话与 attempt 材料使用专用摘要）。
+
+管理员初始化与一次性重置凭据通过 CLI 交互命令完成（P1 交付），凭据发放的管理 HTTP 接口如下（P1 追加，[定稿]）。
+
+### 3.3 管理员账号接口（P1 追加）
+
+全部挂载于 `/admin/*`，**对非管理员（含匿名）一律 404**（§1.8），需 CSRF。
+
+| 方法 | 路由 | 请求 | 成功 | 说明 |
+| --- | --- | --- | --- | --- |
+| GET | `/admin/users` | `?page&page_size&q?` | 200 `Page[User]` | 用户列表，按 id 升序，`q` 按用户名模糊匹配 |
+| POST | `/admin/users/{user_id}/disable` | — | 200 `AdminUserActionResponse` | 置 `status=disabled` 并**撤销该用户全部会话** |
+| POST | `/admin/users/{user_id}/enable` | — | 200 `AdminUserActionResponse` | 恢复 `status=active` |
+| POST | `/admin/users/{user_id}/reset-credentials` | — | 200 `AdminResetCredentialsResponse` | 发放一次性重置令牌（默认 24h 有效），**响应中令牌仅展示一次**；配合 `POST /auth/reset-password/complete` 使用，成功后撤销全部会话 |
+
+**AdminUserActionResponse**（全部非空）：`user_id` string(bigint)、`status` `active|disabled`。
+**AdminResetCredentialsResponse**（全部非空）：`token` string、`expires_at` string(RFC3339 UTC)。
+`user_id` 不存在或非数字 → 404 `NOT_FOUND`。CLI（`app.cli`）提供 `init-admin` / `disable-user` / `enable-user` / `issue-reset-token` 等价能力。
+
+---
+
+## 4. 题目、标签与语言
+
+### 4.1 DTO
+
+**Tag**：`{id: string, name: string}`，两字段均非空。
+
+**ProblemListItem**（`GET /problems`）
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 否 | |
+| `slug` | string | 否 | URL 标识，唯一 |
+| `title` | string | 否 | |
+| `difficulty` | `difficulty` | 否 | |
+| `tags` | Tag[] | 否 | |
+| `accepted_count` | int | 否 | 公开练习有效 AC 去重提交口径（题库通过率分子） |
+| `submission_count` | int | 否 | 公开练习已完成有效用户程序评测数，CE 计入，SE/待判单独统计 |
+
+**ProblemDetail**（`GET /problems/{slug}` 与比赛题面共用）
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 否 | |
+| `slug` | string | 否 | |
+| `title` | string | 否 | |
+| `difficulty` | `difficulty` | 否 | |
+| `tags` | Tag[] | 否 | |
+| `statement_md` | string | 否 | Markdown，服务端清洗 |
+| `input_spec_md` | string | 否 | |
+| `output_spec_md` | string | 否 | |
+| `hint_md` | string \| null | 是 | |
+| `samples` | Sample[] | 否 | 有序，至少 1 条建议；可为 0（题目允许无样例） |
+| `limits` | Limits | 否 | 生效值 |
+| `checker` | `checker` | 否 | |
+| `allowed_languages` | string[] | 否 | language_key 列表 |
+| `version` | `{id: string, version_no: int, published_at: string}` | 否 | 受理提交所绑定版本的来源 |
+| `visibility` | `problem_visibility` | 否 | 公开接口只返回 `public` |
+| `status` | `problem_status` | 否 | 公开接口只返回 `published` |
+| `context` | ContextInfo | 否 | 见下 |
+
+**ContextInfo**：`{contest_id: string \| null, label: string \| null}`——练习题面两者均为 null；比赛题面两者均非空。全部字段非空（值可为 null）。**Sample**：`{ordinal: int, input: string, output: string, explanation: string \| null}`，除 `explanation` 外全部非空。样例是题面组成部分（公开），与隐藏测试数据无关。
+
+**Limits**（每测试点）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `cpu_ms` | int | 默认 1000 |
+| `wall_ms` | int | 默认 3000 |
+| `memory_bytes` | int | 默认 268435456（256 MiB） |
+| `output_bytes` | int | 默认 4194304（4 MiB） |
+
+### 4.2 接口
+
+| 方法 | 路由 | 查询/请求 | 成功 | 权限 |
+| --- | --- | --- | --- | --- |
+| GET | `/tags` | — | 200 `{items: Tag[]}` | 公开 |
+| GET | `/problems` | `page, page_size, q, difficulty[], tag[]` | 200 分页 `ProblemListItem` | 公开，仅 `public+published` |
+| GET | `/problems/{slug}` | — | 200 `ProblemDetail` / 404 | 公开；私有/草稿/归档 → 404 |
+| GET | `/languages` | — | 200 `{items: Language[]}` | 公开 |
+
+**Language**（`GET /languages`）
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `language_key` | string | 否 | 如 `cpp17` |
+| `display_name` | string | 否 | 如 `C++17` |
+| `profile_version` | string | 否 | 语言 profile 版本标识 |
+| `environment_version` | string | 否 | 固定真实工具链版本字符串（如 `g++ 13.3.0`、`Python 3.12.3`），与评测镜像一致，A3.1 验收页面显示一致 |
+| `enabled` | bool | 否 | 站点级开关 |
+| `source_max_bytes` | int | 否 | 默认 65536 |
+| `defaults` | Limits | 否 | 该语言默认限制 |
+
+---
+
+## 5. 提交（练习）
+
+### 5.1 受理请求
+
+`POST /submissions`，头：`Idempotency-Key`（必填）、`X-CSRF-Token`（必填），登录。
+
+```json
+{
+  "problem_id": "12",
+  "language_key": "cpp17",
+  "source_code": "#include <bits/stdc++.h>..."
+}
+```
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `problem_id` | string | 否 | 必须是当前身份可见的 `public+published` 题目 |
+| `language_key` | string | 否 | 必须在题目 `allowed_languages` 内 |
+| `source_code` | string | 否 | UTF-8 字节 ≤ 65536，超限 413 `SOURCE_TOO_LARGE` |
+
+**202 响应 `SubmissionAccepted`**（幂等重放同形）：
+
+```json
+{
+  "submission_id": "10001",
+  "context": "practice",
+  "problem_id": "12",
+  "language_key": "cpp17",
+  "state": "QUEUED",
+  "verdict": null,
+  "current_run_id": "20001",
+  "generation": 1,
+  "submitted_at": "2026-11-06T08:00:00.000Z",
+  "location": "/submissions/10001"
+}
+```
+
+**SubmissionAccepted 字段（幂等重放返回同表）**
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `submission_id` | string | 否 | |
+| `context` | `submission_context` | 否 | |
+| `problem_id` | string | 否 | |
+| `language_key` | string | 否 | |
+| `state` | `run_state` | 否 | 受理后为 `QUEUED` |
+| `verdict` | `verdict` \| null | 是 | 受理时恒为 null |
+| `current_run_id` | string | 否 | |
+| `generation` | int | 否 | 受理时为 1 |
+| `submitted_at` | string(毫秒精度 UTC) | 否 | DB 受理时刻；幂等重放返回原值 |
+| `location` | string | 否 | 详情地址 `/submissions/{id}` |
+
+受理顺序（方案 §7.1）：幂等查询（命中即返回原结果，跳过窗口校验）→ 提交入口短期序列化 → 题目/语言/配额/限流校验 → 读取数据库受理时刻写 `submitted_at` → 单事务写入 submission + judge_run(gen=1) + outbox → 202。
+
+限流与配额默认值（均可配置）：每用户每 2 秒 1 次提交、每分钟最多 30 次；本人非终态 run 数 ≤ 5（`PENDING_LIMIT_REACHED`）；登录每 IP 每分钟 10 次、每账号每分钟 5 次；注册每 IP 每小时 5 次 [可逆]。
+
+### 5.2 读取接口
+
+**SubmissionSummary**（列表用，公开摘要字段）
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `id` | string | 否 |
+| `user` | `{id, username, nickname}` | 否 |
+| `problem` | `{id, slug, title}` | 否 |
+| `contest_id` | string \| null | 是（practice 为 null） |
+| `contest_label` | string \| null | 是 |
+| `language_key` | string | 否 |
+| `state` | `run_state` | 否 |
+| `verdict` | `verdict` \| null | 是（未终态 null） |
+| `effective_verdict` | `verdict` \| null | 是（重判期间展示上一有效结果） |
+| `cpu_ms` | int \| null | 是（effective 或当前 run 的最大单点 CPU） |
+| `memory_bytes` | int \| null | 是 |
+| `is_official` | bool | 否 |
+| `submitted_at` | string | 否 |
+
+Summary **不含**：源码、编译日志、case 明细、`internal_error_code`、存储路径、隐藏输出。
+
+| 方法 | 路由 | 查询 | 成功 | 权限 |
+| --- | --- | --- | --- | --- |
+| GET | `/submissions` | `page, page_size, problem_id?, user_id?/username?, language_key?, verdict?, context=practice` | 200 分页 `SubmissionSummary` | 公开：仅 `public+published` 练习题的摘要；登录用户额外可见自己的全部练习记录；管理员全部。比赛提交不出现在此列表 |
+| GET | `/submissions/{id}` | — | 200 `SubmissionDetail` | 本人或管理员，或（练习）公开题目的摘要级访问见下 |
+| GET | `/submissions/{id}/source` | — | 200 `{submission_id, language_key, source_code}` | 仅本人或管理员，否则 404 |
+| GET | `/submissions/{id}/runs` | — | 200 `{items: RunInfo[], page...}` | 仅本人或管理员（评测历史含 generation） |
+
+`GET /submissions/{id}` 的授权矩阵：
+
+- 匿名：仅返回 `SubmissionSummary` 级数据（公开练习题），无 `case_results`、无编译日志。
+- 登录（非作者）：同匿名。
+- 作者：完整 `SubmissionDetail`（含 `case_results`、`compile_log`、`source` 可读）。
+- 管理员：完整 + `internal_error_code`、`attempt_token` 摘要等诊断字段。
+- 比赛提交：按比赛上下文重新执行时间与资格检查；赛前对非管理员 404（题目私有性）。
+
+**SubmissionDetail** = SubmissionSummary 扩展：
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `problem_version` | `{id, version_no}` | 否 |
+| `current_run` | RunInfo | 否 |
+| `effective_run` | RunInfo \| null | 是（初判未完成为 null） |
+| `rejudging` | bool | 否（current ≠ effective 且 current 非终态） |
+| `case_results` | CaseResult[] | 否（当前目标 run 的逐点结果，空数组表示尚未执行；CE 时为空） |
+| `compile_log` | string \| null | 是（仅本人/管理员；截断时 `compile_log_truncated=true`） |
+| `compile_log_truncated` | bool | 否 |
+| `internal_error_code` | string \| null | 是（仅管理员） |
+
+**RunInfo**
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `id` | string | 否 |
+| `generation` | int | 否（从 1 递增） |
+| `state` | `run_state` | 否 |
+| `verdict` | `verdict` \| null | 是 |
+| `attempt_count` | int | 否（1..3，超出为 SE） |
+| `queued_at` | string | 否 |
+| `started_at` | string \| null | 是 |
+| `finished_at` | string \| null | 是 |
+| `max_cpu_ms` | int \| null | 是 |
+| `max_memory_bytes` | int \| null | 是 |
+| `total_cpu_ms` | int \| null | 是 |
+
+**CaseResult**（不含任何输入/答案/沙箱输出）
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `ordinal` | int | 否（从 1 开始，按 manifest 顺序） |
+| `case_id` | string | 否（如 `"001"`） |
+| `verdict` | `verdict` \| null | 否（`null`=尚未执行，`SKIPPED`=已跳过，其余为该点实际结果） |
+| `cpu_ms` | int \| null | 是 |
+| `wall_ms` | int \| null | 是 |
+| `memory_bytes` | int \| null | 是 |
+| `exit_code` | int \| null | 是 |
+| `signal` | int \| null | 是 |
+
+轮询约定（前端）：每 2 秒，持续 60 秒后退避到 5 秒；`state=FINISHED` 终止；离开页面/隐藏/401 时停止。
+
+---
+
+## 6. 评测语义（current / effective / attempt / generation）
+
+详见第 12 节状态机。接口层面：
+
+- `current_run` = 当前目标评测（初判为 generation=1；每次重判 generation+1）。
+- `effective_run` = 最近一次正式发布的有效结果；重判期间保持旧值，`rejudging=true`。
+- 榜单与通过统计只读 `effective_run`；待判与 SE 统计读 `current_run`。
+
+---
+
+## 7. 比赛
+
+### 7.1 DTO
+
+**ContestListItem / ContestDetail**
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 否 | |
+| `title` | string | 否 | |
+| `description_md` | string | 否 | 清洗后 Markdown |
+| `status` | `contest_status` | 否 | 管理状态。公开列表仅含 `published`；`cancelled` 比赛从列表隐藏，但以已知 id 直读仍返回 200（`status=cancelled`，题面/提交/榜单全部拒写），管理员可见全部 |
+| `phase` | `contest_phase` | 否 | 派生：`now < start_at` → upcoming；`start_at <= now < end_at` → running；否则 ended |
+| `server_time` | string | 否 | 数据库当前时间 |
+| `start_at` / `end_at` | string | 否 | |
+| `registration_open_at` / `registration_close_at` | string | 否 | 默认 `registration_close_at = end_at`，允许赛中报名 |
+| `penalty_seconds` | int | 否 | 默认 1200 |
+| `allowed_languages` | string[] | 否 | |
+| `problem_count` | int | 否 | **赛前唯一可见的题目信息** |
+| `registration` | `{registered: bool, status: registration_status} \| null` | 是 | 未登录为 null |
+| `created_by` | string | 否 | |
+
+**ContestProblemItem**：`{label: string, title: string, ordinal: int}`，三字段均非空。
+**ContestProblemDetail**：`ProblemDetail`（同字段与可空性）+ `contest_id: string`（非空）+ `label: string`（非空），`context` 两字段同时非空。
+
+**ContestStandingsEntry**
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `rank` | int | 否（竞赛排名 1、1、3） |
+| `user` | `{id, username, nickname}` | 否 |
+| `solved` | int | 否 |
+| `penalty_seconds` | int | 否 |
+| `last_ac_at` | string \| null | 是 |
+| `pending_count` | int | 否 |
+| `wrong_count` | int | 否（未通过题上的 WA/TLE/MLE/OLE/RE 总数） |
+| `ce_count` | int | 否 |
+| `se_count` | int | 否 |
+| `problems` | `{label, status, attempts, penalty_seconds, first_ac_at}[]` | 否 |
+| `status` | `active` \| `disabled` | 否（被过滤的禁用账号不出现在榜，管理端可查原因） |
+
+`status` 取值（每题）：`pending`（无 AC 且有待判）、`solved`、`failed`（无 AC 且全部终态非待判）、`untouched`。
+
+**ContestStandingsResponse**：`{items, page, page_size, total, generated_at, rule_version, provisional, pending_count, unresolved_system_errors}`。
+
+- `rule_version`：V1 = `"acm-v1"`。
+- `provisional=true`：存在 current run 未终态或存在未确认 SE。
+- `unresolved_system_errors`：未被管理员确认的 SE 计数。
+- `pending_count`：当前目标 run 未终态的正式提交数。
+
+### 7.2 接口与权限矩阵
+
+| 方法 | 路由 | 成功 | 权限与错误 |
+| --- | --- | --- | --- |
+| GET | `/contests` | 200 分页 `ContestListItem`（`status?` 过滤 phase） | 公开，仅已发布 |
+| GET | `/contests/{id}` | 200 `ContestDetail` | 公开；draft → 404 |
+| POST | `/contests/{id}/registration` | 201 `ContestDetail` | 登录 + CSRF；窗口外 409 `REGISTRATION_CLOSED`；重复 409；账号禁用 403；已取消 409 |
+| DELETE | `/contests/{id}/registration` | 204 | 登录 + CSRF；仅 `registration_open_at <= now < start_at` 可取消，否则 409 `REGISTRATION_CLOSED`；未报名 404 |
+| GET | `/contests/{id}/problems` | 200 `{items: ContestProblemItem[]}` | 见下方题面时间矩阵 |
+| GET | `/contests/{id}/problems/{label}` | 200 `ContestProblemDetail` | 见下方题面时间矩阵 |
+| POST | `/contests/{id}/submissions` | 202 `SubmissionAccepted` | 见 7.3 |
+| GET | `/contests/{id}/submissions` | 200 分页 `SubmissionSummary` | 本人；管理员可加 `username?` 查全量；赛前任何读取 → 403 `CONTEST_NOT_STARTED` |
+| GET | `/contests/{id}/standings` | 200 `ContestStandingsResponse` | 已发布且 `now >= start_at` 可读；赛前 403 `CONTEST_NOT_STARTED` |
+
+**题面时间矩阵 [定稿，方案 §4.2 的细化]**
+
+| 阶段 | 匿名 | 登录未报名 | 已报名 | 管理员 |
+| --- | --- | --- | --- | --- |
+| upcoming | 列表与详情 403 `CONTEST_NOT_STARTED` | 403 | 403 | 可读 |
+| running | 401 `AUTH_REQUIRED` | 403 `CONTEST_NOT_REGISTERED` | 200 | 200 |
+| ended | 401 `AUTH_REQUIRED` | 200（回顾） | 200 | 200 |
+
+[已确认] 赛中未报名者不可见题面（403 `CONTEST_NOT_REGISTERED`，未登录 401 `AUTH_REQUIRED`）；赛后回顾要求登录，匿名 401 `AUTH_REQUIRED`。题目加入公开题库须管理员单独发布，比赛上下文不因此自动公开。
+
+### 7.3 比赛提交
+
+`POST /contests/{id}/submissions`，头：`Idempotency-Key`、`X-CSRF-Token`，登录。
+
+```json
+{"problem_label": "A", "language_key": "cpp17", "source_code": "..."}
+```
+
+校验顺序：
+
+1. 幂等命中（同键同 hash）→ 直接 202 返回原受理结果，**不校验比赛窗口**，仅校验身份与访问权限。
+2. 比赛存在且 `published`（否则 404/409 `CONTEST_CANCELLED`）。
+3. 资格：普通账号、`registration.status=active`（管理员测试提交可不报名，`is_official=false`）、题目属于该比赛、语言同时满足题目与比赛白名单。
+4. 取得比赛配置所需锁 → 读取数据库 `clock_timestamp()` → 校验 `start_at <= submitted_at < end_at`，失败 409 `CONTEST_ENDED`。
+5. 单事务写入 submission（`context=contest`、`is_official`、`submitted_at`）+ judge_run(gen=1) + outbox → 202。
+
+`is_official`：普通账号正式提交 = true；管理员提交 = false（受理时写入并固定）。禁用账号不改变已有提交的 `is_official`，榜单按账号资格过滤。
+
+截止边界用例（P5 关键测试，含在第 14 节样例）：
+
+- `submitted_at == start_at` → 受理；`submitted_at == end_at` → 409。
+- 锁等待跨越 `end_at` → 取锁后的数据库时间重新校验 → 409。
+- 截止前受理、截止后才评测完成 → 正常计分。
+- 截止后幂等重放已受理请求 → 202 原结果，计分不变。
+
+---
+
+## 8. 练习排行榜
+
+`GET /rankings/practice`
+
+查询：`page`、`page_size`、`include_zero`（默认 `true`，`false` 隐藏零通过用户 [可逆]）[已确认：零通过用户默认展示并列排后]。
+
+**响应**：`{items, page, page_size, total, generated_at, rule_version, cache_hit}`，`rule_version` = `"practice-v1"`。
+
+**PracticeRankingEntry**
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `rank` | int | 否（竞赛排名 1、1、3） |
+| `user` | `{id, username, nickname}` | 否 |
+| `solved` | int | 否 |
+| `last_ac_at` | string \| null | 是（零通过为 null） |
+| `practice_submissions` | int | 否 |
+| `practice_accepted` | int | 否 |
+
+计算口径（方案 §9.1）：
+
+1. 仅 `context=practice`、当前 `public+published` 题目、`effective_run.verdict=AC`。
+2. 每用户每题最多计一次；通过时间取该题**当前仍有效**的最早 AC 的 `submitted_at`。
+3. `last_ac_at` = 各通过题通过时间的最大值。
+4. 排序：`solved DESC, last_ac_at ASC`（null 视为最小，排在最后）；主排序完全相同 → 并列同 `rank`，竞赛排名；`user_id` 仅用于并列行稳定展示。
+5. 过滤：`role=admin`、`status=disabled` 不入榜；零通过用户排在所有有通过者之后并列。
+6. 触发重算：结果发布（重判）、题目归档/可见性变更、账号禁用、缓存重建。
+
+---
+
+## 9. 健康检查
+
+| 方法 | 路由 | 成功 | 失败 |
+| --- | --- | --- | --- |
+| GET | `/health/live` | 200 `{"status": "ok"}` | 进程级失败（一般不返回） |
+| GET | `/health/ready` | 200 `{"status":"ok","checks":{"database":"ok","redis":"ok","queue":"ok"}}` | 503 `SERVICE_UNAVAILABLE`，`checks` 中失败项为 `"fail"`；不含连接串与凭据 |
+
+---
+
+## 10. 管理接口（最小集：版本与数据包）
+
+全部位于 `/admin` 前缀（完整路径如 `/api/v1/admin/...`），要求 `role=admin`；**非管理员（含匿名）访问任何 `/admin/*` 路由统一返回 404 `NOT_FOUND`，不使用 403**（权限状态码冲突已收敛，见 §1.8）。全部写操作需 CSRF，重判另需 `Idempotency-Key`，并写审计日志（`actor_id, action, object_type, object_id, reason, request_id, summary, created_at`）。
+
+**AdminProblemDetail**
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 否 | |
+| `slug` | string | 否 | |
+| `title` | string | 否 | |
+| `difficulty` | `difficulty` | 否 | |
+| `visibility` | `problem_visibility` | 否 | |
+| `status` | `problem_status` | 否 | |
+| `tags` | Tag[] | 否 | |
+| `published_version` | AdminVersionSummary \| null | 是 | 尚未发布时为 null |
+| `draft_version` | AdminVersionSummary \| null | 是 | 无草稿时为 null |
+| `versions_count` | int | 否 | |
+| `created_at` | string | 否 | |
+
+**AdminVersionSummary**
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `id` | string | 否 |
+| `version_no` | int | 否（从 1 递增） |
+| `status` | `draft` \| `published` | 否 |
+| `published_at` | string \| null | 是 |
+| `test_suite_id` | string \| null | 是（草稿可未绑定；发布必填） |
+| `change_note` | string \| null | 是 |
+| `is_current` | bool | 否（是否为当前发布版本） |
+
+**AdminVersionDetail**（草稿可编辑全文；发布后只读）
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `problem_id` | string | 否 |
+| `statement_md` / `input_spec_md` / `output_spec_md` | string | 否（空模板时为空串） |
+| `hint_md` | string \| null | 是 |
+| `samples` | Sample[] | 否 |
+| `limits` | Limits | 否 |
+| `checker` | `checker` | 否 |
+| `allowed_languages` | string[] | 否 |
+| `test_suite_id` | string \| null | 是（同 AdminVersionSummary） |
+| `change_note` | string \| null | 是 |
+| `created_at` | string | 否 |
+| `published_at` | string \| null | 是 |
+| 其余版本级字段 | 同 AdminVersionSummary | — |
+
+### 10.1 题目与版本
+
+题目级字段（不进版本）：`title`、`slug`、`difficulty`、`visibility`、`tags`、`status`。
+版本级字段（不可变快照）：题面三段、`hint_md`、`samples`、`limits`、`checker`、`allowed_languages`、`test_suite_id`、`change_note`。
+
+| 方法 | 路由 | 请求/说明 | 成功 |
+| --- | --- | --- | --- |
+| GET | `/admin/problems` | `page, page_size, q?, status?, visibility?`，含私有/草稿 | 200 分页 |
+| POST | `/admin/problems` | `{title, slug, difficulty, visibility, tags?}` | 201 `AdminProblemDetail`（创建首个草稿版本） |
+| GET | `/admin/problems/{id}` | 含所有版本摘要、当前发布版本 | 200 |
+| PATCH | `/admin/problems/{id}` | 题目级字段 | 200 |
+| POST | `/admin/problems/{id}/versions` | `{change_note?}`；已有草稿 → 409 `NO_DRAFT_VERSION` 的反面：409 `DRAFT_ALREADY_EXISTS`；克隆当前发布版本，无发布版本则空模板 | 201 `AdminVersionDetail` |
+| GET | `/admin/problems/{id}/versions` | 版本列表（`version_no, status, published_at, test_suite_id`） | 200 |
+| GET | `/admin/versions/{id}` | 草稿可编辑全文；已发布版本只读 | 200 |
+| PATCH | `/admin/versions/{id}` | 仅 `status=draft`，否则 409 `VERSION_NOT_DRAFT`；字段：版本级全部 | 200 |
+| POST | `/admin/versions/{id}/publish` | 校验：测试集完整、至少 1 测试点、语言可用、预算不超限；失败 422 `VALIDATION_ERROR`（`details.errors[]`） | 200 `AdminVersionDetail`（`published_at`，此后不可变） |
+| DELETE | `/admin/problems/{id}` | 归档语义（`status=archived`），历史引用保留 | 204 |
+
+状态转换：`draft → published`（publish 后禁止 PATCH，违者 409 `VERSION_NOT_DRAFT`）。题目 `status`：`draft → published → archived`，发布仅通过版本 publish 联动（首个版本发布时题目转 `published`）。
+
+### 10.2 数据包上传与验证
+
+`POST /admin/problems/{id}/test-suites`，`multipart/form-data`，字段 `file`（ZIP），需 CSRF。**受理**语义 [定稿]：同步完成校验后返回报告，成功为 201，失败为 422/413（不用 202，避免“受理后无报告”的歧义；A2 验收按报告断言）。
+
+成功 201：
+
+```json
+{
+  "test_suite_id": "ts_01JBC8...",
+  "report": {
+    "ok": true,
+    "case_count": 2,
+    "file_count": 4,
+    "total_bytes": 42,
+    "content_hash": "sha256:...",
+    "manifest": {"format_version": 1},
+    "errors": [],
+    "warnings": []
+  }
+}
+```
+
+**ValidationReport 字段（成功与失败报告同结构）**
+
+| 字段 | 类型 | 可空 |
+| --- | --- | --- |
+| `ok` | bool | 否 |
+| `case_count` | int | 否 |
+| `file_count` | int | 否（计入测试集的文件数） |
+| `total_bytes` | int | 否（真实解压字节） |
+| `content_hash` | string | 否（`sha256:` 前缀，包内容指纹） |
+| `manifest` | `{format_version: int} \| null` | 是（manifest 解析失败时为 null） |
+| `errors` | `{code, message, path?}[]` | 否（可为空数组） |
+| `warnings` | `{code, message, path?}[]` | 否（可为空数组） |
+
+- `test_suite_id` 为不透明字符串，不暴露存储路径。
+- 失败 422 `TEST_SUITE_INVALID`：`details.errors = [{code, message, path?}]`，错误码见 13.4。
+- 大小超限 413 `UPLOAD_TOO_LARGE`（ZIP 100 MiB、解压总量 512 MiB、单文件 16 MiB；文件数 2000、测试点 500 超限用 422 `TEST_SUITE_INVALID` 的 `TOO_MANY_*`）。
+- `GET /admin/test-suites/{id}` → 200 同结构报告。
+- 版本通过 `PATCH /admin/versions/{id}` 的 `test_suite_id` 字段引用数据包；上传成功但未引用且超宽限期 → 孤立内容回收（P2）。
+- Worker 只读访问私有测试数据卷，读取接口按 `storage_key` 受控提供。
+
+### 10.3 单次重判
+
+`POST /admin/submissions/{id}/rejudge`，头：`X-CSRF-Token`、`Idempotency-Key`（必填，scope=`rejudge`）。
+
+请求体：`{"reason": string | null}`（`reason` 可空，非空时 1–200 字符，参与幂等哈希与审计）。
+
+**202 `RejudgeAccepted`**
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `submission_id` | string | 否 | |
+| `previous_generation` | int | 否 | 本次重判前的当前目标代（初判后首次重判为 1） |
+| `generation` | int | 否 | 新代 = `previous_generation + 1` |
+| `run_id` | string | 否 | 新 run |
+| `state` | `run_state` | 否 | 恒为 `QUEUED` |
+| `effective_run_id` | string \| null | 是 | 重判期间保持的旧有效结果；初判未完成为 null |
+| `queued_at` | string(毫秒精度 UTC) | 否 | |
+| `location` | string | 否 | `/submissions/{id}` |
+
+规则：
+
+- 前置：提交存在（否则 404，私有上下文按上下文权限），**当前目标 run 已到 `FINISHED`**；未到终态 → 409 `REJUDGE_IN_PROGRESS`（并发重判请求在 submission 行锁后串行，成功的 generation 严格单调唯一 [已确认]）。
+- 事务内：锁 submission 行 → 新建 run（generation+1，绑定原 `problem_version_id` 与 `language_profile_id`，`state=QUEUED`）→ 更新 `current_run_id`（`effective_run_id` 不变）→ 写 outbox → 写审计 → 返回 202。
+- 幂等：相同 `(admin_user, scope=rejudge, key)` 且哈希一致 → 返回原 202 响应体；哈希不一致 → 409 `IDEMPOTENCY_KEY_CONFLICT`。
+- 发布语义遵循 §12.4：新代正常完成 → 原子切换 `effective_run_id`；新代最终 SE → 保留旧有效结果并标注本次重判失败。
+
+---
+
+## 11. 后续阶段追加点
+
+以下接口在对应阶段追加到本契约并保持同样格式，P0 不定稿细节：
+
+- P1：`/admin/users*`（禁用、一次性重置凭据发放、会话撤销）；管理员初始化走 CLI 交互命令，不提供 HTTP 接口。
+- P3：`GET /languages` 的环境版本字段实值、`/admin/judge-health`。
+- P6：`GET /admin/overview`、`POST /admin/rejudge-batch`、`POST /admin/rankings/rebuild`、`POST /admin/judge-runs/{id}/acknowledge-system-error`（结构见方案 §11，P6 定稿）。
+- P7：压测与容量口径写入 `DELIVERY_REPORT.md`。
+
+---
+
+## 12. 核心对象关系与状态机 [定稿]
+
+### 12.1 关系
+
+```text
+problem 1 ──< problem_version n（发布后不可变）
+problem.published_version_id ──> problem_version（当前发布版本）
+contest_problem.problem_version_id ──> problem_version（比赛锁定版本）
+test_suite 1 ──< test_case n；problem_version.test_suite_id ──> test_suite
+
+submission n ──> problem_version（受理时绑定，不可变）
+submission n ──> language_profile（受理时绑定，不可变）
+submission 1 ──> judge_run current_run_id（当前目标代）
+submission 1 ──> judge_run effective_run_id（最近有效发布代，可空）
+
+judge_run 1 ──< judge_case_result n（(run_id, test_case_id) 唯一）
+judge_run 1 ──< outbox_event n（(run_id, dispatch_seq) 唯一）
+```
+
+### 12.2 题目版本状态转换
+
+```text
+(创建) ──> draft ──publish──> published（不可变） ──题目归档──> 仍为 published，题目 status=archived
+             │
+             └──编辑──> 仍为 draft（可反复 PATCH）
+```
+
+- 修改已发布内容 = `POST /admin/problems/{id}/versions` 创建新 draft → 编辑 → publish。
+- 练习新提交绑定当前 `published_version_id`；历史提交保留受理时版本；比赛题目绑定创建/发布比赛时选定的版本，开始后锁定。
+- 重判固定使用原提交的 `problem_version_id` 与 `language_profile_id`。
+
+### 12.3 评测运行状态机
+
+```text
+受理/重判(事务内)
+   └─> QUEUED (generation=n, attempt_count=0, attempt_token=null, outbox dispatch_seq=1)
+         │  Worker 领取：attempt_count+1，attempt_token=新随机值，租约 60s，条件更新
+         ▼
+     COMPILING ──编译成功/无需编译──> RUNNING ──全部点完成/首个失败──> FINISHED
+         │                            │                                 ▲
+         │编译失败(用户代码)           │逐点写入(条件：run_id+attempt_token│ 结算 verdict
+         └────────────────────────────┴── 匹配且 current_run 未变) ──────┘
+
+租约过期/心跳失效：Dispatcher 条件更新撤销旧 attempt_token → QUEUED（backoff，attempt_count 保持已领取次数）
+attempt_count 达到 MAX_ATTEMPTS=3 且第 3 次 attempt 以基础设施错误失败 → FINISHED + verdict=SE（internal_error_code 保留）
+```
+
+**第三次 attempt 语义 [定稿，对齐方案 §7.3“每代评测最多执行 3 个 attempt，包含首次执行”]**：
+
+1. `attempt_count` = **已领取次数**（0 = 从未领取；领取即 +1，取值 1..3），一个 run 最多被领取 3 次。
+2. 第 1、2 次 attempt 遇**可重试的基础设施/环境错误**（go-judge 不可达、租约丢失、消息丢失、节点重启）→ 置回 `QUEUED`，`next_attempt_at = now + backoff`（带上限的退避与抖动），创建新 outbox 行；`attempt_count=2`、`=3` 的领取条件为 `attempt_count < 3`。
+3. 第 3 次 attempt 仍以基础设施错误失败 → 置 `FINISHED + verdict=SE`，**不再有第 4 次领取**，`attempt_count=3`，`internal_error_code` 保留可诊断错误码，写 SE 审计。
+4. **确定性数据/配置错误**（测试数据缺失、manifest 引用失效、比较器配置错误）→ 不重试，直接 `FINISHED + SE`（`attempt_count=1`）；用户代码导致的 `CE` 与用户程序失败在第 1 次 attempt 正常终态，**永不重试、永不映射为 SE**。
+5. 用户程序终态（AC/WA/TLE/MLE/OLE/RE/CE）与 SE 都在 `FINISHED` 上发布判定，遵循 §12.4。
+
+状态与转换规则：
+
+1. 只有 `state=QUEUED` 且为当前目标 run、到达 `next_attempt_at` 的 run 可被领取。
+2. 领取在短事务内完成：`UPDATE ... WHERE id=? AND state='QUEUED' AND (attempt 次数上限内)`，生成 `attempt_token`、`lease_expires_at = now+60s`。
+3. 心跳线程使用**独立数据库会话**，每 10 秒 `UPDATE judge_runs SET lease_expires_at=now+60, heartbeat_at=now WHERE id=? AND attempt_token=?`；失败即停止评测与发布。
+4. 每个测试点写入与最终发布都在短事务中校验 `attempt_token` 匹配、`submission.current_run_id = run.id`、run 非终态。
+5. 重领取新 attempt 前，在持锁事务中删除该 run 属于旧 attempt 的 `judge_case_result`。
+6. `FINISHED` 为终态，不可再被领取；重复消息遇终态或存活租约 → 幂等返回。
+
+### 12.4 发布（effective 切换）规则 [定稿]
+
+在将 run 置为 `FINISHED` 的同一事务内：
+
+```sql
+UPDATE submissions SET effective_run_id = :run_id
+WHERE id = :submission_id
+  AND current_run_id = :run_id
+  AND (effective_run_id IS NULL OR effective_run_id <> :run_id)
+  -- 同时要求本次发布持有效 attempt_token 且 verdict <> 'SE'
+```
+
+- 初判（gen=1）非 SE 完成：`effective_run_id` 从 NULL → run。
+- 重判非 SE 完成：原子覆盖为新代；重判期间旧 `effective_run_id` 始终可读。
+- 重判最终 SE：**不更新** `effective_run_id`（保留旧有效结果），run 标注 SE 与 `internal_error_code`，页面显示“本次重判失败”。
+- 初判 SE：`effective_run_id` 保持 NULL，计分与统计按 SE/待处理口径处理。
+- 只有当前目标代的当前 attempt 能发布；旧 generation、旧 attempt_token 的发布尝试影响行数为 0 → 视为失去资格并记录诊断日志。
+
+### 12.5 outbox 状态机
+
+```text
+创建(受理/重判/恢复追加)：(run_id, dispatch_seq=k), available_at=now, published_at=null
+   │ Dispatcher 短事务：FOR UPDATE SKIP LOCKED 领取到期事件，写 claim_token + claimed_until=now+30s
+   ▼
+claimed ──发布 Celery 成功（消息体仅 {run_id}）──> published_at=now（条件 claim_token 匹配）
+   │
+   ├──发布失败 → 释放 claim，attempt_count+1，available_at=now+backoff（退避+抖动）
+   └──claim 过期（claimed_until < now 且未发布）→ 可被重新领取
+```
+
+恢复扫描（每 15 秒）：
+
+- 租约过期的 run：条件更新撤销旧 `attempt_token` → `QUEUED`，`dispatch_seq+1` 并同事务插入新 outbox 行。
+- 长期 `QUEUED` 且无有效领取（`now - queued_at > 60s`）：低频重投递（追加新 outbox 行，最小间隔 60 秒），覆盖 Redis 消息丢失。
+- `published_at` 标记前崩溃 → 重复消息 → Worker 以租约/终态幂等消化。
+
+---
+
+## 13. 测试数据包 manifest（format_version=1）[定稿]
+
+### 13.1 包结构约束
+
+```text
+package.zip
+├── manifest.json          # 必须位于 ZIP 根
+└── tests/                 # 仅此目录下普通文件可被引用
+    ├── 001.in
+    ├── 001.out
+    └── ...
+```
+
+- ZIP 内除 `manifest.json` 与被引用文件外允许存在多余文件（记 warning，不入测试集）；`tests/` 下未被引用的文件同样忽略并记 warning。
+- 所有引用路径必须是 `tests/` 下的相对路径，仅 `/` 分隔。
+
+### 13.2 JSON Schema（draft 2020-12）
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fastapi-oj.local/schemas/test-package-manifest-v1.json",
+  "title": "OJ 测试数据包 manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "cases"],
+  "properties": {
+    "format_version": {"const": 1},
+    "name": {"type": "string", "minLength": 1, "maxLength": 100},
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {"$ref": "#/$defs/case"}
+    }
+  },
+  "$defs": {
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "input", "answer"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
+        "input": {"type": "string", "pattern": "^tests/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "answer": {"type": "string", "pattern": "^tests/(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*$"}
+      }
+    }
+  }
+}
+```
+
+Schema 是**必要非充分**条件；验证器（P2 实现）必须额外执行：
+
+1. `cases[].id` 全局唯一（Schema 无法表达）。
+2. 路径规范化后唯一（拒绝 `tests/./a.in` 与 `tests/a.in` 重复）。
+3. 段不能为 `.` 或 `..`（pattern 中 `[A-Za-z0-9_.-]+` 允许纯点段，需显式拒绝）。
+4. 拒绝反斜杠、盘符（`C:`、`\\`）、绝对路径、URL 编码绕过（解码后再校验一次）。
+5. ZIP 条目为普通文件（拒绝符号链接、目录项冒充、设备文件）。
+6. 每个 `input`/`answer` 引用的文件必须存在于 ZIP 且位于 `tests/` 下。
+7. 解压时按流累计真实解压字节数与文件数（ZIP 炸弹防护），同时校验压缩率上限。
+8. `case_id` → 数据库 `case_key`，`ordinal` 按 `cases` 数组顺序 1..n。
+
+### 13.3 合法样例
+
+**样例 1：平铺结构（A+B，两点）**
+
+```text
+demo-a-plus-b.zip
+├── manifest.json
+└── tests/
+    ├── 001.in    "1 2\n"
+    ├── 001.out   "3\n"
+    ├── 002.in    "-5 7\n"
+    └── 002.out   "2\n"
+```
+
+```json
+{
+  "format_version": 1,
+  "name": "A+B demo",
+  "cases": [
+    {"id": "001", "input": "tests/001.in", "answer": "tests/001.out"},
+    {"id": "002", "input": "tests/002.in", "answer": "tests/002.out"}
+  ]
+}
+```
+
+**样例 2：子目录分组（三点）**
+
+```text
+contest-set.zip
+├── manifest.json
+└── tests/
+    ├── basic/10.in     ├── basic/10.out
+    ├── edge/11.in      ├── edge/11.out
+    └── big/12.in       └── big/12.out
+```
+
+```json
+{
+  "format_version": 1,
+  "cases": [
+    {"id": "10", "input": "tests/basic/10.in", "answer": "tests/basic/10.out"},
+    {"id": "11", "input": "tests/edge/11.in", "answer": "tests/edge/11.out"},
+    {"id": "12", "input": "tests/big/12.in", "answer": "tests/big/12.out"}
+  ]
+}
+```
+
+### 13.4 非法样例与错误码
+
+| # | 输入特征 | 错误码（`details.errors[].code`） | 状态 |
+| --- | --- | --- | --- |
+| 1 | `format_version: 2` | `FORMAT_UNSUPPORTED` | 422 |
+| 2 | 缺少 `cases` / `cases: []` | `SCHEMA_VIOLATION` / `CASE_COUNT_ZERO` | 422 |
+| 3 | 两个 case 使用同一 `id` | `DUPLICATE_CASE_ID` | 422 |
+| 4 | `input` 指向 ZIP 中不存在的文件 | `CASE_FILE_MISSING` | 422 |
+| 5 | `answer` 文件缺失 | `CASE_ANSWER_MISSING` | 422 |
+| 6 | `"input": "../etc/passwd"` | `PATH_INVALID` | 422 |
+| 7 | `"input": "/abs/001.in"` 或 `"C:/x.in"`、`"C:\\x.in"` | `PATH_INVALID` | 422 |
+| 8 | 路径含反斜杠 `tests\\001.in` | `PATH_INVALID` | 422 |
+| 9 | ZIP 内符号链接条目 | `SYMLINK_NOT_ALLOWED` | 422 |
+| 10 | `tests/a.in` 与 `tests/./a.in` 规范化后重复 | `DUPLICATE_PATH` | 422 |
+| 11 | manifest 不在 ZIP 根 | `MANIFEST_NOT_FOUND` | 422 |
+| 12 | 超过 500 测试点 / 2000 文件 | `TOO_MANY_CASES` / `TOO_MANY_FILES` | 422 |
+| 13 | ZIP > 100 MiB、单文件 > 16 MiB、解压总量 > 512 MiB | `UPLOAD_TOO_LARGE` | 413 |
+| 14 | JSON 语法错误 | `SCHEMA_VIOLATION`（`details` 附解析位置） | 422 |
+
+---
+
+## 14. 排行榜计算样例 [定稿]
+
+### 14.1 练习榜
+
+公开已发布题目：P1(1001)、P2(1002)、P3(1003)；P4 私有；P5 归档（均不计入口径）。提交事实（`context=practice`，时间为提交受理时间）：
+
+| 提交 | 用户 | 题目 | submitted_at (UTC) | 重判前 effective | 重判后 effective |
+| --- | --- | --- | --- | --- | --- |
+| 101 | alice | P1 | 11-01 10:00 | AC | AC |
+| 105 | alice | P1 | 11-01 11:00 | AC | **WA**（重判） |
+| 109 | alice | P2 | 11-01 12:00 | AC | AC |
+| 110 | bob | P2 | 11-01 12:00 | AC | AC |
+| 112 | bob | P1 | 11-01 09:30 | AC | **WA**（重判） |
+| 115 | carol | P3 | 11-01 13:00 | AC | AC |
+| 118 | dave | P4（私有） | 11-01 14:00 | AC | AC |
+| 119 | dave | P1 | 11-02 09:00 | WA | WA |
+| 120 | erin | P1 | 11-02 10:00 | WA | WA |
+| 121 | frank（禁用） | P1/P2/P3 | 各一条 AC | AC | AC |
+| 122 | admin | P1 | 11-01 15:00 | AC | AC |
+
+计算（每题取仍有效 AC 中最早提交时间；`last_ac_at` = 各通过题时间的最大值）：
+
+**阶段一（重判前）**
+
+| 排名 | 用户 | solved | 通过明细 | last_ac_at |
+| --- | --- | --- | --- | --- |
+| 1 | alice | 2 | P1@10:00（101、105 双 AC 去重取最早）、P2@12:00 | 12:00 |
+| 1 | bob | 2 | P1@09:30、P2@12:00 | 12:00 |
+| 3 | carol | 1 | P3@13:00 | 13:00 |
+| 4 | dave | 0 | —（P4 私有不计，P1 为 WA） | null |
+| 4 | erin | 0 | — | null |
+
+说明：alice 与 bob 的 `solved` 与 `last_ac_at` 完全相同 → 并列 rank 1，下一名为 rank 3（竞赛排名 1、1、3）。dave、erin 同为零通过 → 并列 rank 4。frank（禁用）与 admin 不出现在榜上。
+
+**阶段二（重判后：105→WA、112→WA）**
+
+| 排名 | 用户 | solved | 通过明细 | last_ac_at |
+| --- | --- | --- | --- | --- |
+| 1 | alice | 2 | P1 仍通过（101 未受影响）、P2@12:00 | 12:00 |
+| 2 | bob | 1 | P2@12:00（P1 唯一 AC 变 WA → 扣除） | 12:00 |
+| 3 | carol | 1 | P3@13:00 | 13:00 |
+| 4 | dave | 0 | — | null |
+| 4 | erin | 0 | — | null |
+
+覆盖验收点：反复 AC 去重保持 1；多个有效 AC 中一个变 WA 仍算通过（alice P1）；全部 AC 变 WA 后扣除（bob P1）；同分并列（1、1、3 与 4、4）；零通过排序；私有/归档/禁用/管理员过滤；清空缓存后按上述 SQL 重建结果一致。
+
+### 14.2 比赛榜
+
+比赛：start `2026-11-05T14:00:00.000Z`，end `2026-11-05T17:00:00.000Z`，`penalty_seconds=1200`（20 分钟），题目 A/B/C，`rule_version=acm-v1`。时间为相对开赛的分钟数（每 1 分钟 = 60 秒罚时）。排序：`solved DESC, penalty_seconds ASC, last_ac_at ASC`，并列同 `rank`（竞赛排名）。
+
+**提交事实（重判前）**
+
+| 用户 | 记录 | effective | 单题计分 |
+| --- | --- | --- | --- |
+| 甲(u1) | A: WA@+5，AC@+10 | WA，AC | A = 600 + 1×1200 = **1800 s** |
+| 甲(u1) | B: CE@+20，AC@+30 | CE，AC | B = 1800 s（CE 不计罚时） |
+| 甲(u1) | C: AC@+50，WA@+55 | AC，WA | C = 3000 s（首次 AC 之后的失败不加罚）→ 甲 solved **3**，罚时 1800+1800+3000 = **6600 s**，last AC **+50** |
+| 乙(u2) | A: AC@+15；B: AC@+40 | AC，AC | 900 + 2400 = **3300 s**，last AC +40 |
+| 丁(u4) | A: AC@+15；B: AC@+40 | AC，AC | **3300 s**，last AC +40（与乙完全同分） |
+| 己(u6) | A: WA@+5，AC@+15；B: AC@+20 | WA，AC，AC | A = 900+1200 = 2100，B = 1200 → **3300 s**，last AC **+20** |
+| 戊(u5) | A: AC@+10；B: AC@+20 | AC，AC | 600 + 1200 = **1800 s**，last AC +20 |
+| 丙(u3) | A: SE@+8，WA@+12；B: 待判（current run QUEUED） | SE，WA，— | solved 0，wrong 1，se 1，pending 1 |
+| admin | A: AC@+3（测试提交，`is_official=false`） | AC | 不计入榜单 |
+
+罚时口径演示：CE 不罚（甲 B 只计 AC 时间）；SE 单独统计不罚（丙 A）；甲的 6600 = 三道 AC 题罚时之和（`solved` 为 3，不是 2）。
+
+**阶段一榜（重判前，丙仍有待判 → `provisional=true`，`pending_count=1`）**
+
+| rank | 用户 | solved | penalty | last AC | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 甲(u1) | 3 | 6600 | +50 | 三题全解，解题数优先于罚时 |
+| 2 | 戊(u5) | 2 | 1800 | +20 | |
+| 3 | 己(u6) | 2 | 3300 | +20 | 与乙/丁同罚时，last AC 更早 → 排前 |
+| 4 | 乙(u2) | 2 | 3300 | +40 | 与丁完全同分（solved、罚时、last AC 全同）→ 并列 |
+| 4 | 丁(u4) | 2 | 3300 | +40 | 并列 rank 4，下一名 rank 6 |
+| 6 | 丙(u3) | 0 | 0 | null | pending=1，se=1 未确认 → 结算中 |
+
+三级排序同时演示：甲靠解题数（3>2）压过低罚时的戊；己与乙/丁罚时相同、靠最后 AC 时间（+20 < +40）分序；乙与丁完全同分并列。
+
+**重判事件**：① 甲的 A@+5 WA 重判为 AC（`submitted_at` 不变）；② 戊的 B@+20 AC 重判为 WA（其后无其他 AC）；③ 丙的 B 判完为 WA，SE 已确认（`unresolved_system_errors=0`）。
+
+**阶段二榜（重判后，全部当前目标 run 终态 → `provisional=false`，已结算）**
+
+| rank | 用户 | solved | penalty | last AC | 重算说明 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 甲(u1) | 3 | **5100** | +50 | A 最早 AC 前移到 +5 且原 WA 消失：A=300；B、C 不受影响 → 300+1800+3000 |
+| 2 | 己(u6) | 2 | 3300 | +20 | 未受重判影响，凭 last AC 排在乙/丁前 |
+| 3 | 乙(u2) | 2 | 3300 | +40 | |
+| 3 | 丁(u4) | 2 | 3300 | +40 | 与乙完全同分 → 并列 3，下一名 rank 5 |
+| 5 | 戊(u5) | 1 | **600** | +10 | B 的 AC 变 WA → 解题数与罚时重算（1800 → 600），从 rank 2 跌至 rank 5 |
+| 6 | 丙(u3) | 0 | 0 | null | wrong 2（A、B 各 1 次失败计罚项；SE 不计入 wrong），se 1 已确认，pending 0 |
+
+覆盖验收点（对照 ACCEPTANCE A6.2）：WA/TLE/MLE/OLE/RE 罚时、CE 不罚、SE 单独统计不罚、多次 AC 取首次、首次 AC 后失败不加罚、解题数 → 罚时 → 最后 AC 时间三级排序（甲/己/乙丁）、完全同分并列（乙/丁）、重判使 AC 前移（甲 6600→5100）与 AC 消失（戊 1800→600）、`(submitted_at, submission_id)` 排序确定、待判与 SE 标记、provisional/结算状态、管理员测试提交与禁用账号过滤；旧代结果迟到无法覆盖由 §12.4 条件更新保证（故障注入用例，不在算例内）。
+
+**截止边界样例**（服务端 `clock_timestamp()` 校验，毫秒精度，左闭右开）：
+
+| 场景 | 结果 |
+| --- | --- |
+| `submitted_at = 2026-11-05T14:00:00.000Z`（= start） | 受理，正常计分 |
+| `submitted_at = 2026-11-05T17:00:00.000Z`（= end） | 409 `CONTEST_ENDED` |
+| `submitted_at = 16:59:59.999Z` 受理，17:05 才评测完成 | 受理并计分（按受理时间） |
+| 16:59:58 发起，锁等待至 17:00:03 后取库时间 | 409 `CONTEST_ENDED`（以取锁后的数据库时间为准） |
+| 16:59:50 已受理，17:30 网络重试同一 `Idempotency-Key`（scope=`submit.contest`） | 202 返回原 `submission_id`，计分不受影响 |
+| 未报名用户赛中提交 | 403 `CONTEST_NOT_REGISTERED` |
+| 报名窗口外报名 | 409 `REGISTRATION_CLOSED` |
+| 报名后赛前取消，再报名（窗口内） | 允许 |
+| 管理员在比赛中提交 | 202，`is_official=false`，不计榜 |
+| 已禁用账号的既有正式提交 | 保留在事实中，榜上按资格过滤 |
+
+---
+
+## 15. 定稿决策与确认状态
+
+### 15.1 已定稿的关键决策
+
+1. 幂等重放与首次受理统一返回 **202**，响应体一致（方案 §7.1 留待阶段 0 的二选一已定）。
+2. 时间统一 RFC 3339 UTC **毫秒精度**（`SSS` + `Z`），窗口判定用数据库微秒精度；bigint 主键字符串化，统计/分页/排名为整数。
+3. 状态码表在方案 §11 基础上引入 **413**（体积超限），401 区分 `AUTH_REQUIRED` / `SESSION_EXPIRED` / `INVALID_CREDENTIALS`；`/admin/*` 对非管理员统一 404（§1.8）。
+4. 幂等唯一键为 `(user_id, scope, idempotency_key)`，scope 分 `submit.practice` / `submit.contest` / `rejudge`，`request_hash` 由 scope、路由标识与请求体全字段规范拼接（源码按原始字节哈希）。
+5. manifest format_version=1 的 Schema、路径规则、非法样例与错误码（第 13 节）。
+6. current/effective/attempt/generation/outbox 的发布与恢复语义（第 12 节）；每代最多 3 个 attempt（含首次，第 3 次仍失败才 SE），确定性数据错误直接 SE 不重试，SE 重判不覆盖旧有效结果。
+7. 比赛题面按三阶段 + 角色的访问矩阵；赛前只暴露 `problem_count`。
+8. 数据包上传采用同步校验：成功 201 + 报告，失败 422/413 + 定位错误。
+9. 单次重判接口与 `RejudgeAccepted` DTO（§10.3），管理版本 DTO（AdminProblemDetail / AdminVersionSummary / AdminVersionDetail）。
+10. go-judge 锁定 **v1.14.0**（2026-11-04 发布，P3 按该版本复核 API 并记录镜像 digest）。
+
+### 15.2 可逆细节选择（不改产品规则，可随时调整）
+
+- 会话 7 天 / 预会话 24 小时；Cookie 名 `oj_session`。
+- 限流与配额默认值（提交 1 次/2s、30 次/分钟、待判 ≤5、登录/注册限额）。
+- 错误码命名与 413 扩展；`FORBIDDEN` 为保留码。
+- 版本创建采用显式 `POST /admin/problems/{id}/versions`（已有草稿时 409）。
+- `GET /submissions` 匿名仅返回公开练习题摘要；作者/管理员见详情。
+- V1 用户名不可修改，仅昵称可改；重判 `reason` 可空。
+- 健康检查别名挂载根路径。
+- 版本编辑字段拆分为题目级/版本级两类；`cancelled` 比赛从列表隐藏但可直读。
+
+### 15.3 原待确认项——2026-11-06 项目所有者已采用默认规则 [已确认]
+
+| # | 规则 | 采用的默认 | 落点 |
+| --- | --- | --- | --- |
+| 1 | 并发重判语义 | 当前目标 run 未到终态 → 409 `REJUDGE_IN_PROGRESS`，成功的 generation 严格单调唯一 | §10.3、§1.6 |
+| 2 | 赛中未报名用户读取比赛题面 | 403 `CONTEST_NOT_REGISTERED`（不可见题面） | §7.2 矩阵 |
+| 3 | 赛后题面回顾 | 登录用户可读，匿名 401 `AUTH_REQUIRED` | §7.2 矩阵 |
+| 4 | 练习榜零通过用户 | 默认展示（并列排后），`include_zero=false` 可隐藏 | §8 |
+| 5 | 幂等重放状态码 | 202（与首次一致） | §1.7 |
+
+对应“待确认”标记已全部移除。
+
+### 15.4 与基线文档及实施状态的一致性检查结果（P0 修订轮复核）
+
+- `AI_EXECUTION_PROMPTS.md` 与交付执行者的 Prompt 一致（239 行，章节 1–12 对应）。
+- 方案 §7.1 状态码二选一 → 已按 15.1-1 定稿（202）。
+- 方案 §7.1 “响应含 submission_id、状态和查询地址” → `SubmissionAccepted` 字段满足（§5.1）。
+- 方案 §7.3 “每代最多 3 个 attempt，包含首次；达到上限写入 SE” → §12.3 第三次 attempt 语义已逐条对齐；方案 §8.1 “受限基础设施错误最多 3 次尝试后转 SE” 一致。
+- 方案 §11 管理接口集合含 `rejudge` → 已补入 P0 最小集（§10.3），原契约将重判延后至 P6 属冲突，本轮修正；批量重判仍属 P6（§11）。
+- 方案 §11 状态码表未含 400/413 → 以 413 扩展并记录，未引入 400（缺幂等键用 422）；方案 “403 表示已知公开资源操作权限不足” 与本契约 §1.8 收敛一致（管理入口不用 403）。
+- 方案 §4.2 比赛题面权限粒度（“按比赛时间与访问规则”）→ 细化为 §7.2 矩阵，状态码无冲突。
+- ACCEPTANCE A6.2 的 9 行计分样例全部被 §14.2 覆盖（含修正后的甲 solved=3 / 6600→5100）；A0 的 manifest 合法/非法样例由 §13.3/§13.4 覆盖；A1“管理接口越权”按 §1.8 断言 404。
+- 方案与清单对 CE/SE 罚时、去重通过、effective 语义的表述一致，无冲突。
+- `IMPLEMENTATION_STATUS.md` 已同步：依赖版本全部标注“待锁文件解析与运行验证”，环境段改为统一走 WSL2 Docker Engine。
+- 枚举、状态、错误码在本文内部自洽，并将在 P1 起同步到 OpenAPI 与前端类型（生成自真实 OpenAPI）。

@@ -1,0 +1,76 @@
+"""FastAPI 应用工厂：日志、请求上下文、统一错误、路由与 CSRF 全局校验。"""
+
+from __future__ import annotations
+
+import os
+import time
+
+from fastapi import Depends, FastAPI, Request
+
+from app.api import admin as admin_routes
+from app.api import auth as auth_routes
+from app.api import health as health_routes
+from app.api import users as users_routes
+from app.api.deps import csrf_protect
+from app.core.config import get_settings
+from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging, get_logger
+
+_ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def new_request_id() -> str:
+    """ULID 风格请求 ID（26 位 Crockford Base32）。"""
+    n = (int(time.time() * 1000) << 80) | int.from_bytes(os.urandom(10), "big")
+    chars = []
+    for _ in range(26):
+        chars.append(_ULID_ALPHABET[n & 31])
+        n >>= 5
+    return "".join(reversed(chars))
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings)
+    logger = get_logger("app.http")
+
+    app = FastAPI(
+        title="FastAPI OJ",
+        version="0.1.0",
+        docs_url="/api/docs" if not settings.is_prod else None,
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    register_exception_handlers(app)
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        request.state.request_id = new_request_id()
+        start = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        response.headers["X-Request-Id"] = request.state.request_id
+        logger.info(
+            "request",
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            duration_ms=duration_ms,
+            request_id=request.state.request_id,
+        )
+        return response
+
+    # API 路由统一挂 CSRF/Origin 校验（安全方法在依赖内直接放行）
+    app.include_router(auth_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
+    app.include_router(users_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
+    app.include_router(admin_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
+    health_router = health_routes.build_router()
+    app.include_router(health_router, prefix="/api/v1")
+    # 根路径别名，便于探活（[可逆] §15.2）
+    app.add_api_route("/health/live", health_routes.live, methods=["GET"], tags=["health"])
+    app.add_api_route("/health/ready", health_routes.ready, methods=["GET"], tags=["health"])
+
+    return app
+
+
+app = create_app()

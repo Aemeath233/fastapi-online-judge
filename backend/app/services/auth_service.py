@@ -1,0 +1,164 @@
+"""账号与会话服务：注册、认证、会话创建/轮换/撤销、密码修改。"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.core.security import (
+    dummy_hash,
+    generate_token,
+    hash_password,
+    token_digest,
+    verify_password,
+)
+from app.models.user import PasswordResetToken, User, UserSession
+
+settings = get_settings()
+
+
+def normalize_username(username: str) -> str:
+    return username.strip().lower()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+async def username_taken(db: AsyncSession, username: str) -> bool:
+    stmt = select(User.id).where(User.username == normalize_username(username)).limit(1)
+    return (await db.execute(stmt)).first() is not None
+
+
+async def create_user(
+    db: AsyncSession,
+    *,
+    username: str,
+    password: str,
+    nickname: str | None = None,
+    role: str = "user",
+) -> User:
+    """创建用户；用户名冲突抛 409 USERNAME_TAKEN（含并发唯一性兜底）。"""
+    user = User(
+        username=normalize_username(username),
+        nickname=(nickname or username)[:32],
+        password_hash=hash_password(password),
+        role=role,
+        status="active",
+    )
+    db.add(user)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise AppError("USERNAME_TAKEN", "用户名已被使用", 409) from None
+    return user
+
+
+async def create_session(
+    db: AsyncSession, *, user: User | None = None, pre_session: bool = False
+) -> tuple[UserSession, str]:
+    """新建会话，返回 (行, 原始令牌)。令牌原文只在本次返回，库里仅存摘要。"""
+    token = generate_token()
+    if pre_session:
+        ttl = timedelta(hours=settings.pre_session_ttl_hours)
+        user_id = None
+    else:
+        if user is None:
+            raise ValueError("正式会话必须绑定用户")
+        ttl = timedelta(days=settings.session_ttl_days)
+        user_id = user.id
+    row = UserSession(
+        user_id=user_id,
+        token_hash=token_digest(token),
+        csrf_token=generate_token()[:32],
+        expires_at=_utcnow() + ttl,
+    )
+    db.add(row)
+    await db.flush()
+    return row, token
+
+
+async def find_session(db: AsyncSession, token: str) -> UserSession | None:
+    stmt = select(UserSession).where(UserSession.token_hash == token_digest(token))
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def delete_session(db: AsyncSession, session: UserSession) -> None:
+    await db.delete(session)
+    await db.flush()
+
+
+async def revoke_all_sessions(db: AsyncSession, user_id: int) -> None:
+    await db.execute(delete(UserSession).where(UserSession.user_id == user_id))
+    await db.flush()
+
+
+async def authenticate(db: AsyncSession, *, username: str, password: str) -> User:
+    """先验密码（API_CONTRACT §3.2）：错误统一 401；密码正确但禁用 → 403。"""
+    stmt = select(User).where(User.username == normalize_username(username))
+    user = (await db.execute(stmt)).scalar_one_or_none()
+    if user is None:
+        # 仍执行一次哈希以平滑时序
+        verify_password(dummy_hash(), password)
+        raise AppError("INVALID_CREDENTIALS", "用户名或密码错误", 401)
+    if not verify_password(user.password_hash, password):
+        raise AppError("INVALID_CREDENTIALS", "用户名或密码错误", 401)
+    if user.status == "disabled":
+        raise AppError("ACCOUNT_DISABLED", "账号已被禁用，请联系管理员", 403)
+    return user
+
+
+async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
+    user.password_hash = hash_password(new_password)
+    await db.flush()
+
+
+async def change_password(
+    db: AsyncSession, *, user: User, current_password: str, new_password: str
+) -> None:
+    if not verify_password(user.password_hash, current_password):
+        raise AppError("INVALID_CREDENTIALS", "当前密码不正确", 401)
+    await set_password(db, user, new_password)
+    await revoke_all_sessions(db, user.id)
+
+
+async def issue_reset_token(
+    db: AsyncSession, user: User, *, ttl_hours: int = 24
+) -> tuple[str, datetime]:
+    token = generate_token()
+    expires_at = _utcnow() + timedelta(hours=ttl_hours)
+    db.add(
+        PasswordResetToken(user_id=user.id, token_hash=token_digest(token), expires_at=expires_at)
+    )
+    await db.flush()
+    return token, expires_at
+
+
+async def complete_reset(db: AsyncSession, *, token: str, new_password: str) -> User:
+    stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_digest(token))
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None or row.used_at is not None or row.expires_at <= _utcnow():
+        raise AppError(
+            "VALIDATION_ERROR",
+            "重置凭据无效或已过期",
+            422,
+            details={"fields": [{"field": "body.token", "message": "无效或已过期"}]},
+        )
+    user = await db.get(User, row.user_id)
+    if user is None:
+        raise AppError(
+            "VALIDATION_ERROR",
+            "重置凭据无效或已过期",
+            422,
+            details={"fields": [{"field": "body.token", "message": "无效或已过期"}]},
+        )
+    row.used_at = _utcnow()
+    await set_password(db, user, new_password)
+    await revoke_all_sessions(db, user.id)
+    return user
