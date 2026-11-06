@@ -737,6 +737,22 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 - 幂等：相同 `(admin_user, scope=rejudge, key)` 且哈希一致 → 返回原 202 响应体；哈希不一致 → 409 `IDEMPOTENCY_KEY_CONFLICT`。
 - 发布语义遵循 §12.4：新代正常完成 → 原子切换 `effective_run_id`；新代最终 SE → 保留旧有效结果并标注本次重判失败。
 
+### 10.4 沙箱健康（P3 追加，[定稿]）
+
+`GET /admin/judge-health`，管理员；非管理员（含匿名）统一 404 `NOT_FOUND`（§1.8）。只读，不要求 CSRF。
+
+**200 `JudgeHealth`**
+
+| 字段 | 类型 | 可空 | 说明 |
+| --- | --- | --- | --- |
+| `status` | `"ok"` \| `"unavailable"` | 否 | 仅反映 go-judge REST 可达性与鉴权结果 |
+| `version` | string \| null | 是 | 锁定的 go-judge 构建版本（如 `v1.14.0`） |
+| `latency_ms` | int \| null | 是 | 探测耗时（毫秒） |
+| `checked_at` | string(毫秒精度 UTC) | 否 | 探测时刻 |
+| `error` | string \| null | 是 | 不可用时的可公开诊断（不含内部秘密） |
+
+该接口不替代 `/health/ready`；`ready` 仅表示应用依赖（数据库/Redis）就绪。
+
 ---
 
 ## 11. 后续阶段追加点
@@ -744,7 +760,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 以下接口在对应阶段追加到本契约并保持同样格式，P0 不定稿细节：
 
 - P1：`/admin/users*`（禁用、一次性重置凭据发放、会话撤销）；管理员初始化走 CLI 交互命令，不提供 HTTP 接口。
-- P3：`GET /languages` 的环境版本字段实值、`/admin/judge-health`。
+- P3：`GET /languages` 的环境版本字段实值（§4.1）、`/admin/judge-health`（§10.4）——已实现。
 - P6：`GET /admin/overview`、`POST /admin/rejudge-batch`、`POST /admin/rankings/rebuild`、`POST /admin/judge-runs/{id}/acknowledge-system-error`（结构见方案 §11，P6 定稿）。
 - P7：压测与容量口径写入 `DELIVERY_REPORT.md`。
 

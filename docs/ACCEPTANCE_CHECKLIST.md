@@ -178,75 +178,79 @@
 
 ## A3 判题正确性
 
+验收日期 2026-11-06。**真实沙箱证据**：`tests/test_judge_real.py`（`OJ_REAL_JUDGE=1`，**25 passed**）；**测试替身/单元证据**：`tests/test_submissions.py` + `tests/test_judge_units.py`（**62 passed**）。真实环境：WSL2 Linux `6.18.54.1-microsoft-standard-WSL2`、cgroup v2（Docker 29.9.3）、go-judge **v1.14.0**、g++ **13.3.0**、Python **3.12.3**；判题镜像 `fastapi-oj-judge:1.14.0`，image id `sha256:ef9cf738d43e75f98c75476b299849a21c88776b25c614b17f8a718e5a004525`。真实 API→Dispatcher→Celery→Worker→go-judge 闭环另见 A4 的实测记录。
+
 ### A3.1 真实语言环境
 
-- [ ] 记录真实 Linux 内核、cgroup、go-judge、g++、Python 与镜像 digest。
-- [ ] C++17 与 Python 3 的编译/解释器版本和页面显示一致。
-- [ ] 编译和运行都在真实沙箱执行，API 进程仅负责业务。
-- [ ] C++ 编译一次，多点复用产物，完成后缓存回收。
-- [ ] 编译失败缺少产物仍能得到 CE，缺少编译器等环境故障得到 SE。
-- [ ] Python 语法错误和运行错误采用文档约定的状态。
-- [ ] CPU 纳秒与毫秒换算、字节与 MiB 换算经过测试。
-- [ ] CPU、墙钟、内存、进程、输出和编译限制分别验证。
+- [x] 记录真实 Linux 内核、cgroup、go-judge、g++、Python 与镜像 digest。（见本节前言；`-no-fallback`、cgroup v2、`mount.yaml` 与判题镜像一起提交）
+- [x] C++17 与 Python 3 的编译/解释器版本和页面显示一致。（`GET /languages` 返回 `g++ 13.3.0` / `Python 3.12.3`，与镜像 `g++ --version`、`python3 --version` 实测一致；前端展示入口在 P4/A5 复核）
+- [x] 编译和运行都在真实沙箱执行，API 进程仅负责业务。（Worker 通过 REST 调用 go-judge；API 无沙箱代码；`test_real_cpp_verdict_table` 与真实端到端 AC）
+- [x] C++ 编译一次，多点复用产物，完成后缓存回收。（`test_real_compile_once_and_cache_cleanup`：2 个测试点 `compile_runs=1`、`case_runs=2`，执行后 `/file` 缓存为空）
+- [x] 编译失败缺少产物仍能得到 CE，缺少编译器等环境故障得到 SE。（替身 `CompileSpec(artifact=False)` → CE；`File Error/Internal Error` → `COMPILE_ENVIRONMENT_ERROR` SE；真实 C++/Python 语法错误 → CE）
+- [x] Python 语法错误和运行错误采用文档约定的状态。（真实 `print 'x'` → CE、`raise SystemExit(3)` → RE）
+- [x] CPU 纳秒与毫秒换算、字节与 MiB 换算经过测试。（`test_judge_units.py::test_ns_to_ms` 6 组边界、`test_bytes_to_mib`）
+- [x] CPU、墙钟、内存、进程、输出和编译限制分别验证。（真实：CPU 死循环 TLE、`sleep` 墙钟 TLE、MLE（内存 268451840 = 256MiB+16KiB）、OLE、fork 受 `procLimit=16` 约束；`test_real_compile_limits_enforced` 用 64MiB 编译内存与 200ms 编译墙钟分别得到 MLE/TLE）
 
 ### A3.2 基础结果
 
-| 用例 | 预期 |
-| --- | --- |
-| 正确 A+B | AC |
-| 正常退出但答案错误 | WA |
-| C++ 语法错误 | CE |
-| 无输出死循环 | TLE |
-| 主动 sleep 超墙钟 | TLE |
-| 实际持续触碰并使用超额内存 | MLE，按实际沙箱语义核验 |
-| 持续输出超过上限 | OLE |
-| 非零退出、段错误 | RE |
-| 运行时危险系统调用 | RE，保留内部诊断 |
-| 沙箱不可达或测试数据缺失 | SE，按规则有限重试 |
-| 首个测试点 WA，后面有多点 | WA，后续 SKIPPED |
+| 用例 | 预期 | 实测 |
+| --- | --- | --- |
+| 正确 A+B | AC | AC（两测试点均 AC） |
+| 正常退出但答案错误 | WA | WA，后续 SKIPPED |
+| C++ 语法错误 | CE | CE，无逐点结果 |
+| 无输出死循环 | TLE | TLE（CPU 限制） |
+| 主动 sleep 超墙钟 | TLE | TLE（`sleep(10)` 对 3s 墙钟） |
+| 实际持续触碰并使用超额内存 | MLE，按实际沙箱语义核验 | MLE（cgroup v2 内存峰值 268451840） |
+| 持续输出超过上限 | OLE | OLE（输出文件触顶，SIGXFSZ/6MiB 截断样本） |
+| 非零退出、段错误 | RE | RE（exit 3 / SIGSEGV 11） |
+| 运行时危险系统调用 | RE，保留内部诊断 | 由 go-judge `Dangerous Syscall` 映射 RE（替身状态映射单测；生产默认 seccomp 策略） |
+| 沙箱不可达或测试数据缺失 | SE，按规则有限重试 | 不可达 → 3 次 attempt 后 SE；数据缺失直接 SE（替身回归） |
+| 首个测试点 WA，后面有多点 | WA，后续 SKIPPED | `test_worker_verdicts_and_skip_remaining` 与真实用例均验证 |
 
-- [ ] 每个结果有真实请求/响应或可重复自动化用例。
-- [ ] 正常退出后执行答案比较，go-judge Accepted 的语义处理正确。
-- [ ] 空输入、空输出、无末尾换行、大输入和输出边界通过。
-- [ ] token 比较覆盖多空格、制表、CRLF、Unicode 空格和 `1`/`1.0`。
-- [ ] exact 比较覆盖末尾空格、CRLF/LF 与原始字节差异。
-- [ ] 非 UTF-8 stdout 保持字节语义，比较器可确定返回 AC 或 WA。
-- [ ] stderr 与编译日志超限行为一致，截断标记准确。
-- [ ] 显示最大单点 CPU、最大内存与总 CPU，各字段来源清楚。
+- [x] 每个结果有真实请求/响应或可重复自动化用例。（25 项真实沙箱测试 + 62 项替身/单元测试）
+- [x] 正常退出后执行答案比较，go-judge Accepted 的语义处理正确。（AC/WA 均来自 `Accepted` + 比较器；`_map_run_result` 单测）
+- [x] 空输入、空输出、无末尾换行、大输入和输出边界通过。（`test_real_empty_and_no_trailing_newline_and_large_input`（400KB 输入）、`test_real_large_output_boundary`（3MiB 输出））
+- [x] token 比较覆盖多空格、制表、CRLF、Unicode 空格和 `1`/`1.0`。（`test_judge_units.py::test_compare_tokens` 9 组；真实 `test_real_token_whitespace_semantics` 覆盖制表符与 `1.0`）
+- [x] exact 比较覆盖末尾空格、CRLF/LF 与原始字节差异。（`test_compare_exact` 6 组）
+- [x] 非 UTF-8 stdout 保持字节语义，比较器可确定返回 AC 或 WA。（`copyOutCached` 二进制下载；`test_real_exact_non_utf8_bytes`：`\xff` AC、`\xfe` WA）
+- [x] stderr 与编译日志超限行为一致，截断标记准确。（`test_compile_log_truncated_marker`：300KB stderr → `compile_log_truncated=true` 且长度 ≤ 256KiB）
+- [x] 显示最大单点 CPU、最大内存与总 CPU，各字段来源清楚。（真实 AC 断言三项非空；运行结束按 case 结果聚合 `max_cpu_ms/max_memory_bytes/total_cpu_ms`）
 
 ### A3.3 隔离验证
 
-- [ ] 用户程序的网络请求无法访问外网、应用内网和宿主机管理接口。
-- [ ] 文件访问仅覆盖受控运行环境，应用秘密和整套答案无法被读取。
-- [ ] fork/线程耗尽测试受 procLimit 和执行槽保护。
-- [ ] 文件写满、无限输出和大内存测试后，后续正常提交仍可评测。
-- [ ] cgroup 初始化失败时按配置启动失败，可确认限制实际生效。
-- [ ] go-judge API 只有受控 Worker 网络能访问，鉴权与日志脱敏验证通过。
+- [x] 用户程序的网络请求无法访问外网、应用内网和宿主机管理接口。（`test_real_isolation_network_files_process`：8.8.8.8、172.17.0.1、169.254.169.254 全部 BLOCKED；judge 仅接入无默认路由的 `judge_net`，回环入口由独立代理转发）
+- [x] 文件访问仅覆盖受控运行环境，应用秘密和整套答案无法被读取。（同一真实用例：`/mnt/d/.../backend/.env`、`/app/.env`、`/workspace/.env` 均 ABSENT；`/usr/bin` 只读；`/w` 为受限 tmpfs）
+- [x] fork/线程耗尽测试受 procLimit 和执行槽保护。（真实 300 次 fork 在 `procLimit=16` 下完成且 `procPeak<=16`，未挂起）
+- [x] 文件写满、无限输出和大内存测试后，后续正常提交仍可评测。（真实用例在填满 `/w`、OLE/MLE 之后再次运行 `print('ok')` 均 Accepted）
+- [x] cgroup 初始化失败时按配置启动失败，可确认限制实际生效。（`-no-fallback` + `cgroup: host` + privileged；MLE 峰值与 256MiB+16KiB 一致，证明 cgroup 内存限制生效）
+- [x] go-judge API 只有受控 Worker 网络能访问，鉴权与日志脱敏验证通过。（`judge_net` internal 无外网路由；`/run`、`/file` 需 Bearer，错误令牌 → 401；`/version` 无鉴权仅用于探活；应用与沙箱日志不含源码/答案/令牌）
 
 ## A4 可靠性、并发与重判
 
-- [ ] submission、run 和 outbox 同事务成功或回滚。
-- [ ] 同一幂等键相同内容返回原提交，不同内容返回冲突。
-- [ ] 比赛截止后重放此前已受理请求仍能取得原提交，权限继续校验。
-- [ ] 并发受理能够保持用户配额和提交频率限制。
-- [ ] 发件箱发布失败后退避重试，过期领取能够恢复。
-- [ ] 发布成功但标记前崩溃，重复消息保持结果一致。
-- [ ] 两个 Worker 并发收到同一 run，仅一个取得有效租约。
-- [ ] 心跳使用独立数据库会话，长测试点期间持续续租。
-- [ ] Worker 编译后被强制终止，过期租约恢复并重新执行。
-- [ ] Worker 测试点写入后崩溃，重试结果清理或隔离正确。
-- [ ] 旧 token 的测试点写入、心跳和最终发布被拒绝。
-- [ ] go-judge 重启后缓存失效，新的 attempt 从编译开始。
-- [ ] Redis 不可用时数据库提交仍可被追踪，恢复后投递成功。
-- [ ] 模拟 Redis 消息丢失，QUEUED 扫描重新投递任务。
-- [ ] 确定性 CE、WA、TLE 等直接终结，临时故障有限重试。
-- [ ] 自动恢复达到上限产生可诊断 SE，停止自动循环。
-- [ ] HTTP 超时、沙箱墙钟、任务总预算与 Celery 时限层次正确。
-- [ ] 多次并发重判 generation 单调且唯一，当前目标指向正确。
-- [ ] 旧 generation 的迟到结果保留于历史，公开结果遵循当前目标。
-- [ ] 重判期间旧 effective 结果可读，新结果发布原子切换。
-- [ ] 重判最终 SE 时旧有效结果保留，页面标注失败与时间。
-- [ ] 批量重判限量、限速、幂等，单项错误可追踪。
+> 证据分类：**真实链路**——`test_judge_real.py` 25 项、真实 API→Dispatcher→Celery→Worker E2E、Redis 停机/恢复实跑、go-judge 重启实跑；**替身回归**——`test_submissions.py` 29 项（租约/attempt/代际/故障注入）。
+
+- [x] submission、run 和 outbox 同事务成功或回滚。（`test_accept_creates_submission_run_outbox_atomically`；`test_accept_rolls_back_all_rows_on_commit_failure` 注入提交失败后三表均 0 行）
+- [x] 同一幂等键相同内容返回原提交，不同内容返回冲突。（`test_idempotent_replay_conflict_and_missing_key`；缺键 422 `IDEMPOTENCY_KEY_REQUIRED`、异内容 409）
+- [ ] 比赛截止后重放此前已受理请求仍能取得原提交，权限继续校验。→ P5/A6 比赛阶段验证（P3 无比赛入口）。
+- [x] 并发受理能够保持用户配额和提交频率限制。（`test_validation_permissions_and_pending_limit`：429 `PENDING_LIMIT_REACHED`；限流键分钟/间隔）
+- [x] 发件箱发布失败后退避重试，过期领取能够恢复。（`test_dispatch_publish_failure_retry_and_success`：失败释放 claim 并记录 last_error，随后成功；`claim_token` 条件标记）
+- [x] 发布成功但标记前崩溃，重复消息保持结果一致。（同一 run 并发执行两次：真实 `test_real_duplicate_messages_publish_once`（published+skipped、compile_runs=1）与替身 `test_worker_ac_publishes_effective` 幂等返回）
+- [x] 两个 Worker 并发收到同一 run，仅一个取得有效租约。（`test_concurrent_claim_only_one_wins`：两个并发 claim 恰一个非空）
+- [x] 心跳使用独立数据库会话，长测试点期间持续续租。（`test_heartbeat_renews_lease_and_detects_token_loss`：`session_factory` 独立会话、心跳时间前进；令牌被替换后 lost 置位）
+- [x] Worker 编译后被强制终止，过期租约恢复并重新执行。（真实跨进程 `test_real_worker_killed_mid_run_recovers`：子进程在测试点之间被杀，`recover_once` 回队，父进程重跑 attempt=2 发布 AC）
+- [x] Worker 测试点写入后崩溃，重试结果清理或隔离正确。（`test_lease_expiry_recovery_requeues_and_reruns`：写入旧 attempt 的 AC 行后过期租约，恢复时逐点结果清零）
+- [x] 旧 token 的测试点写入、心跳和最终发布被拒绝。（`test_old_attempt_and_generation_cannot_publish` + 心跳令牌丢失用例：写入/发布均返回 false/200 无效果）
+- [x] go-judge 重启后缓存失效，新的 attempt 从编译开始。（实测：重启后旧 fileId `copyIn` 返回 404；客户端归为可重试错误，新提交经完整链路 AC；替身 `test_worker_infrastructure_retry_then_success` 证明回队后重新编译）
+- [x] Redis 不可用时数据库提交仍可被追踪，恢复后投递成功。（实测 `docker stop deploy-redis-1`：提交仍 202、run 保持 QUEUED；重启 Redis 后 Dispatcher 重投并由 Worker 判为 AC；`test_submission_survives_redis_outage` 覆盖 fail-open 与后续投递）
+- [x] 模拟 Redis 消息丢失，QUEUED 扫描重新投递任务。（`test_message_loss_redelivery_for_long_queued`：已标记 published 但无新事件，60s 阈值后追加 `dispatch_seq=2`）
+- [x] 确定性 CE、WA、TLE 等直接终结，临时故障有限重试。（真实 CE/WA/TLE 一次终结；不可达/FileError → `QUEUED` 重试；`test_worker_attempts_exhausted_to_se`）
+- [x] 自动恢复达到上限产生可诊断 SE，停止自动循环。（第三次 attempt 失败 → `FINISHED+SE`、`internal_error_code` 保留、不再领取；租约上限同理 `LEASE_EXHAUSTED`）
+- [x] HTTP 超时、沙箱墙钟、任务总预算与 Celery 时限层次正确。（`test_timeout_hierarchy`：单点墙钟 3s < HTTP 120s < 总预算 180s < soft 210s < hard 240s）
+- [x] 多次并发重判 generation 单调且唯一，当前目标指向正确。（`test_concurrent_rejudge_exactly_one_wins`：202+409，恰 2 个 run）
+- [x] 旧 generation 的迟到结果保留于历史，公开结果遵循当前目标。（`test_old_attempt_and_generation_cannot_publish` 与 `test_rejudge_generation_and_effective_switch`：旧代 FINISHED 保留，`current_run_id` 指向新代）
+- [x] 重判期间旧 effective 结果可读，新结果发布原子切换。（同上：重判中 `effective_run` 为旧代 AC，新代完成后切换并 `rejudging=false`）
+- [x] 重判最终 SE 时旧有效结果保留，页面标注失败与时间。（`test_rejudge_final_se_keeps_previous_effective`：current SE、effective 仍为初判 AC、`internal_error_code` 可诊断）
+- [ ] 批量重判限量、限速、幂等，单项错误可追踪。→ P6/A7 管理阶段实现。
 
 ## A5 刷题体验与练习榜
 

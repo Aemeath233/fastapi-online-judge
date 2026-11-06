@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P2-R1 至 P2-R5 审阅后修订完成并通过 A2R，含跨进程临时文件租约补修；后端 149 passed / 1 skipped，前端 11 passed，浏览器回归 7/7 PASS；P3 待开始）。
+最后更新：2026-11-06（P3 真实判题闭环完成并通过 A3、A4；真实沙箱 25 passed、替身/单元 62 passed、全量 211 passed / 26 skipped，真实 API→Celery→go-judge 闭环与 Redis/沙箱重启恢复实测通过；P4 待开始）。
 
 ## 当前进度
 
@@ -11,15 +11,15 @@
 | P0 规格定稿 | ✅ 完成（2026-11-06） | A0 |
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
-| P3 真实判题闭环 | ⬜ 未开始 | A3、A4 |
+| P3 真实判题闭环 | ✅ 完成（2026-11-06） | A3、A4（已逐项回填） |
 | P4 刷题体验与练习榜 | ⬜ 未开始 | A5 |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P3 待开始**。P0、P1、P2（基础 + P2-R1–R5 修订）均已完成，修订提交可回退。执行入口：P3 用 `AI_EXECUTION_PROMPTS.md` 第 5 节，并沿用本轮文件隔离、引用与版本基线。
+当前阶段为 **P4 待开始**。P0、P1、P2（基础 + 修订）与 P3（真实判题闭环）均已完成，各阶段提交可回退。执行入口：P4 用 `AI_EXECUTION_PROMPTS.md` 第 6 节，Monaco、提交详情轮询与练习榜在该阶段交付。
 
-仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`nginx/oj.conf`）、`docs/openapi.json`；P1、P2 阶段均已保留可回退提交。
+仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1、P2、P3 阶段均已保留可回退提交。
 
 ## P0 交付物
 
@@ -526,12 +526,116 @@ uv run python - <<'PY' ... 导出 docs/openapi.json ...        # 已再导出，
 
 截图 `%TEMP%\oj_p2r_walk\`（4 张）。环境：WSL2 Ubuntu（`memory=2GB`、`swap=1GB`）、dev 栈 5432/6379、`uv run python -m app --port 8000`、vite `http://localhost:5173`。
 
-## 后续 P3 输入
+## P3 输入（对齐 `AI_EXECUTION_PROMPTS.md` 第 5 节）
 
-按 `docs/AI_EXECUTION_PROMPTS.md` 第 5 节 P3 Prompt 执行真实判题闭环：
+基线 `52daa0f`（P2-R2 补修复核通过）。按第 5 节执行真实可恢复判题链路，验收 A3、A4：
 
-1. 判题镜像（go-judge v1.14.0 + 固定 g++/Python，记录 digest）与 Worker 接入。
-2. 提交创建（事务内 submission + judge_run + outbox；幂等键 `(user_id, scope, idempotency_key)`）与 `effective_run_id`。
-3. go-judge 调用、结果映射、重试/attempt 语义、并发重判 409。
-4. 提交状态/结果 API 与前端提交页、Monaco 编辑器、`/languages` 接口（契约 §11）。
-5. 验证 A3/A4 清单，更新本文并保留可回退提交。
+1. 按锁定版本复核 go-judge v1.14.0 官方 API、鉴权、资源单位、缓存与二进制下载，构建固定 g++/Python 的 Linux 判题镜像并记录 digest 与挂载/seccomp 配置。
+2. 语言 profile、judge client、编译与运行策略（受信 argv）。
+3. `submissions`、`judge_runs`、`judge_case_results`、`outbox_events`、`language_profiles` 模型与迁移。
+4. 提交接口在单事务中建立提交、初始 run 与发件箱事件，支持请求幂等。
+5. Dispatcher 领取/投递发件箱（claim_token 防过期投递者覆盖）。
+6. Worker 短事务领取、独立心跳、租约、attempt_token、逐点结果、原子发布。
+7. token/exact 字节比较与非 UTF-8 stdout 处理。
+8. 同一 attempt 编译一次，逐点运行，首个失败后后续 `SKIPPED`。
+9. 基础设施有限重试、失效任务恢复、QUEUED 重投递、缓存失效重新编译。
+10. 缓存清理、编译输出限制、CE / 用户程序失败 / SE 区分。
+11. 只读评测进度与结果 API（`current_run` / `effective_run` 语义）。
+12. 单次管理员重判（新 generation，事务内审计；仅当前代当前 attempt 可发布）。
+13. 契约 §11 追加的 `GET /languages` 环境版本实值与 `/admin/judge-health`。
+
+**范围边界**：Monaco 编辑器、完整刷题前端、草稿保存、提交详情轮询与练习榜归入 **P4**（A5）。P3 只交付最小可用的提交受理接口与只读结果查询接口，前端仅按需补最小联调入口，不做编辑器集成。
+
+测试与交付要求：真实沙箱验证与测试替身验证分别报告并保存实际命令/结果（真实 Linux 集成测试单独标识）；测试替身只在测试环境使用；更新 A3/A4 清单与本文，保留可回退提交。
+
+## P3 交付与实际验证（2026-11-06，实测）
+
+### 交付物
+
+| 交付项 | 位置 |
+| --- | --- |
+| 判题镜像 | `deploy/judge/Dockerfile`（go-judge v1.14.0 + Ubuntu 24.04 g++ 13.3.0 / Python 3.12.3）、`deploy/judge/mount.yaml`（只读工具链 + `/w`、`/tmp` tmpfs + `/proc`） |
+| 判题 Compose | `deploy/compose.dev.yml` 新增 `judge`（privileged + `cgroup: host` + `-no-fallback` + `-file-timeout=30m` + Bearer 鉴权）与 `judge-proxy`（internal `judge_net` 与宿主回环的唯一转发入口） |
+| 数据模型/迁移 | `backend/app/models/judge.py`（LanguageProfile、Submission、JudgeRun、JudgeCaseResult、OutboxEvent、IdempotencyRecord）、`migrations/versions/0003_judge_pipeline.py`（含 cpp17/python3 种子与部分索引） |
+| 判题客户端 | `backend/app/judge/client.py`（`/run`、`/file` 上传/下载/删除/列表、`/version`、Bearer 鉴权、可重试错误分类） |
+| 编译/运行策略 | `backend/app/judge/runner.py`（固定 argv、编译一次、逐点运行、`copyOutCached` 二进制 stdout、`ulimit -f` 输出上限、CE/RE/TLE/MLE/OLE/SE 映射、心跳/租约/attempt、原子发布、预算） |
+| 比较器 | `backend/app/judge/compare.py`（tokens/exact 原始字节、ns→ms、MiB） |
+| 发件箱/恢复 | `backend/app/judge/dispatcher.py`（`FOR UPDATE SKIP LOCKED` + claim_token 投递、过期租约回队、尝试上限 SE、长期 QUEUED 重投）、`backend/app/dispatcher.py` 进程入口 |
+| Celery | `backend/app/tasks/judge.py`（`oj.judge_run`，仅传 run_id；soft 210s / hard 240s）、`celery_app.include` |
+| 提交/读取 API | `backend/app/api/submissions.py`（POST/列表/详情/源码/历史 run）、`backend/app/api/admin_judge.py`（重判、judge-health）、`backend/app/schemas/submission.py` |
+| 服务 | `backend/app/services/submission_service.py`（单事务 submission+run+outbox、幂等记录、配额/限流、重判代际与审计） |
+| 前端 | 仅执行 `pnpm gen:api` 同步类型；Monaco/提交界面按范围边界留待 P4 |
+| 契约 | `docs/API_CONTRACT.md` §10.4 `JudgeHealth`、§11 P3 项标记已实现 |
+
+### 关键实现决策
+
+1. **沙箱隔离拓扑**：go-judge 仅接入 `internal: true` 的 `judge_net`（无默认路由），宿主通过独立 `judge-proxy` 容器回环转发。真实程序实测无法访问外网、Docker 网关与应用内网，也无法读取宿主机/仓库路径。
+2. **字节语义**：用户 stdout 重定向到沙箱内文件，`copyOutCached` 后由 `/file/{id}` 二进制下载，避免 REST Collector 对非 UTF-8 的文本化；输出上限由固定 `sh -c` 包装（`ulimit -f`）+ 文件长度双重判定 OLE。
+3. **鉴权**：`-auth-token` 对 `/run`、`/file` 生效（`/version` 仅探活）；错误令牌返回 401，客户端归为可重试错误。
+4. **幂等**：提交与重判共用 `idempotency_records`（`(user_id, scope, idempotency_key)` 唯一 + response JSONB），保证重放返回原响应；`submissions` 保留同键唯一约束作兜底。
+5. **恢复**：租约 60s、心跳 10s 独立会话；Dispatcher 每 1s 投递、每 15s 扫描过期租约与长期 QUEUED；到期事件按 claim_token 条件标记；旧 attempt 的逐点结果在重新入队/领取时清理。
+
+### 真实沙箱验证（`OJ_REAL_JUDGE=1`）
+
+```text
+wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -f compose.dev.yml build judge'
+docker compose -f compose.dev.yml up -d judge judge-proxy postgres redis
+# 版本/镜像：
+go-judge v1.14.0；g++ 13.3.0；Python 3.12.3；Linux 6.18.54.1-microsoft-standard-WSL2
+cgroup v2 / Docker 29.9.3 / Ubuntu 24.04.1；image id sha256:ef9cf738d43e75f98c75476b299849a21c88776b25c614b17f8a718e5a004525
+cd backend && OJ_REAL_JUDGE=1 uv run python -u -m pytest -q tests/test_judge_real.py
+                                         # 25 passed in 34.48s
+```
+
+覆盖：C++ AC/WA/CE/TLE(CPU)/TLE(sleep)/MLE/OLE/RE(segv)/RE(exit)；Python AC/WA/CE/RE/TLE(loop)/TLE(sleep)；编译一次+缓存为空；重复消息仅一份发布；exact 非 UTF-8 `\xff` AC / `\xfe` WA；空输入/空输出/无末尾换行/400KB 输入/3MiB 输出；网络与文件隔离；fork/procLimit；tmpfs 写满后恢复；编译内存/墙钟限制；跨进程 Worker 被杀后恢复。
+
+### 测试替身与单元验证
+
+```text
+cd backend && uv run python -u -m pytest -q tests/test_judge_units.py tests/test_submissions.py
+                                         # 62 passed in 13.90s
+cd backend && uv run python -u -m pytest -q
+                                         # 211 passed, 26 skipped in 45.21s（25 项真实沙箱门禁 + 1 项符号链接权限）
+```
+
+覆盖：受理事务与提交失败回滚、幂等重放/冲突/缺键、私有题 404/语言/源码/配额/限流、公开与本人读取权限、AC/WA/TLE/MLE/OLE/RE + SKIPPED、CE 无逐点结果、编译日志截断、基础设施重试与第三次 SE、并发 claim、心跳续租与令牌丢失、过期租约恢复与旧结果清理、旧 attempt/旧 generation 拒绝发布、Dispatcher 失败重试/消息丢失重投、Redis 故障 fail-open、重判（重放/冲突/并发 409/新旧 effective/最终 SE 保留旧结果）、语言 profile 与健康接口、事务回滚。
+
+### 真实端到端与故障演练
+
+```text
+# API→事务→outbox→Dispatcher→Celery→Worker→go-judge
+POST /submissions → 202；轮询 QUEUED → COMPILING → FINISHED；verdict=AC；cases [(1,AC),(2,AC)]
+GET /languages → cpp17 g++ 13.3.0 / python3 Python 3.12.3
+
+# Redis 停机/恢复（docker stop/start deploy-redis-1）
+提交仍 202；run 保持 QUEUED；Redis 恢复后 Dispatcher 重投，Worker 判为 AC（attempt=1）
+
+# go-judge 重启（docker restart deploy-judge-1）
+旧 fileId copyIn → 404 file not found（可重试）；新提交经完整链路 AC
+
+# Worker 跨进程强制终止（test_real_worker_killed_mid_run_recovers）
+子进程在测试点之间被杀 → 租约过期 → recover_once requeued=1 → 重跑 attempt=2 → AC
+```
+
+### 实际门禁
+
+```text
+cd backend && uv run --frozen ruff check .     # All checks passed!
+uv run ruff format --check .                   # 通过
+uv run mypy app                                # Success: no issues found (52 source files)
+uv run python -u -m pytest -q                   # 211 passed, 26 skipped
+cd frontend && pnpm gen:api && pnpm type-check && pnpm test && pnpm build
+                                                # schema.d.ts 同步；11 passed；构建通过（chunk 体积告警同已知问题）
+```
+
+### 已知问题与边界
+
+- go-judge `/version` 不受 `-auth-token` 保护（上游实现如此），仅用于健康探测；`/run`、`/file` 均鉴权。
+- 被强制终止的 Worker 无法删除已创建的缓存 fileId；由 `-file-timeout=30m` 兜底，不影响结果正确性（新 attempt 重新编译）。
+- `sh -c` 固定包装脚本用于输出重定向与 `ulimit`，脚本与可执行路径均由服务端定义，用户只提供语言与源码。
+- 真实沙箱测试需要 WSL2 Docker 保活与 `OJ_REAL_JUDGE=1`；默认全量测试跳过这些用例并单独记录。
+- Monaco、提交详情轮询、练习榜与个人页统计仍为 P4 范围。
+
+### 下一步
+
+P4：Monaco 集成、草稿、幂等提交按钮、详情轮询、源码/日志权限、练习榜与缓存重建（A5）。

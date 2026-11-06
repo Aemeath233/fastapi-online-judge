@@ -1,6 +1,14 @@
 """模型集合（迁移与测试通过此入口导入全部模型）。"""
 
 from app.models.base import Base, TimestampMixin
+from app.models.judge import (
+    IdempotencyRecord,
+    JudgeCaseResult,
+    JudgeRun,
+    LanguageProfile,
+    OutboxEvent,
+    Submission,
+)
 from app.models.problem import (
     AuditLog,
     Problem,
@@ -25,4 +33,10 @@ __all__ = [
     "TestSuite",
     "TestCase",
     "AuditLog",
+    "LanguageProfile",
+    "Submission",
+    "JudgeRun",
+    "JudgeCaseResult",
+    "OutboxEvent",
+    "IdempotencyRecord",
 ]

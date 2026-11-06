@@ -12,7 +12,7 @@ celery_app = Celery(
     "oj",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=[],
+    include=["app.tasks.judge"],
 )
 
 celery_app.conf.update(

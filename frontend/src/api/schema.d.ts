@@ -217,6 +217,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Submissions */
+        get: operations["list_submissions_api_v1_submissions_get"];
+        put?: never;
+        /** Create Submission */
+        post: operations["create_submission_api_v1_submissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Submission */
+        get: operations["get_submission_api_v1_submissions__submission_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions/{submission_id}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Submission Source */
+        get: operations["get_submission_source_api_v1_submissions__submission_id__source_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/submissions/{submission_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Submission Runs */
+        get: operations["get_submission_runs_api_v1_submissions__submission_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Languages */
+        get: operations["list_languages_api_v1_languages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -401,6 +487,40 @@ export interface paths {
         };
         /** Admin Get Test Suite */
         get: operations["admin_get_test_suite_api_v1_admin_test_suites__suite_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/submissions/{submission_id}/rejudge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rejudge Submission */
+        post: operations["rejudge_submission_api_v1_admin_submissions__submission_id__rejudge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/judge-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Judge Health */
+        get: operations["judge_health_api_v1_admin_judge_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -602,6 +722,25 @@ export interface components {
             /** File */
             file: string;
         };
+        /** CaseResult */
+        CaseResult: {
+            /** Ordinal */
+            ordinal: number;
+            /** Case Id */
+            case_id: string;
+            /** Verdict */
+            verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Cpu Ms */
+            cpu_ms: number | null;
+            /** Wall Ms */
+            wall_ms: number | null;
+            /** Memory Bytes */
+            memory_bytes: number | null;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Signal */
+            signal: number | null;
+        };
         /** ChangePasswordRequest */
         ChangePasswordRequest: {
             /** Current Password */
@@ -653,6 +792,46 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** JudgeHealth */
+        JudgeHealth: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unavailable";
+            /** Version */
+            version: string | null;
+            /** Latency Ms */
+            latency_ms: number | null;
+            /** Checked At */
+            checked_at: string;
+            /** Error */
+            error?: string | null;
+        };
+        /** Language */
+        Language: {
+            /** Language Key */
+            language_key: string;
+            /** Display Name */
+            display_name: string;
+            /** Profile Version */
+            profile_version: string;
+            /** Environment Version */
+            environment_version: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Source Max Bytes */
+            source_max_bytes: number;
+            /** Defaults */
+            defaults: {
+                [key: string]: number;
+            };
+        };
+        /** LanguageListResponse */
+        LanguageListResponse: {
+            /** Items */
+            items: components["schemas"]["Language"][];
         };
         /** Limits */
         Limits: {
@@ -709,6 +888,28 @@ export interface components {
         Page_ProblemListItem_: {
             /** Items */
             items: components["schemas"]["ProblemListItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[RunInfo] */
+        Page_RunInfo_: {
+            /** Items */
+            items: components["schemas"]["RunInfo"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[SubmissionSummary] */
+        Page_SubmissionSummary_: {
+            /** Items */
+            items: components["schemas"]["SubmissionSummary"][];
             /** Page */
             page: number;
             /** Page Size */
@@ -840,6 +1041,33 @@ export interface components {
             /** Nickname */
             nickname?: string | null;
         };
+        /** RejudgeAccepted */
+        RejudgeAccepted: {
+            /** Submission Id */
+            submission_id: string;
+            /** Previous Generation */
+            previous_generation: number;
+            /** Generation */
+            generation: number;
+            /** Run Id */
+            run_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "QUEUED" | "COMPILING" | "RUNNING" | "FINISHED";
+            /** Effective Run Id */
+            effective_run_id: string | null;
+            /** Queued At */
+            queued_at: string;
+            /** Location */
+            location: string;
+        };
+        /** RejudgeRequest */
+        RejudgeRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** ReportError */
         ReportError: {
             /** Code */
@@ -855,6 +1083,34 @@ export interface components {
             token: string;
             /** New Password */
             new_password: string;
+        };
+        /** RunInfo */
+        RunInfo: {
+            /** Id */
+            id: string;
+            /** Generation */
+            generation: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "QUEUED" | "COMPILING" | "RUNNING" | "FINISHED";
+            /** Verdict */
+            verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Attempt Count */
+            attempt_count: number;
+            /** Queued At */
+            queued_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Max Cpu Ms */
+            max_cpu_ms: number | null;
+            /** Max Memory Bytes */
+            max_memory_bytes: number | null;
+            /** Total Cpu Ms */
+            total_cpu_ms: number | null;
         };
         /** Sample */
         Sample: {
@@ -878,6 +1134,147 @@ export interface components {
             output: string;
             /** Explanation */
             explanation?: string | null;
+        };
+        /** SubmissionAccepted */
+        SubmissionAccepted: {
+            /** Submission Id */
+            submission_id: string;
+            /**
+             * Context
+             * @enum {string}
+             */
+            context: "practice" | "contest";
+            /** Problem Id */
+            problem_id: string;
+            /** Language Key */
+            language_key: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "QUEUED" | "COMPILING" | "RUNNING" | "FINISHED";
+            /** Verdict */
+            verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Current Run Id */
+            current_run_id: string;
+            /** Generation */
+            generation: number;
+            /** Submitted At */
+            submitted_at: string;
+            /** Location */
+            location: string;
+        };
+        /** SubmissionCreate */
+        SubmissionCreate: {
+            /** Problem Id */
+            problem_id: string;
+            /** Language Key */
+            language_key: string;
+            /** Source Code */
+            source_code: string;
+        };
+        /** SubmissionDetail */
+        SubmissionDetail: {
+            /** Id */
+            id: string;
+            user: components["schemas"]["SubmissionUser"];
+            problem: components["schemas"]["SubmissionProblem"];
+            /** Contest Id */
+            contest_id: string | null;
+            /** Contest Label */
+            contest_label: string | null;
+            /** Language Key */
+            language_key: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "QUEUED" | "COMPILING" | "RUNNING" | "FINISHED";
+            /** Verdict */
+            verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Effective Verdict */
+            effective_verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Cpu Ms */
+            cpu_ms: number | null;
+            /** Memory Bytes */
+            memory_bytes: number | null;
+            /** Is Official */
+            is_official: boolean;
+            /** Submitted At */
+            submitted_at: string;
+            /** Problem Version */
+            problem_version: {
+                [key: string]: number | string;
+            };
+            current_run: components["schemas"]["RunInfo"];
+            effective_run: components["schemas"]["RunInfo"] | null;
+            /** Rejudging */
+            rejudging: boolean;
+            /** Case Results */
+            case_results: components["schemas"]["CaseResult"][];
+            /** Compile Log */
+            compile_log: string | null;
+            /** Compile Log Truncated */
+            compile_log_truncated: boolean;
+            /** Internal Error Code */
+            internal_error_code: string | null;
+        };
+        /** SubmissionProblem */
+        SubmissionProblem: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+        };
+        /** SubmissionSource */
+        SubmissionSource: {
+            /** Submission Id */
+            submission_id: string;
+            /** Language Key */
+            language_key: string;
+            /** Source Code */
+            source_code: string;
+        };
+        /** SubmissionSummary */
+        SubmissionSummary: {
+            /** Id */
+            id: string;
+            user: components["schemas"]["SubmissionUser"];
+            problem: components["schemas"]["SubmissionProblem"];
+            /** Contest Id */
+            contest_id: string | null;
+            /** Contest Label */
+            contest_label: string | null;
+            /** Language Key */
+            language_key: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "QUEUED" | "COMPILING" | "RUNNING" | "FINISHED";
+            /** Verdict */
+            verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Effective Verdict */
+            effective_verdict: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE" | "SKIPPED") | null;
+            /** Cpu Ms */
+            cpu_ms: number | null;
+            /** Memory Bytes */
+            memory_bytes: number | null;
+            /** Is Official */
+            is_official: boolean;
+            /** Submitted At */
+            submitted_at: string;
+        };
+        /** SubmissionUser */
+        SubmissionUser: {
+            /** Id */
+            id: string;
+            /** Username */
+            username: string;
+            /** Nickname */
+            nickname: string;
         };
         /** Tag */
         Tag: {
@@ -1371,6 +1768,194 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_submissions_api_v1_submissions_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                problem_id?: string | null;
+                user_id?: string | null;
+                username?: string | null;
+                language_key?: string | null;
+                verdict?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SubmissionSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_submission_api_v1_submissions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmissionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_submission_api_v1_submissions__submission_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionSummary"] | components["schemas"]["SubmissionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_submission_source_api_v1_submissions__submission_id__source_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionSource"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_submission_runs_api_v1_submissions__submission_id__runs_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RunInfo_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_languages_api_v1_languages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LanguageListResponse"];
                 };
             };
         };
@@ -1889,6 +2474,63 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rejudge_submission_api_v1_admin_submissions__submission_id__rejudge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RejudgeRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RejudgeAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    judge_health_api_v1_admin_judge_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JudgeHealth"];
                 };
             };
         };

@@ -27,5 +27,48 @@ services:
       timeout: 3s
       retries: 20
 
+  # 真实判题沙箱（P3）：固定 go-judge v1.14.0 + g++ 13.2 / Python 3.12。
+  # privileged + host cgroup namespace 用于 go-judge 创建受限 cgroup；-no-fallback 使 cgroup
+  # 初始化失败时直接退出，避免静默退化为 rlimit。仅暴露到回环，受控 Worker 访问。
+  judge:
+    build: ./judge
+    image: fastapi-oj-judge:1.14.0
+    privileged: true
+    cgroup: host
+    command:
+      - "-http-addr=0.0.0.0:5050"
+      - "-mount-conf=/judge/mount.yaml"
+      - "-no-fallback"
+      - "-parallelism=2"
+      - "-file-timeout=30m"
+      - "-auth-token=${JUDGE_AUTH_TOKEN:-dev-judge-token}"
+    environment:
+      JUDGE_AUTH_TOKEN: "${JUDGE_AUTH_TOKEN:-dev-judge-token}"
+    networks:
+      - judge_net
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "curl -fsS -H \"Authorization: Bearer $$JUDGE_AUTH_TOKEN\" http://127.0.0.1:5050/version > /dev/null || exit 1"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # 回环入口转发器：judge 仅在无默认路由的 internal 网络内，沙箱无法访问外网/宿主机；
+  # 受控 Worker 通过本机 127.0.0.1:5050 访问（生产由受控网络替代该转发）。
+  judge-proxy:
+    image: alpine/socat:1.8.0.1
+    command: ["TCP-LISTEN:5050,fork,reuseaddr", "TCP:judge:5050"]
+    ports:
+      - "127.0.0.1:5050:5050"
+    networks:
+      - default
+      - judge_net
+
 volumes:
   pgdata:
+
+networks:
+  # 无默认路由：沙箱内用户程序不能访问外网、应用内网或宿主机管理接口。
+  judge_net:
+    internal: true

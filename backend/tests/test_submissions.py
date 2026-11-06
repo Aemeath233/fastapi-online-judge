@@ -1,0 +1,803 @@
+"""P3 提交受理、发件箱、Worker 租约/恢复、重判代际与读取权限（测试替身）。"""
+
+from __future__ import annotations
+
+import asyncio
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy import func, select, text
+
+from app.core.db import session_factory, session_scope
+from app.judge import dispatcher, runner
+from app.judge.client import JudgeUnavailable
+from app.models import (
+    IdempotencyRecord,
+    JudgeCaseResult,
+    JudgeRun,
+    LanguageProfile,
+    OutboxEvent,
+    Submission,
+    User,
+)
+from app.services import submission_service
+from tests.conftest import get_csrf, login, register
+from tests.fake_judge import CaseSpec, CompileSpec, FakeJudge
+from tests.test_admin_accounts import make_admin
+from tests.test_admin_problems import ADMIN_PASSWORD, publish_flow
+
+CPP_SOURCE = "#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a+b<<'\\n';}"
+
+
+@pytest_asyncio.fixture
+async def admin(app):
+    await make_admin()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await login(client, "root", ADMIN_PASSWORD)
+        assert response.status_code == 200, response.text
+        yield client
+
+
+@pytest_asyncio.fixture
+async def alice(app):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await register(client, "alice")
+        assert response.status_code == 201, response.text
+        yield client
+
+
+@pytest.fixture(autouse=True)
+def relax_submit_limits(monkeypatch):
+    monkeypatch.setattr(submission_service.settings, "submit_min_interval_ms", 0)
+    monkeypatch.setattr(submission_service.settings, "submit_rate_per_minute", 10000)
+    monkeypatch.setattr(submission_service.settings, "submit_pending_limit", 50)
+    monkeypatch.setattr(runner.settings, "judge_heartbeat_seconds", 30)
+
+
+@pytest.fixture
+def fake(monkeypatch) -> FakeJudge:
+    instance = FakeJudge()
+    monkeypatch.setattr(runner, "create_client", lambda: instance)
+    return instance
+
+
+async def submit(
+    client: httpx.AsyncClient,
+    problem_id: str,
+    *,
+    language: str = "cpp17",
+    source: str = CPP_SOURCE,
+    key: str | None = None,
+) -> httpx.Response:
+    headers = await get_csrf(client)
+    headers["Idempotency-Key"] = key or uuid4().hex
+    return await client.post(
+        "/api/v1/submissions",
+        headers=headers,
+        json={"problem_id": problem_id, "language_key": language, "source_code": source},
+    )
+
+
+async def make_run_ready(run_id: int) -> None:
+    async with session_scope() as db:
+        await db.execute(
+            text("UPDATE judge_runs SET next_attempt_at = clock_timestamp() WHERE id = :id"),
+            {"id": run_id},
+        )
+
+
+async def expire_lease(run_id: int, **values) -> None:
+    sets = "lease_expires_at = clock_timestamp() - interval '5 seconds'"
+    if "attempt_count" in values:
+        sets += ", attempt_count = :attempt_count"
+    if values.get("state"):
+        sets += ", state = :state"
+    params = {k: v for k, v in values.items() if k in ("attempt_count", "state")}
+    async with session_scope() as db:
+        await db.execute(
+            text(f"UPDATE judge_runs SET {sets} WHERE id = :id"), {**params, "id": run_id}
+        )
+
+
+async def fetch_run(run_id: int) -> JudgeRun:
+    async with session_scope() as db:
+        run = await db.get(JudgeRun, run_id)
+        assert run is not None
+        return run
+
+
+# ---------- 受理事务与幂等 ----------
+
+
+async def test_accept_creates_submission_run_outbox_atomically(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-atomic")
+    response = await submit(alice, problem_id)
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["state"] == "QUEUED" and body["verdict"] is None
+    assert body["generation"] == 1 and body["context"] == "practice"
+    assert body["location"] == f"/submissions/{body['submission_id']}"
+
+    async with session_scope() as db:
+        submission = await db.get(Submission, int(body["submission_id"]))
+        assert submission is not None and submission.current_run_id is not None
+        run = await db.get(JudgeRun, submission.current_run_id)
+        assert run is not None and run.state == "QUEUED" and run.generation == 1
+        outbox = (
+            await db.execute(select(OutboxEvent).where(OutboxEvent.run_id == run.id))
+        ).scalar_one()
+        assert outbox.dispatch_seq == 1 and outbox.published_at is None
+        assert submission.effective_run_id is None
+
+
+async def test_idempotent_replay_conflict_and_missing_key(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-idem")
+    key = "fixed-key-1234"
+    first = await submit(alice, problem_id, key=key)
+    second = await submit(alice, problem_id, key=key)
+    assert first.status_code == second.status_code == 202
+    assert first.json()["submission_id"] == second.json()["submission_id"]
+    assert first.json()["submitted_at"] == second.json()["submitted_at"]
+
+    conflict = await submit(alice, problem_id, source=CPP_SOURCE + "\n// changed", key=key)
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+    headers = await get_csrf(alice)
+    missing = await alice.post(
+        "/api/v1/submissions",
+        headers=headers,
+        json={"problem_id": problem_id, "language_key": "cpp17", "source_code": CPP_SOURCE},
+    )
+    assert missing.status_code == 422
+    assert missing.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
+
+    async with session_scope() as db:
+        count = (await db.execute(select(func.count()).select_from(Submission))).scalar_one()
+        records = (
+            await db.execute(select(func.count()).select_from(IdempotencyRecord))
+        ).scalar_one()
+    assert count == 1 and records == 1
+
+
+async def test_validation_permissions_and_pending_limit(admin, alice, monkeypatch):
+    private_id, _, _ = await publish_flow(admin, slug="p3-private", visibility="private")
+    hidden = await submit(alice, private_id)
+    assert hidden.status_code == 404 and hidden.json()["code"] == "PROBLEM_NOT_PUBLISHED"
+
+    problem_id, _, _ = await publish_flow(admin, slug="p3-validate")
+    bad_language = await submit(alice, problem_id, language="java")
+    assert bad_language.status_code == 422
+    assert bad_language.json()["code"] == "LANGUAGE_NOT_ALLOWED"
+
+    too_large = await submit(alice, problem_id, source="a" * 65537)
+    assert too_large.status_code == 413
+    assert too_large.json()["code"] == "SOURCE_TOO_LARGE"
+
+    monkeypatch.setattr(submission_service.settings, "submit_pending_limit", 1)
+    first = await submit(alice, problem_id)
+    assert first.status_code == 202
+    second = await submit(alice, problem_id)
+    assert second.status_code == 429
+    assert second.json()["code"] == "PENDING_LIMIT_REACHED"
+
+
+# ---------- 读取权限 ----------
+
+
+async def test_read_permissions_and_public_list(admin, alice, app):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-read")
+    response = await submit(alice, problem_id)
+    sid = response.json()["submission_id"]
+
+    detail = await alice.get(f"/api/v1/submissions/{sid}")
+    assert detail.status_code == 200
+    assert "current_run" in detail.json() and "case_results" in detail.json()
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as anon:
+        summary = await anon.get(f"/api/v1/submissions/{sid}")
+        assert summary.status_code == 200
+        assert "case_results" not in summary.json()
+        assert "compile_log" not in summary.json()
+        source = await anon.get(f"/api/v1/submissions/{sid}/source")
+        assert source.status_code == 404
+        listing = await anon.get("/api/v1/submissions")
+        assert listing.status_code == 200
+        assert listing.json()["total"] == 1
+        assert listing.json()["items"][0]["problem"]["slug"] == "p3-read"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as bob:
+        assert (await register(bob, "bob")).status_code == 201
+        assert (await bob.get(f"/api/v1/submissions/{sid}/source")).status_code == 404
+        assert "case_results" not in (await bob.get(f"/api/v1/submissions/{sid}")).json()
+
+    admin_source = await admin.get(f"/api/v1/submissions/{sid}/source")
+    assert admin_source.status_code == 200
+    assert admin_source.json()["source_code"] == CPP_SOURCE
+
+
+# ---------- Worker 执行 ----------
+
+
+async def test_worker_ac_publishes_effective(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-ac")
+    response = await submit(alice, problem_id)
+    sid = response.json()["submission_id"]
+    run_id = int(response.json()["current_run_id"])
+    fake.case_specs = [
+        CaseSpec(stdout=b"3\n"),
+        CaseSpec(stdout=b"2\n"),
+    ]
+    outcome = await runner.execute_run(run_id)
+    assert outcome == "published"
+
+    run = await fetch_run(run_id)
+    assert run.state == "FINISHED" and run.verdict == "AC"
+    assert run.attempt_count == 1 and run.attempt_token is None
+    assert run.max_cpu_ms == 1 and run.max_memory_bytes == 1024 and run.total_cpu_ms == 2
+
+    detail = (await alice.get(f"/api/v1/submissions/{sid}")).json()
+    assert detail["current_run"]["verdict"] == "AC"
+    assert detail["effective_run"]["id"] == str(run_id)
+    assert detail["rejudging"] is False
+    assert [c["verdict"] for c in detail["case_results"]] == ["AC", "AC"]
+
+    # 重复消息：终态幂等返回，不重复发布
+    assert await runner.execute_run(run_id) == "skipped"
+    assert (await fetch_run(run_id)).verdict == "AC"
+
+
+@pytest.mark.parametrize(
+    ("spec", "verdict"),
+    [
+        (CaseSpec(stdout=b"4\n"), "WA"),
+        (CaseSpec(status="Time Limit Exceeded", exit_status=9), "TLE"),
+        (CaseSpec(status="Memory Limit Exceeded", exit_status=9), "MLE"),
+        (CaseSpec(size_error=True), "OLE"),
+        (CaseSpec(status="Nonzero Exit Status", exit_status=3), "RE"),
+        (CaseSpec(status="Signalled", exit_status=11), "RE"),
+    ],
+)
+async def test_worker_verdicts_and_skip_remaining(admin, alice, fake, spec, verdict):
+    problem_id, _, _ = await publish_flow(admin, slug=f"p3-{verdict.lower()}-{uuid4().hex[:6]}")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    fake.case_specs = [spec, CaseSpec(stdout=b"2\n")]
+    assert await runner.execute_run(run_id) == "published"
+    run = await fetch_run(run_id)
+    assert run.verdict == verdict
+    async with session_scope() as db:
+        cases = list(
+            (
+                await db.execute(
+                    select(JudgeCaseResult)
+                    .where(JudgeCaseResult.run_id == run_id)
+                    .order_by(JudgeCaseResult.ordinal)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert [c.verdict for c in cases] == [verdict, "SKIPPED"]
+
+
+async def test_worker_ce_has_no_case_results(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-ce")
+    response = await submit(alice, problem_id, source="int main(){ syntax error }")
+    run_id = int(response.json()["current_run_id"])
+    fake.compile_specs = [
+        CompileSpec(
+            status="Nonzero Exit Status",
+            exit_status=1,
+            stderr="main.cpp:1:13: error: expected",
+            artifact=False,
+        )
+    ]
+    assert await runner.execute_run(run_id) == "published"
+    run = await fetch_run(run_id)
+    assert run.verdict == "CE" and run.compile_log is not None
+    assert "error" in run.compile_log
+    async with session_scope() as db:
+        count = (
+            await db.execute(
+                select(func.count())
+                .select_from(JudgeCaseResult)
+                .where(JudgeCaseResult.run_id == run_id)
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_compile_log_truncated_marker(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-ce-log")
+    response = await submit(alice, problem_id, source="int main(){ syntax error }")
+    run_id = int(response.json()["current_run_id"])
+    fake.compile_specs = [
+        CompileSpec(
+            status="Nonzero Exit Status",
+            exit_status=1,
+            stderr="e" * 300_000,
+            artifact=False,
+        )
+    ]
+    assert await runner.execute_run(run_id) == "published"
+    run = await fetch_run(run_id)
+    assert run.verdict == "CE"
+    assert run.compile_log_truncated is True
+    assert run.compile_log is not None
+    assert len(run.compile_log.encode("utf-8")) <= runner.settings.judge_compile_log_bytes
+
+
+async def test_worker_infrastructure_retry_then_success(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-retry")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    fake.run_errors = [JudgeUnavailable("sandbox down")]
+    fake.case_specs = [CaseSpec(stdout=b"3\n"), CaseSpec(stdout=b"2\n")]
+
+    assert await runner.execute_run(run_id) == "requeued"
+    run = await fetch_run(run_id)
+    assert run.state == "QUEUED" and run.attempt_count == 1 and run.attempt_token is None
+    async with session_scope() as db:
+        seqs = list(
+            (
+                await db.execute(
+                    select(OutboxEvent.dispatch_seq).where(OutboxEvent.run_id == run_id)
+                )
+            ).scalars()
+        )
+    assert seqs == [1, 2]
+
+    await make_run_ready(run_id)
+    assert await runner.execute_run(run_id) == "published"
+    run = await fetch_run(run_id)
+    assert run.verdict == "AC" and run.attempt_count == 2
+
+
+async def test_worker_attempts_exhausted_to_se(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-exhaust")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    fake.run_errors = [
+        JudgeUnavailable("down-1"),
+        JudgeUnavailable("down-2"),
+        JudgeUnavailable("down-3"),
+    ]
+    assert await runner.execute_run(run_id) == "requeued"
+    await make_run_ready(run_id)
+    assert await runner.execute_run(run_id) == "requeued"
+    await make_run_ready(run_id)
+    assert await runner.execute_run(run_id) == "se"
+
+    run = await fetch_run(run_id)
+    assert run.state == "FINISHED" and run.verdict == "SE"
+    assert run.attempt_count == 3 and run.internal_error_code == "JUDGE_UNAVAILABLE"
+    async with session_scope() as db:
+        submission = await db.get(Submission, int(response.json()["submission_id"]))
+        assert submission is not None and submission.effective_run_id is None
+
+
+# ---------- 领取、租约与恢复 ----------
+
+
+async def test_concurrent_claim_only_one_wins(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-claim")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    results = await asyncio.gather(runner.claim_run(run_id), runner.claim_run(run_id))
+    assert sum(1 for item in results if item is not None) == 1
+    run = await fetch_run(run_id)
+    assert run.state == "COMPILING" and run.attempt_count == 1
+
+
+async def test_heartbeat_renews_lease_and_detects_token_loss(admin, alice, monkeypatch):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-heartbeat")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    token, _ = await runner.claim_run(run_id)  # type: ignore[misc]
+    first = await fetch_run(run_id)
+
+    monkeypatch.setattr(runner.settings, "judge_heartbeat_seconds", 0.05)
+    stop = asyncio.Event()
+    lost = asyncio.Event()
+    task = asyncio.create_task(runner._heartbeat_loop(run_id, token, stop, lost))
+    await asyncio.sleep(0.25)
+    after = await fetch_run(run_id)
+    assert after.heartbeat_at is not None and after.lease_expires_at is not None
+    assert after.heartbeat_at > first.heartbeat_at  # type: ignore[operator]
+
+    async with session_scope() as db:
+        await db.execute(
+            text("UPDATE judge_runs SET attempt_token = 'stale-token' WHERE id = :id"),
+            {"id": run_id},
+        )
+    await asyncio.sleep(0.15)
+    assert lost.is_set()
+    stop.set()
+    await task
+
+
+async def test_lease_expiry_recovery_requeues_and_reruns(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-recover")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    claimed = await runner.claim_run(run_id)
+    assert claimed is not None
+    token, _ = claimed
+    case = await _first_case(run_id)
+    assert await runner._write_case_result(run_id, token, case, "AC", 1, 1, 1024, 0, None)
+    await expire_lease(run_id)
+    result = await dispatcher.recover_once()
+    assert result["requeued"] == 1
+
+    async with session_scope() as db:
+        stale = (
+            await db.execute(
+                select(func.count())
+                .select_from(JudgeCaseResult)
+                .where(JudgeCaseResult.run_id == run_id)
+            )
+        ).scalar_one()
+    assert stale == 0  # 旧 attempt 的逐点结果在重新入队时清理
+
+    run = await fetch_run(run_id)
+    assert run.state == "QUEUED" and run.attempt_count == 1 and run.attempt_token is None
+    async with session_scope() as db:
+        seqs = list(
+            (
+                await db.execute(
+                    select(OutboxEvent.dispatch_seq).where(OutboxEvent.run_id == run_id)
+                )
+            ).scalars()
+        )
+    assert seqs == [1, 2]
+
+    await make_run_ready(run_id)
+    fake.case_specs = [CaseSpec(stdout=b"3\n"), CaseSpec(stdout=b"2\n")]
+    assert await runner.execute_run(run_id) == "published"
+    assert (await fetch_run(run_id)).verdict == "AC"
+
+
+async def test_expired_lease_at_attempt_limit_becomes_se(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-lease-se")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    assert await runner.claim_run(run_id) is not None
+    await expire_lease(run_id, attempt_count=3, state="RUNNING")
+    result = await dispatcher.recover_once()
+    assert result["exhausted"] == 1
+    run = await fetch_run(run_id)
+    assert run.state == "FINISHED" and run.verdict == "SE"
+    assert run.internal_error_code == "LEASE_EXHAUSTED"
+
+
+async def test_old_attempt_and_generation_cannot_publish(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-stale")
+    response = await submit(alice, problem_id)
+    sid = int(response.json()["submission_id"])
+    run_id = int(response.json()["current_run_id"])
+    token1, _ = await runner.claim_run(run_id)  # type: ignore[misc]
+    await expire_lease(run_id, state="QUEUED")
+    token2, _ = await runner.claim_run(run_id)  # type: ignore[misc]
+
+    case = await _first_case(run_id)
+    assert not await runner._write_case_result(run_id, token1, case, "AC", 0, 0, 1024, 0, None)
+    assert not await runner._finish(run_id, token1, "AC")
+    assert await runner._finish(run_id, token2, "AC")
+    assert (await fetch_run(run_id)).verdict == "AC"
+
+    headers = await get_csrf(admin)
+    headers["Idempotency-Key"] = "rejudge-stale-1"
+    rejudged = await admin.post(
+        f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers, json={"reason": "stale"}
+    )
+    assert rejudged.status_code == 202
+    assert rejudged.json()["generation"] == 2
+    assert not await runner._finish(run_id, token2, "WA")
+
+
+async def _first_case(run_id: int) -> object:
+    async with session_scope() as db:
+        run = await db.get(JudgeRun, run_id)
+        assert run is not None
+        from app.models import ProblemVersion, TestCase
+
+        version = await db.get(ProblemVersion, run.problem_version_id)
+        assert version is not None and version.test_suite_id is not None
+        case = (
+            (
+                await db.execute(
+                    select(TestCase)
+                    .where(TestCase.test_suite_id == version.test_suite_id)
+                    .order_by(TestCase.ordinal)
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert case is not None
+        return case
+
+
+# ---------- 发件箱与 Redis ----------
+
+
+async def test_dispatch_publish_failure_retry_and_success(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-outbox")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+
+    def boom(_: int) -> None:
+        raise ConnectionError("redis down")
+
+    assert await dispatcher.dispatch_once(sender=boom) == 0
+    async with session_scope() as db:
+        event = (
+            await db.execute(select(OutboxEvent).where(OutboxEvent.run_id == run_id))
+        ).scalar_one()
+        assert event.published_at is None and event.claim_token is None
+        assert event.last_error and event.attempt_count == 1
+
+    sent: list[int] = []
+    assert await dispatcher.dispatch_once(sender=sent.append) == 1
+    assert sent == [run_id]
+    async with session_scope() as db:
+        event = (
+            await db.execute(select(OutboxEvent).where(OutboxEvent.run_id == run_id))
+        ).scalar_one()
+        assert event.published_at is not None
+    assert await dispatcher.dispatch_once(sender=sent.append) == 0
+
+
+async def test_message_loss_redelivery_for_long_queued(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-loss")
+    response = await submit(alice, problem_id)
+    run_id = int(response.json()["current_run_id"])
+    await dispatcher.dispatch_once(sender=lambda _: None)
+    async with session_scope() as db:
+        await db.execute(
+            text(
+                "UPDATE outbox_events SET created_at = clock_timestamp() - interval '10 minutes', "
+                "available_at = clock_timestamp() - interval '10 minutes' "
+                "WHERE run_id = :id"
+            ),
+            {"id": run_id},
+        )
+    result = await dispatcher.recover_once()
+    assert result["redelivered"] == 1
+    async with session_scope() as db:
+        seqs = list(
+            (
+                await db.execute(
+                    select(OutboxEvent.dispatch_seq).where(OutboxEvent.run_id == run_id)
+                )
+            ).scalars()
+        )
+    assert seqs == [1, 2]
+    assert (await fetch_run(run_id)).state == "QUEUED"
+
+
+async def test_submission_survives_redis_outage(admin, alice, monkeypatch):
+    import app.core.ratelimit as ratelimit
+
+    class DownRedis:
+        def pipeline(self) -> None:
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr(ratelimit, "get_redis", lambda: DownRedis())
+    problem_id, _, _ = await publish_flow(admin, slug="p3-redis")
+    response = await submit(alice, problem_id)
+    assert response.status_code == 202, response.text
+
+    sent: list[int] = []
+    assert await dispatcher.dispatch_once(sender=sent.append) == 1
+    assert sent == [int(response.json()["current_run_id"])]
+
+
+# ---------- 重判 ----------
+
+
+async def test_rejudge_generation_and_effective_switch(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-rejudge")
+    response = await submit(alice, problem_id)
+    sid = int(response.json()["submission_id"])
+    first_run = int(response.json()["current_run_id"])
+    fake.case_specs = [CaseSpec(stdout=b"3\n"), CaseSpec(stdout=b"2\n")]
+    assert await runner.execute_run(first_run) == "published"
+
+    headers = await get_csrf(admin)
+    headers["Idempotency-Key"] = "rejudge-key-1"
+    rejudge = await admin.post(
+        f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers, json={"reason": "环境升级"}
+    )
+    assert rejudge.status_code == 202, rejudge.text
+    body = rejudge.json()
+    assert body["previous_generation"] == 1 and body["generation"] == 2
+    assert body["effective_run_id"] == str(first_run)
+    second_run = int(body["run_id"])
+
+    detail = (await alice.get(f"/api/v1/submissions/{sid}")).json()
+    assert detail["rejudging"] is True
+    assert detail["effective_run"]["verdict"] == "AC"
+    assert detail["current_run"]["state"] == "QUEUED"
+
+    # 相同幂等键重放返回原响应；不同内容冲突
+    replay = await admin.post(
+        f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers, json={"reason": "环境升级"}
+    )
+    assert replay.status_code == 202 and replay.json()["run_id"] == body["run_id"]
+    headers2 = await get_csrf(admin)
+    headers2["Idempotency-Key"] = "rejudge-key-1"
+    conflict = await admin.post(
+        f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers2, json={"reason": "other"}
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+
+    # 当前目标未终态时再次重判 → 409
+    headers3 = await get_csrf(admin)
+    headers3["Idempotency-Key"] = "rejudge-key-2"
+    in_progress = await admin.post(
+        f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers3, json={"reason": None}
+    )
+    assert in_progress.status_code == 409
+    assert in_progress.json()["code"] == "REJUDGE_IN_PROGRESS"
+
+    fake.case_specs = [CaseSpec(stdout=b"5\n"), CaseSpec(stdout=b"2\n")]
+    assert await runner.execute_run(second_run) == "published"
+    detail = (await alice.get(f"/api/v1/submissions/{sid}")).json()
+    assert detail["current_run"]["verdict"] == "WA"
+    assert detail["effective_run"]["id"] == str(second_run)
+    assert detail["effective_verdict"] == "WA"
+    assert detail["rejudging"] is False
+
+    async with session_scope() as db:
+        runs = list(
+            (
+                await db.execute(
+                    select(JudgeRun)
+                    .where(JudgeRun.submission_id == sid)
+                    .order_by(JudgeRun.generation)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        audits = (
+            await db.execute(
+                text(
+                    "SELECT count(*) FROM audit_logs WHERE action='submission.rejudge' "
+                    "AND object_id = :oid"
+                ),
+                {"oid": str(sid)},
+            )
+        ).scalar_one()
+    assert [(r.generation, r.verdict) for r in runs] == [(1, "AC"), (2, "WA")]
+    assert audits == 1
+
+
+async def test_concurrent_rejudge_exactly_one_wins(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-rejudge-race")
+    response = await submit(alice, problem_id)
+    sid = int(response.json()["submission_id"])
+    first_run = int(response.json()["current_run_id"])
+    fake.case_specs = [CaseSpec(stdout=b"3\n"), CaseSpec(stdout=b"2\n")]
+    assert await runner.execute_run(first_run) == "published"
+
+    async def call(reason: str, key: str) -> httpx.Response:
+        headers = await get_csrf(admin)
+        headers["Idempotency-Key"] = key
+        return await admin.post(
+            f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers, json={"reason": reason}
+        )
+
+    results = await asyncio.gather(call("a", "race-key-a"), call("b", "race-key-b"))
+    codes = sorted(r.status_code for r in results)
+    assert codes == [202, 409]
+    async with session_scope() as db:
+        count = (
+            await db.execute(
+                select(func.count()).select_from(JudgeRun).where(JudgeRun.submission_id == sid)
+            )
+        ).scalar_one()
+    assert count == 2
+
+
+async def test_rejudge_final_se_keeps_previous_effective(admin, alice, fake):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-rejudge-se")
+    response = await submit(alice, problem_id)
+    sid = int(response.json()["submission_id"])
+    first_run = int(response.json()["current_run_id"])
+    fake.case_specs = [CaseSpec(stdout=b"3\n"), CaseSpec(stdout=b"2\n")]
+    assert await runner.execute_run(first_run) == "published"
+
+    headers = await get_csrf(admin)
+    headers["Idempotency-Key"] = "rejudge-se-1"
+    rejudge = await admin.post(
+        f"/api/v1/admin/submissions/{sid}/rejudge", headers=headers, json={"reason": "故障"}
+    )
+    second_run = int(rejudge.json()["run_id"])
+    fake.compile_specs = [CompileSpec(status="Internal Error", exit_status=0, artifact=False)]
+    assert await runner.execute_run(second_run) == "se"
+
+    detail = (await alice.get(f"/api/v1/submissions/{sid}")).json()
+    assert detail["current_run"]["verdict"] == "SE"
+    assert detail["effective_run"]["id"] == str(first_run)
+    assert detail["effective_verdict"] == "AC"
+    run = await fetch_run(second_run)
+    assert run.internal_error_code == "COMPILE_ENVIRONMENT_ERROR"
+
+
+# ---------- 管理接口、语言与健康 ----------
+
+
+async def test_languages_and_admin_judge_health(admin, app, monkeypatch):
+    languages = await admin.get("/api/v1/languages")
+    assert languages.status_code == 200
+    items = {item["language_key"]: item for item in languages.json()["items"]}
+    assert items["cpp17"]["environment_version"] == "g++ 13.3.0"
+    assert items["python3"]["environment_version"] == "Python 3.12.3"
+    assert items["cpp17"]["defaults"]["cpu_ms"] == 1000
+
+    import app.api.admin_judge as admin_judge
+
+    monkeypatch.setattr(admin_judge, "create_client", lambda: FakeJudge())
+    health = await admin.get("/api/v1/admin/judge-health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert health.json()["version"] == "v1.14.0-fake"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as anon:
+        assert (await anon.get("/api/v1/admin/judge-health")).status_code == 404
+        assert (await anon.post("/api/v1/admin/submissions/1/rejudge")).status_code == 404
+
+
+# ---------- 事务回滚 ----------
+
+
+async def test_accept_rolls_back_all_rows_on_commit_failure(admin, alice):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-rollback")
+    async with session_scope() as db:
+        user = (await db.execute(select(User).where(User.username == "alice"))).scalar_one()
+        user_id = user.id
+
+    async with session_factory() as db:
+        user = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
+
+        async def boom() -> None:
+            raise RuntimeError("commit failed")
+
+        db.commit = boom  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError):
+            await submission_service.accept_practice_submission(
+                db,
+                user,
+                problem_id=problem_id,
+                language_key="cpp17",
+                source_code=CPP_SOURCE,
+                idempotency_key="rollback-key-1",
+            )
+
+    async with session_scope() as db:
+        for model in (Submission, JudgeRun, OutboxEvent, IdempotencyRecord):
+            count = (await db.execute(select(func.count()).select_from(model))).scalar_one()
+            assert count == 0
+
+
+async def test_language_profiles_are_seeded():
+    async with session_scope() as db:
+        profiles = list((await db.execute(select(LanguageProfile))).scalars().all())
+    assert {p.language_key for p in profiles} == {"cpp17", "python3"}
+    assert all(p.enabled for p in profiles)

@@ -50,6 +50,7 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 markers = [
     "broker: Celery/Redis 真实收发验证",
+    "judge_real: 需要真实 Linux go-judge 沙箱（设置 OJ_REAL_JUDGE=1 运行）",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning:celery.*",

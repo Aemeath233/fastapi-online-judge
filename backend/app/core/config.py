@@ -51,6 +51,33 @@ class Settings(BaseSettings):
     # 跨进程存储写锁的 PostgreSQL advisory lock 命名空间（API 与 CLI 必须一致）
     storage_lock_namespace: str = "oj-testdata-write"
 
+    # 判题（P3）：Worker 通过 REST 调用独立 go-judge 沙箱（A3/A4）
+    judge_url: str = "http://127.0.0.1:5050"
+    judge_auth_token: str = "dev-judge-token"
+    judge_http_timeout_seconds: float = 120.0
+    judge_lease_seconds: int = 60
+    judge_heartbeat_seconds: int = 10
+    judge_max_attempts: int = 3
+    judge_total_budget_seconds: int = 180
+    judge_compile_cpu_ms: int = 10000
+    judge_compile_wall_ms: int = 20000
+    judge_compile_memory_bytes: int = 536870912
+    judge_compile_proc_limit: int = 64
+    judge_run_proc_limit: int = 16
+    judge_stderr_bytes: int = 262144
+    judge_compile_log_bytes: int = 262144
+
+    # 提交限流与待判配额（API_CONTRACT §5.1；[可逆] 默认值）
+    submit_rate_per_minute: int = 30
+    submit_min_interval_ms: int = 2000
+    submit_pending_limit: int = 5
+
+    # Dispatcher / 恢复扫描周期（API_CONTRACT §12.5）
+    dispatcher_poll_seconds: float = 1.0
+    dispatcher_recovery_seconds: float = 15.0
+    dispatcher_claim_seconds: int = 30
+    outbox_redeliver_seconds: int = 60
+
     log_level: str = "INFO"
     log_json: bool = False
 
