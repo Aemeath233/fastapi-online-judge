@@ -11,7 +11,7 @@
           "auth"
         ],
         "summary": "Get Csrf",
-        "description": "创建或复用预会话；同一会话内令牌稳定（多标签页共享）。",
+        "description": "读取或换发 CSRF（R3 矩阵）：\n\n- 无 Cookie / 会话不存在：新建预会话并下发 Cookie；\n- 会话过期或所属用户已失效：持久化删除旧记录，新建预会话并轮换 Cookie；\n- 有效会话：复用（不轮换 Cookie），同一会话内令牌稳定。\n认证与写请求沿用同一有效性判定（auth_service.evaluate_session）。",
         "operationId": "get_csrf_api_v1_auth_csrf_get",
         "responses": {
           "200": {
@@ -526,11 +526,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Live Api V1 Health Live Get"
+                  "$ref": "#/components/schemas/LiveResponse"
                 }
               }
             }
@@ -551,9 +547,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Ready Api V1 Health Ready Get"
+                  "$ref": "#/components/schemas/ReadyResponse"
                 }
               }
             }
@@ -574,11 +568,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Live Health Live Get"
+                  "$ref": "#/components/schemas/LiveResponse"
                 }
               }
             }
@@ -599,9 +589,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Ready Health Ready Get"
+                  "$ref": "#/components/schemas/ReadyResponse"
                 }
               }
             }
@@ -705,6 +693,19 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LiveResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "LiveResponse"
       },
       "LoginRequest": {
         "properties": {
@@ -826,6 +827,41 @@
           "stats"
         ],
         "title": "PublicProfile"
+      },
+      "ReadyChecks": {
+        "properties": {
+          "database": {
+            "type": "boolean",
+            "title": "Database"
+          },
+          "redis": {
+            "type": "boolean",
+            "title": "Redis"
+          }
+        },
+        "type": "object",
+        "required": [
+          "database",
+          "redis"
+        ],
+        "title": "ReadyChecks"
+      },
+      "ReadyResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/ReadyChecks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "ReadyResponse"
       },
       "RegisterRequest": {
         "properties": {

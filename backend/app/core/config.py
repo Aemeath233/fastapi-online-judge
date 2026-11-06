@@ -31,8 +31,8 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://localhost:8000,http://127.0.0.1:8000"
 
     # 限流默认值（API_CONTRACT §15.2；[可逆]）
-    rate_login_per_minute: int = 10  # 按 账号+IP
-    rate_login_ip_per_minute: int = 30  # 按 IP
+    rate_login_ip_per_minute: int = 10  # 按 IP（契约 §7）
+    rate_login_account_per_minute: int = 5  # 按账号
     rate_register_per_hour: int = 5  # 按 IP
 
     # 密码规则

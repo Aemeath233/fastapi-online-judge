@@ -2,22 +2,22 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P1 完成）。
+最后更新：2026-11-06（P1 基础实现与审阅后修订 R1–R6 均已完成并通过 A1R 验收，P2 待开始）。
 
 ## 当前进度
 
 | 阶段 | 状态 | 验收依据 |
 | --- | --- | --- |
 | P0 规格定稿 | ✅ 完成（2026-11-06） | A0 |
-| P1 基础设施与账号 | ✅ 完成（2026-11-06） | A1 |
-| P2 题库与后台 | ⬜ 未开始 | A2 |
+| P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
+| P2 题库与后台 | 🟡 待开始 | A2 |
 | P3 真实判题闭环 | ⬜ 未开始 | A3、A4 |
 | P4 刷题体验与练习榜 | ⬜ 未开始 | A5 |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段：**P2（题库与后台）**。P0（含修订轮）与 P1 已完成。
+当前阶段为 **P2 待开始**。P0（含修订轮）与 P1（含 A1R 修订轮）均已完成，可回退提交已保留。执行入口：P2 用 `AI_EXECUTION_PROMPTS.md` 第 4 节。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/compose.dev.yml`、`docs/openapi.json`；P1 阶段已保留可回退提交。
 
@@ -210,6 +210,22 @@ GET localhost:5173/api/v1/health/live（vite 代理）      # 200 {"status":"ok"
 2. **Windows 下启动开发服务器必须用 `uv run python -m app --port 8000`**（`backend/app/__main__.py`）。原因：uvicorn ≥0.36 在 Windows 经 `asyncio_loop_factory` 强制 `ProactorEventLoop`，psycopg 异步无法使用；入口设 `WindowsSelectorEventLoopPolicy` 并以 `loop="none"` 让 uvicorn 按 policy 创建事件循环。`uvicorn app.main:app` 直接启动会 503（`ready` 的 database 检查失败）。
 3. vite dev 监听 `::1:5173`（localhost 解析到 IPv6），`127.0.0.1:5173` 拒绝连接；浏览器与代理测试用 `http://localhost:5173`（[可逆]，如需固定可加 `server.host`）。
 4. 测试 `conftest.py` 在 win32 下同样先设 Selector policy；`asyncio_mode=auto` + session 级事件循环作用域。
+5. **测试连接必须写 `127.0.0.1` 而非 `localhost`**（A1R R1 实测记录）：`compose.test.yml` 仅发布 `127.0.0.1` 端口，`localhost` 解析到 `::1` 时 psycopg 连接在 `wait_conn` 永久等待且无报错（修订轮测试随机挂起的根因，py-spy 与端口探针定位：`127.0.0.1:15432 OK / ::1:15432 FAIL`）。`backend/.env.test` 已固定 `127.0.0.1`；如改为发布 `::1` 需同步复核 envcheck。
+
+## P1 独立审阅与修订计划
+
+审阅基线为 `61d07f7`。审阅者复跑现有 19 项后端测试、ruff、mypy、前端类型检查和构建，结果通过。额外复核与真实数据库验证发现以下修订项。
+
+| 编号 | 问题 | 审阅证据 | 状态 |
+| --- | --- | --- | --- |
+| R1 | 测试配置继承业务目标，清理边界不足 | 只读复核确认业务 /oj 和 Redis /0 配置可被保留 | ✅ 已修订（2026-11-06） |
+| R2 | 同一重置凭据并发消费 | 两个请求均返回 204 | ✅ 已修订（2026-11-06） |
+| R3 | 过期 Cookie 的 CSRF 恢复失败 | 两轮重新获取后登录均为 403 CSRF_TOKEN_INVALID | ✅ 已修订（2026-11-06） |
+| R4 | 自带转发头绕过注册限流 | 同来源轮换头后六次均为 201 | ✅ 已修订（2026-11-06） |
+| R5 | INVALID_CREDENTIALS 清空前端登录态 | 服务端改密失败后 me 仍为 200，前端处理链清空状态 | ✅ 已修订并浏览器回归（2026-11-06） |
+| R6 | 公共首页缺少初始会话恢复 | 路由和 store 调用链确认 | ✅ 已修订并浏览器回归（2026-11-06） |
+
+审阅中的临时数据库与 Redis 测试资源已清理。详细方案、证据、执行 Prompt 与验收要求见 `P1_REMEDIATION_PLAN.md` 和清单 A1R。上述通过记录代表原有测试结果，修订验收由执行者另行记录。
 
 ## 已知问题
 
@@ -218,7 +234,82 @@ GET localhost:5173/api/v1/health/live（vite 代理）      # 200 {"status":"ok"
 - WSL VM 空闲关闭问题靠 keepalive 规避（见上），未改 `wsl.conf` 级配置；如复发可考虑 `wsl --manage` 保活方案。
 - 性能验收目标（A8）在硬件确定前保持清单建议值，P7 按实测记录调整。
 
-## 下一步（P2 输入）
+## P1 审阅后修订完成记录（2026-11-06，A1R）
+
+### 修订内容与实际结果（R1–R6 逐项）
+
+1. **R1 测试环境隔离**：新增 `deploy/compose.test.yml`（独立 project `fastapi-oj-test`，仅回环发布 15432/16379）、`backend/.env.test`、`backend/tests/envcheck.py` 纯函数校验（缺失 TEST_*、目标与业务重合、端口/库名/协议/回环/Redis logical DB 互异 → 连接与清理前直接失败）、`tests/conftest.py` 在导入 app 之前执行 `prepare_test_env` 并覆盖 `DATABASE_URL/REDIS_URL/CELERY_*`；新增 `tests/test_envcheck.py` 11 项单测。**关键发现**：compose 仅发布 IPv4 回环，`localhost` 解析到 `::1` 时连接永久挂起（测试随机卡死根因），`.env.test` 目标统一固定 `127.0.0.1`。
+2. **R2 一次性凭据**：`auth_service.complete_reset` 改为 `SELECT … FOR UPDATE` 行锁 + 锁后取 `func.now()` 校验有效期 + 同事务写密码与撤销会话（锁顺序 password_reset_tokens → users → user_sessions）；新增并发恰一次（`asyncio.Barrier` 同步 + 15s 等待上限）、提交前注入失败回滚、过期/随机凭据 422、成功后既有会话撤销回归。
+3. **R3 会话恢复**：新增 `auth_service.evaluate_session`（SESSION_OK/MISSING/EXPIRED/INVALID_USER）作为认证、`resolve_session` 与 `/auth/csrf` 的统一判定；`GET /auth/csrf` 换发矩阵——过期/失效会话持久化删除旧记录后新建预会话并轮换 Cookie，有效会话复用不轮换；`set_session_cookie` 按 `pre_session_ttl_hours`/`session_ttl_days` 设置 TTL。
+4. **R4 限流**：`_client_ip` 仅取 `request.client.host`（不读 X-Forwarded-For）；`app/__main__.py` `uvicorn.run(..., forwarded_allow_ips="")` 开发不信任任何转发头（生产由 Nginx 清洗 XFF 并限定受信来源）；登录拆分账号 5 次/分 与 IP 10 次/分，注册 5 次/时（对齐契约 §5.1 的 10/5/5）；修正 `.env.example` 过时键（`RATE_LOGIN_PER_MINUTE`→`RATE_LOGIN_ACCOUNT_PER_MINUTE`、IP 30→10）。
+5. **R5 前端 401 分流**：`main.ts` 仅在错误码为 `AUTH_REQUIRED`/`SESSION_EXPIRED` 时清空登录态；`INVALID_CREDENTIALS` 等其余 401 不影响登录态。
+6. **R6 首次导航恢复**：`stores/auth.ts` 会话状态机（uninitialized/loading/authenticated/anonymous）+ `sessionSeq`/`csrfSeq` 序号作废迟到响应 + `initPromise` 并发合并；路由守卫在 `uninitialized|loading` 时 `await initSession()`；网络/5xx 保留在 uninitialized，下一次导航重试，不伪造匿名。
+
+**契约相邻复核**：管理写 `admin_write_guard`（先 `get_admin_user` 非管理员 404，再 `csrf_protect` 403）挂为路由级依赖，新增回归覆盖“无 CSRF 头/错误 Origin 仍 404”与“管理员资格通过后 403”；`health/ready` 按 `P1_REMEDIATION_PLAN.md` §8 默认值修订契约（修订前后值已记入 `API_CONTRACT.md` §9 行内注记：修订前 `status=ok`+字符串 `ok/fail`+queue 键，修订后 `status=ready`+布尔 checks，queue 检查 P3 扩展），实现补 `TypedDict` 响应模型使 OpenAPI 显式同形。
+
+### 实际命令与结果
+
+```text
+wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -p fastapi-oj-test -f compose.test.yml up -d'
+                                                             # fastapi-oj-test-postgres/redis healthy（15432/16379）
+                                                             # 清理：docker compose -p fastapi-oj-test -f compose.test.yml down -v
+cd backend && uv run --frozen ruff check .                   # All checks passed!
+uv run --frozen ruff format --check .                        # 41 files already formatted
+uv run --frozen mypy app                                     # Success: no issues found (31 files)
+uv run python -u -m pytest -q                                # 45 passed in 7.31s（本轮前基线 29，A1R 新增 16）
+# OpenAPI 再导出（实际命令）：
+uv run python -c "from app.main import create_app; import json, pathlib; app=create_app(); pathlib.Path('../docs/openapi.json').write_text(json.dumps(app.openapi(), ensure_ascii=False, indent=2) + chr(10), encoding='utf-8')"
+cd frontend && pnpm gen:api && pnpm type-check && pnpm build # 均通过（schema.d.ts 同步；chunk 体积告警见已知问题）
+uv run python -m app --port 8000                             # Windows 真实开发入口
+GET http://127.0.0.1:8000/api/v1/health/live                 # 200 {"status":"ok"}
+GET http://127.0.0.1:8000/api/v1/health/ready                # 200 {"status":"ready","checks":{"database":true,"redis":true}}
+GET http://127.0.0.1:8000/health/ready                       # 200（根路径别名）
+```
+
+测试环境变量实际版本（`backend/.env.test`，由 `tests/envcheck.py` 校验后覆盖进进程）：
+
+```ini
+APP_ENV=test
+TEST_DATABASE_URL=postgresql+psycopg://oj:oj@127.0.0.1:15432/oj_test
+TEST_REDIS_URL=redis://127.0.0.1:16379/9
+TEST_CELERY_BROKER_URL=redis://127.0.0.1:16379/1
+TEST_CELERY_RESULT_BACKEND=redis://127.0.0.1:16379/2
+ALLOWED_ORIGINS=http://testserver,http://localhost:5173,http://localhost:8000
+```
+
+### 业务标记与测试隔离核验
+
+- 业务标记（测试前 → 测试后 → 浏览器走查后）：dev Redis `p1r:marker` = `before-OJ-P1` → `before-OJ-P1` → `before-OJ-P1`；dev PG `users` 计数 1 → 1 → 2（+1 为走查注册的 `walk-p1r-*`，属正常开发使用）。**测试 45 项全部落在 `fastapi-oj-test`（15432/16379），业务资源未被测试连接或清理**。
+- 专用资源与清理范围：Compose project `fastapi-oj-test`、卷 `pgdata_test`；整体清理 `docker compose -p fastapi-oj-test -f compose.test.yml down -v`；测试内清理仅 TRUNCATE 三张账号表 + FLUSHDB 16379/9。
+
+### 浏览器走查记录（Playwright headless，vite `localhost:5173` → 8000，12/12 PASS）
+
+| # | URL | 操作 | 预期 | 实际 |
+| --- | --- | --- | --- | --- |
+| S1 | `/` | 匿名打开首页 | 匿名导航、无 whoami | PASS |
+| S2 | `/settings` | 匿名直接访问 | 重定向 `/login?next=/settings` | PASS |
+| S3 | `/register` | 提交注册表单 | 自动登录、显示昵称 | PASS |
+| S4 | `/` | F5 刷新 | 恢复登录态（R6） | PASS whoami=走查用户A |
+| S5 | `/settings` | 地址栏直接打开 | 恢复登录态并回填用户名（R6） | PASS |
+| S6 | `/settings` | 用错误当前密码修改密码 | 显示“当前密码不正确”且保留登录态（R5） | PASS |
+| S7 | `/settings` | 紧接着修改昵称 | 会话未被误清、保存成功（R5） | PASS 昵称已更新 |
+| S8 | `/login` | 用正确当前密码修改密码 | 成功提示、回登录页、清登录态 | PASS |
+| S9 | `/login` | 新密码登录 | 登录成功 | PASS |
+| S10a | `/` | 拦截 `/auth/me` 返回 503 后打开首页 | 不伪造匿名、不崩溃 | PASS（首页未渲染、无 whoami） |
+| S10b | `/` | 解除拦截后点导航“首页” | 下一次导航重试恢复会话 | PASS（首页渲染+whoami） |
+| S11 | `/settings` | 服务端删除全部会话后访问 | 恢复为匿名并进 `/login?next=/settings` | PASS |
+
+截图留存 `%TEMP%\oj_walk\s1..s11*.png`（11 张）。并发初始化共享与迟到响应作废为**代码核对**（`auth.ts` 的 `initPromise` 合并、`sessionSeq/csrfSeq` 序号丢弃）；CSRF 单次重试同为代码核对（`http.ts`/`auth.ts` 重取一次）。
+
+### A1R 验收结果
+
+`docs/ACCEPTANCE_CHECKLIST.md` A1R 共 34 项已逐项勾选（2026-11-06）。证据分类：**自动化实测**——`test_envcheck.py` 11 项、`test_p1_remediation.py` 16 项、既有回归 → 合计 45 passed；**浏览器实测**——上表 12 步；**代码核对**——CSRF 单次重试、并发合并/迟到作废、代理受信配置（`forwarded_allow_ips=""` + uvicorn `ProxyHeadersMiddleware` 受信/不受信双向单元验证）。
+
+### 下一步
+
+**P2 待开始**：按 `docs/AI_EXECUTION_PROMPTS.md` 第 4 节 P2 Prompt 执行题库与后台（见下节）。
+
+## 后续 P2 输入
 
 按 `docs/AI_EXECUTION_PROMPTS.md` 第 4 节 P2 Prompt 执行题库与后台：
 

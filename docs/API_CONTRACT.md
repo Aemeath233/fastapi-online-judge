@@ -593,7 +593,9 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | 方法 | 路由 | 成功 | 失败 |
 | --- | --- | --- | --- |
 | GET | `/health/live` | 200 `{"status": "ok"}` | 进程级失败（一般不返回） |
-| GET | `/health/ready` | 200 `{"status":"ok","checks":{"database":"ok","redis":"ok","queue":"ok"}}` | 503 `SERVICE_UNAVAILABLE`，`checks` 中失败项为 `"fail"`；不含连接串与凭据 |
+| GET | `/health/ready` | 200 `{"status":"ready","checks":{"database":true,"redis":true}}` | 503 `SERVICE_UNAVAILABLE`，`details.checks` 为同形布尔结果；不含连接串与凭据 |
+
+（2026-11-06 依 `P1_REMEDIATION_PLAN.md` §8 修订：修订前为 `{"status":"ok","checks":{"database":"ok","redis":"ok","queue":"ok"}}`、失败项字符串 `"fail"`；修订后对齐 P1 当前实现，`status=ready`、`checks` 为布尔值，队列运行检查在 P3 接入真实判题链路时扩展。）
 
 ---
 

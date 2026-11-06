@@ -13,7 +13,12 @@ export interface paths {
         };
         /**
          * Get Csrf
-         * @description 创建或复用预会话；同一会话内令牌稳定（多标签页共享）。
+         * @description 读取或换发 CSRF（R3 矩阵）：
+         *
+         *     - 无 Cookie / 会话不存在：新建预会话并下发 Cookie；
+         *     - 会话过期或所属用户已失效：持久化删除旧记录，新建预会话并轮换 Cookie；
+         *     - 有效会话：复用（不轮换 Cookie），同一会话内令牌稳定。
+         *     认证与写请求沿用同一有效性判定（auth_service.evaluate_session）。
          */
         get: operations["get_csrf_api_v1_auth_csrf_get"];
         put?: never;
@@ -340,6 +345,11 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** LiveResponse */
+        LiveResponse: {
+            /** Status */
+            status: string;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Username */
@@ -381,6 +391,19 @@ export interface components {
         PublicProfile: {
             user: components["schemas"]["User"];
             stats: components["schemas"]["PublicPracticeStats"];
+        };
+        /** ReadyChecks */
+        ReadyChecks: {
+            /** Database */
+            database: boolean;
+            /** Redis */
+            redis: boolean;
+        };
+        /** ReadyResponse */
+        ReadyResponse: {
+            /** Status */
+            status: string;
+            checks: components["schemas"]["ReadyChecks"];
         };
         /** RegisterRequest */
         RegisterRequest: {
@@ -861,9 +884,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["LiveResponse"];
                 };
             };
         };
@@ -883,9 +904,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ReadyResponse"];
                 };
             };
         };
@@ -905,9 +924,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["LiveResponse"];
                 };
             };
         };
@@ -927,9 +944,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ReadyResponse"];
                 };
             };
         };

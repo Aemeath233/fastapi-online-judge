@@ -30,14 +30,20 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    """限流来源取 ASGI 连接对端地址。
+
+    应用不读取 X-Forwarded-For：受信代理地址解析由服务器代理配置完成
+    （开发：uvicorn --forwarded-allow-ips 显式限定；生产：Nginx 清洗 XFF 并
+    将 uvicorn 的受信来源限定为 Nginx 地址），直连客户端自带转发头无效。
+    """
     return request.client.host if request.client else "unknown"
 
 
-def set_session_cookie(response: Response, token: str) -> None:
-    max_age = settings.session_ttl_days * 86400
+def set_session_cookie(response: Response, token: str, *, pre_session: bool = False) -> None:
+    if pre_session:
+        max_age = settings.pre_session_ttl_hours * 3600
+    else:
+        max_age = settings.session_ttl_days * 86400
     response.set_cookie(
         settings.session_cookie_name,
         token,
@@ -68,12 +74,23 @@ async def _cookie_session(db: DbSession, request: Request):
 
 @router.get("/csrf", response_model=CsrfResponse)
 async def get_csrf(request: Request, response: Response, db: DbSession) -> CsrfResponse:
-    """创建或复用预会话；同一会话内令牌稳定（多标签页共享）。"""
-    session = await _cookie_session(db, request)
-    if session is None:
-        session, token = await auth_service.create_session(db, pre_session=True)
-        await db.commit()
-        set_session_cookie(response, token)
+    """读取或换发 CSRF（R3 矩阵）：
+
+    - 无 Cookie / 会话不存在：新建预会话并下发 Cookie；
+    - 会话过期或所属用户已失效：持久化删除旧记录，新建预会话并轮换 Cookie；
+    - 有效会话：复用（不轮换 Cookie），同一会话内令牌稳定。
+    认证与写请求沿用同一有效性判定（auth_service.evaluate_session）。
+    """
+    token = request.cookies.get(settings.session_cookie_name)
+    session = await auth_service.find_session(db, token) if token else None
+    state, _ = await auth_service.evaluate_session(db, session)
+    if state == auth_service.SESSION_OK and session is not None:
+        return CsrfResponse(csrf_token=session.csrf_token, expires_at=session.expires_at)
+    if session is not None:
+        await db.delete(session)  # 过期/失效会话的持久化清理
+    session, raw = await auth_service.create_session(db, pre_session=True)
+    await db.commit()
+    set_session_cookie(response, raw, pre_session=True)
     return CsrfResponse(csrf_token=session.csrf_token, expires_at=session.expires_at)
 
 
@@ -104,8 +121,8 @@ async def login(
 ) -> UserEnvelope:
     ip = _client_ip(request)
     await enforce_rate_limit(
-        f"login:{auth_service.normalize_username(body.username)}:{ip}",
-        settings.rate_login_per_minute,
+        f"login-acct:{auth_service.normalize_username(body.username)}",
+        settings.rate_login_account_per_minute,
         60,
     )
     await enforce_rate_limit(f"login-ip:{ip}", settings.rate_login_ip_per_minute, 60)

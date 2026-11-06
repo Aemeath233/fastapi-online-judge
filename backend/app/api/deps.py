@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import urlparse
 
@@ -14,6 +13,7 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.core.security import token_digest
 from app.models.user import User, UserSession
+from app.services import auth_service
 
 settings = get_settings()
 
@@ -23,7 +23,11 @@ _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 async def resolve_session(request: Request, db: AsyncSession) -> UserSession | None:
-    """按 Cookie 解析会话，结果缓存在 request.state（供用户与 CSRF 依赖共用）。"""
+    """按 Cookie 解析会话，结果缓存在 request.state（供用户与 CSRF 依赖共用）。
+
+    有效性判定与 /auth/csrf 共用 auth_service.evaluate_session（R3 统一规则）；
+    过期或用户失效的会话在本请求内持久化删除。
+    """
     if getattr(request.state, "session_resolved", False):
         return request.state.session_row
     request.state.session_resolved = True
@@ -39,24 +43,18 @@ async def resolve_session(request: Request, db: AsyncSession) -> UserSession | N
     row = (
         await db.execute(select(UserSession).where(UserSession.token_hash == token_digest(token)))
     ).scalar_one_or_none()
-    if row is None:
-        request.state.session_error = "expired"
-        return None
-    if row.expires_at <= datetime.now(UTC):
+    state, user = await auth_service.evaluate_session(db, row)
+    if state == auth_service.SESSION_OK and row is not None:
+        request.state.session_row = row
+        request.state.session_user = user
+        return row
+    if row is not None:
         await db.delete(row)
         await db.flush()
+    if token:
+        # Cookie 指向不存在/过期/已失效的会话 -> SESSION_EXPIRED
         request.state.session_error = "expired"
-        return None
-    request.state.session_row = row
-    if row.user_id is not None:
-        user = await db.get(User, row.user_id)
-        if user is None or user.status == "disabled":
-            # 禁用账号的会话应已被撤销；此处兜底视为失效
-            request.state.session_error = "expired"
-            request.state.session_row = None
-            return None
-        request.state.session_user = user
-    return row
+    return None
 
 
 async def get_optional_user(request: Request, db: DbSession) -> User | None:
@@ -88,6 +86,14 @@ async def get_admin_user(
 
 
 AdminUser = Annotated[User, Depends(get_admin_user)]
+
+
+async def admin_write_guard(
+    request: Request, db: DbSession, _admin: Annotated[User, Depends(get_admin_user)]
+) -> None:
+    """管理路由守卫（§1.8 / A1R）：先管理员资格（非管理员含匿名一律 404），
+    具备资格后继续强制 Origin 与 CSRF 校验（顺序不可颠倒）。"""
+    await csrf_protect(request, db)
 
 
 def _request_origin(request: Request) -> str | None:

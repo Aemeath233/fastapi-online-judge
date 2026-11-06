@@ -20,9 +20,12 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-  if (!to.meta.requiresAuth) return true
   const store = useAuthStore()
-  await store.loadMe()
+  // 首次导航恢复会话（R6）：并发导航共享同一恢复过程，网络错误重试于下一次导航
+  if (store.sessionStatus === 'uninitialized' || store.sessionStatus === 'loading') {
+    await store.initSession()
+  }
+  if (!to.meta.requiresAuth) return true
   if (!store.isAuthenticated) {
     return { name: 'login', query: { next: to.fullPath } }
   }

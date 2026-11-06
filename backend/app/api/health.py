@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 from fastapi import Response
 from sqlalchemy import text
 
@@ -13,28 +15,46 @@ from app.core.redis_client import get_redis
 logger = get_logger("app.health")
 
 
-async def live() -> dict[str, str]:
+class LiveResponse(TypedDict):
+    status: str  # 固定 "ok"
+
+
+class ReadyChecks(TypedDict):
+    database: bool
+    redis: bool
+
+
+class ReadyResponse(TypedDict):
+    status: str  # 固定 "ready"
+    checks: ReadyChecks
+
+
+async def live() -> LiveResponse:
     return {"status": "ok"}
 
 
-async def ready(response: Response, db: DbSession) -> dict[str, object]:
-    checks: dict[str, bool] = {}
+async def ready(response: Response, db: DbSession) -> ReadyResponse:
     try:
         await db.run_sync(lambda session: session.execute(text("SELECT 1")))
-        checks["database"] = True
+        database = True
     except Exception as exc:
         logger.warning("ready_database_failed", error=str(exc))
-        checks["database"] = False
+        database = False
     try:
         await get_redis().ping()
-        checks["redis"] = True
+        redis = True
     except Exception as exc:
         logger.warning("ready_redis_failed", error=str(exc))
-        checks["redis"] = False
+        redis = False
 
-    if not all(checks.values()):
-        raise AppError("SERVICE_UNAVAILABLE", "依赖未就绪", 503, details={"checks": checks})
-    return {"status": "ready", "checks": checks}
+    if not (database and redis):
+        raise AppError(
+            "SERVICE_UNAVAILABLE",
+            "依赖未就绪",
+            503,
+            details={"checks": {"database": database, "redis": redis}},
+        )
+    return {"status": "ready", "checks": {"database": database, "redis": redis}}
 
 
 def build_router():

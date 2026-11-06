@@ -37,6 +37,10 @@ def main(argv: list[str] | None = None) -> None:
         port=args.port,
         log_level=args.log_level,
         loop="none",  # Windows 下走 policy（SelectorEventLoop），绕开 Proactor 强制
+        # 受信代理显式限定：开发环境不信任任何 X-Forwarded-For，
+        # 限流来源固定为连接对端（契约 §15.2 / R4）；生产由 Nginx 清洗 XFF
+        # 并将此值设置为 Nginx 的地址。
+        forwarded_allow_ips="",
     )
 
 

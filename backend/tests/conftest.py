@@ -1,19 +1,26 @@
-"""测试夹具：真实 PostgreSQL（oj_test）+ 真实 Redis（db 9），无替身。"""
+"""测试夹具：专用测试实例（deploy/compose.test.yml，15432/16379），无替身。
+
+R1 隔离：导入 app、建库、迁移、TRUNCATE、FLUSHDB 之前先校验 TEST_* 目标；
+违规立即失败，拒绝不会触及任何连接或清理。
+"""
 
 from __future__ import annotations
 
 import os
 import sys
 
-# 必须在导入 app 之前设置（Settings 在首次实例化时读取）
-os.environ.setdefault("APP_ENV", "test")
-os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://oj:oj@localhost:5432/oj_test")
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379/9")
-os.environ.setdefault("CELERY_BROKER_URL", "redis://localhost:6379/9")
-os.environ.setdefault("CELERY_RESULT_BACKEND", "redis://localhost:6379/9")
-os.environ.setdefault(
-    "ALLOWED_ORIGINS", "http://testserver,http://localhost:5173,http://localhost:8000"
-)
+from tests.envcheck import TestEnvError, prepare_test_env
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TEST_DB_NAME = "oj_test"
+ORIGIN = "http://testserver"
+
+# 必须在导入 app 之前：校验 + 显式覆盖（进程内业务 DATABASE_URL/REDIS_URL 被替换）
+try:
+    _test_overlay = prepare_test_env(os.environ, os.path.join(BACKEND_DIR, ".env.test"))
+except TestEnvError as exc:
+    raise SystemExit(f"测试环境配置无效（尚未执行任何连接或清理）：{exc}") from exc
+os.environ.update(_test_overlay)
 
 import asyncio  # noqa: E402
 
@@ -28,17 +35,24 @@ from sqlalchemy import text  # noqa: E402
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
-BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEST_DB_NAME = "oj_test"
-ORIGIN = "http://testserver"
-
 
 @pytest.fixture(scope="session", autouse=True)
 def test_database():
-    """创建 oj_test 数据库并执行真实 Alembic 迁移。"""
-    admin_url = "postgresql+psycopg://oj:oj@localhost:5432/postgres"
+    """在专用测试库上执行真实 Alembic 迁移；管理连接由 TEST_DATABASE_URL 派生。"""
     import sqlalchemy as sa
 
+    # 二次断言：fixture 运行时环境仍指向测试目标
+    # （DATABASE_URL 等已被覆盖为测试值，复检时按“未提供业务环境变量”处理）
+    _check_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("DATABASE_URL", "REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND")
+    }
+    overlay = prepare_test_env(_check_env, os.path.join(BACKEND_DIR, ".env.test"))
+    assert os.environ["DATABASE_URL"] == overlay["DATABASE_URL"]
+
+    test_url = sa.make_url(os.environ["TEST_DATABASE_URL"])
+    admin_url = test_url.set(database="postgres")
     with sa.create_engine(admin_url).connect() as conn:
         conn = conn.execution_options(isolation_level="AUTOCOMMIT")
         exists = conn.execute(

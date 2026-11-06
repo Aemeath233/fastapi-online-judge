@@ -11,7 +11,7 @@ from app.api import admin as admin_routes
 from app.api import auth as auth_routes
 from app.api import health as health_routes
 from app.api import users as users_routes
-from app.api.deps import csrf_protect
+from app.api.deps import admin_write_guard, csrf_protect
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
@@ -63,7 +63,10 @@ def create_app() -> FastAPI:
     # API 路由统一挂 CSRF/Origin 校验（安全方法在依赖内直接放行）
     app.include_router(auth_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
     app.include_router(users_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
-    app.include_router(admin_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
+    # 管理路由：先管理员资格（非管理员一律 404），再 Origin/CSRF（§1.8 / A1R）
+    app.include_router(
+        admin_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
+    )
     health_router = health_routes.build_router()
     app.include_router(health_router, prefix="/api/v1")
     # 根路径别名，便于探活（[可逆] §15.2）

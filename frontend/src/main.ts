@@ -15,11 +15,14 @@ app.use(pinia)
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 
-// 401：清空登录态（是否跳转由路由守卫与页面处理）
-setUnauthorizedHandler(() => {
-  const store = useAuthStore(pinia)
-  store.user = null
-  store.csrfToken = null
+// 401：仅“会话失效”错误码清空登录态（R5）——凭据错误等其它 401 不影响登录态
+setUnauthorizedHandler((error) => {
+  if (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED') {
+    const store = useAuthStore(pinia)
+    store.user = null
+    store.csrfToken = null
+    store.sessionStatus = 'anonymous'
+  }
 })
 
 app.mount('#app')

@@ -2,6 +2,8 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
+2026-11-06 P1 审阅后的当前入口为 `P1_REMEDIATION_PLAN.md` 第 8 节。先完成 R1–R6 和 A1R 修订验收，再进入第 4 节 P2。
+
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
 ## 1. 总控 Prompt
@@ -117,6 +119,8 @@
 ```
 
 ## 4. P2 题库、数据包和管理后台 Prompt
+
+前置条件为 P1 账号基线和 `P1_REMEDIATION_PLAN.md` 的 A1R 修订验收通过。
 
 ```text
 执行 P2。在已完成的账号系统上实现题库与题目管理闭环。
@@ -328,3 +332,13 @@
 6. 使用独立验收 Prompt 复查，修复问题后重复对应清单。
 
 更换执行 AI 时同时交接源码、锁文件、迁移、API_CONTRACT、IMPLEMENTATION_STATUS 与实际运行记录。秘密通过部署渠道交接，文档和 Prompt 使用变量名。
+
+## 13. P1 审阅后修订入口
+
+发送以下短指令即可进入本轮任务。详细执行 Prompt 和逐项实现要求见 `P1_REMEDIATION_PLAN.md`。
+
+```text
+请读取 docs/P1_REMEDIATION_PLAN.md，执行第 8 节的完整 Prompt。
+先完成 R1 测试环境隔离，再依次修复 R2–R6，按 ACCEPTANCE_CHECKLIST 的 A1R 验收。
+完成后提交 P1 修订结果、实际验证记录和可回退提交号，将 P2 标记为待开始。
+```

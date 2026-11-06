@@ -1,4 +1,4 @@
-/** 认证状态：CSRF 获取/重取、登录注册退出、当前用户与管理员判定。 */
+/** 认证状态：CSRF 获取/重取、登录注册退出、会话恢复（R5/R6）。 */
 
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
@@ -7,20 +7,38 @@ import * as authApi from '@/api/auth'
 import type { MeResponse, User } from '@/api/auth'
 import { ApiError, apiFetch } from '@/api/http'
 
+/** 会话状态机（R6）：uninitialized -> loading -> authenticated | anonymous */
+export type SessionStatus = 'uninitialized' | 'loading' | 'authenticated' | 'anonymous'
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const csrfToken = ref<string | null>(null)
-  const meLoaded = ref(false)
+  const sessionStatus = ref<SessionStatus>('uninitialized')
 
   const isAuthenticated = computed(() => user.value !== null)
   const isAdmin = computed(() => user.value?.role === 'admin')
 
+  // 会话恢复序号：登录/注册/退出/改密后递增，作废仍在途的恢复响应（R6 迟到响应）
+  let sessionSeq = 0
+  let initPromise: Promise<void> | null = null
+  // CSRF 获取合并与作废：并发调用共享同一请求；轮换后在途响应不得回填旧令牌
+  let csrfPromise: Promise<string> | null = null
+  let csrfSeq = 0
+
   async function ensureCsrf(force = false): Promise<string> {
-    if (!csrfToken.value || force) {
-      const resp = await authApi.getCsrf()
-      csrfToken.value = resp.csrf_token
-    }
-    return csrfToken.value
+    if (csrfToken.value && !force) return csrfToken.value
+    if (csrfPromise) return csrfPromise
+    const mySeq = ++csrfSeq
+    csrfPromise = authApi
+      .getCsrf()
+      .then((resp) => {
+        if (mySeq === csrfSeq) csrfToken.value = resp.csrf_token
+        return resp.csrf_token
+      })
+      .finally(() => {
+        csrfPromise = null
+      })
+    return csrfPromise
   }
 
   /** 携带 CSRF 的写请求；令牌失效时自动重取并重试一次。 */
@@ -37,30 +55,64 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function loadMe(force = false): Promise<void> {
-    if (meLoaded.value && !force) return
-    try {
-      const resp = await authApi.getMe()
-      user.value = resp.user
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        user.value = null
-      } else {
-        throw error
+  /** 会话变化：作废在途恢复与 CSRF 响应（登录/注册/退出/改密后调用）。 */
+  function invalidateSession(): void {
+    sessionSeq += 1
+    csrfSeq += 1
+    initPromise = null
+    csrfPromise = null
+    csrfToken.value = null
+  }
+
+  /**
+   * 首次导航恢复会话（R6）：并发导航共享同一 Promise；304/401 与网络错误区分——
+   * 仅 AUTH_REQUIRED/SESSION_EXPIRED 才判定匿名，网络失败保持未初始化并抛出，
+   * 不伪造登录失效。在途结果过期（seq 不匹配）时直接丢弃。
+   */
+  async function initSession(): Promise<void> {
+    if (sessionStatus.value === 'authenticated') return
+    if (initPromise) return initPromise
+    const mySeq = ++sessionSeq
+    sessionStatus.value = 'loading'
+    initPromise = (async () => {
+      try {
+        await ensureCsrf()
+      } catch {
+        if (mySeq === sessionSeq) sessionStatus.value = 'uninitialized'
+        return // 网络失败：不改变登录态，留待下一次导航重试
       }
-    } finally {
-      meLoaded.value = true
-    }
+      try {
+        const resp = await authApi.getMe()
+        if (mySeq !== sessionSeq) return // 期间已发生会话变化，丢弃迟到响应
+        user.value = resp.user
+        sessionStatus.value = 'authenticated'
+      } catch (error) {
+        if (mySeq !== sessionSeq) return
+        if (
+          error instanceof ApiError &&
+          (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
+        ) {
+          user.value = null
+          sessionStatus.value = 'anonymous'
+        } else {
+          // 网络/服务端错误：不伪造匿名态；抛出让导航中止而非跳登录
+          sessionStatus.value = 'uninitialized'
+          throw error
+        }
+      } finally {
+        if (mySeq === sessionSeq) initPromise = null
+      }
+    })()
+    return initPromise
   }
 
   async function login(username: string, password: string): Promise<User> {
     const resp = await write((csrf) =>
       apiFetch<{ user: User }>('/auth/login', { method: 'POST', body: { username, password }, csrf }),
     )
+    invalidateSession() // 登录轮换会话：作废在途恢复/CSRF 响应
     user.value = resp.user
-    // 登录轮换会话：令牌已变化，强制重新获取
-    csrfToken.value = null
-    meLoaded.value = true
+    sessionStatus.value = 'authenticated'
     return resp.user
   }
 
@@ -69,17 +121,17 @@ export const useAuthStore = defineStore('auth', () => {
     const resp = await write((csrf) =>
       apiFetch<{ user: User }>('/auth/register', { method: 'POST', body, csrf }),
     )
+    invalidateSession()
     user.value = resp.user
-    csrfToken.value = null
-    meLoaded.value = true
+    sessionStatus.value = 'authenticated'
     return resp.user
   }
 
   async function logout(): Promise<void> {
     await write((csrf) => apiFetch<void>('/auth/logout', { method: 'POST', csrf }))
+    invalidateSession()
     user.value = null
-    csrfToken.value = null
-    meLoaded.value = false
+    sessionStatus.value = 'anonymous'
   }
 
   async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
@@ -91,9 +143,9 @@ export const useAuthStore = defineStore('auth', () => {
       }),
     )
     // 服务端撤销全部会话
+    invalidateSession()
     user.value = null
-    csrfToken.value = null
-    meLoaded.value = false
+    sessionStatus.value = 'anonymous'
   }
 
   async function updateNickname(nickname: string): Promise<MeResponse> {
@@ -107,10 +159,11 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     user,
     csrfToken,
+    sessionStatus,
     isAuthenticated,
     isAdmin,
     ensureCsrf,
-    loadMe,
+    initSession,
     login,
     register,
     logout,

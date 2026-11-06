@@ -25,7 +25,10 @@ async def test_health_live_and_ready(client: httpx.AsyncClient):
     assert r.status_code == 200 and r.json() == {"status": "ok"}
     r = await client.get("/api/v1/health/ready")
     assert r.status_code == 200, r.text
-    assert r.json()["checks"] == {"database": True, "redis": True}
+    # 契约 §9（2026-11-06 修订）：status=ready，checks 为布尔值
+    body = r.json()
+    assert body["status"] == "ready"
+    assert body["checks"] == {"database": True, "redis": True}
     # 根路径别名
     assert (await client.get("/health/live")).status_code == 200
     assert (await client.get("/health/ready")).status_code == 200

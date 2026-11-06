@@ -1,0 +1,34 @@
+# 测试依赖（独立 Compose project：fastapi-oj-test，独立卷，仅绑定 loopback）
+# 启动： wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -p fastapi-oj-test -f compose.test.yml up -d'
+# 清理： wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -p fastapi-oj-test -f compose.test.yml down -v'
+#        （卷 pgdata_test 归属 fastapi-oj-test project，清理前用 docker volume ls 确认归属）
+# 与 compose.dev.yml（project=deploy，端口 5432/6379）完全隔离：测试端口 15432/16379。
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: oj
+      POSTGRES_PASSWORD: oj
+      POSTGRES_DB: oj_test
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - pgdata_test:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oj -d oj_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata_test:

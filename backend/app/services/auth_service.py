@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -89,6 +89,31 @@ async def find_session(db: AsyncSession, token: str) -> UserSession | None:
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+# 会话有效性状态（读取 CSRF、认证与写请求共用同一判定）
+SESSION_OK = "ok"
+SESSION_MISSING = "missing"
+SESSION_EXPIRED = "expired"
+SESSION_INVALID_USER = "invalid_user"
+
+
+async def evaluate_session(db: AsyncSession, row: UserSession | None) -> tuple[str, User | None]:
+    """统一的会话有效性判定：不存在 / 过期 / 用户失效 / 有效。
+
+    返回 (状态, 正式会话对应的活跃用户或 None)。不修改数据库。
+    """
+    if row is None:
+        return SESSION_MISSING, None
+    if row.expires_at <= _utcnow():
+        return SESSION_EXPIRED, None
+    if row.user_id is not None:
+        user = await db.get(User, row.user_id)
+        if user is None or user.status == "disabled":
+            # 禁用账号的会话应已被撤销；此处兜底视为失效
+            return SESSION_INVALID_USER, None
+        return SESSION_OK, user
+    return SESSION_OK, None
+
+
 async def delete_session(db: AsyncSession, session: UserSession) -> None:
     await db.delete(session)
     await db.flush()
@@ -141,9 +166,21 @@ async def issue_reset_token(
 
 
 async def complete_reset(db: AsyncSession, *, token: str, new_password: str) -> User:
-    stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_digest(token))
+    """原子消费重置凭据（R2）：锁行 → 用数据库时间重新校验 → 同事务写入。
+
+    锁顺序：password_reset_tokens → users → user_sessions（本仓库唯一消费点，
+    全部按此顺序获取锁，并发下不会与其它路径交叉死锁）。
+    受影响行或更新异常由调用方事务回滚，不会产生部分状态。
+    """
+    stmt = (
+        select(PasswordResetToken)
+        .where(PasswordResetToken.token_hash == token_digest(token))
+        .with_for_update()
+    )
     row = (await db.execute(stmt)).scalar_one_or_none()
-    if row is None or row.used_at is not None or row.expires_at <= _utcnow():
+    # 锁定后再取数据库当前时间：锁等待时长纳入过期判断
+    db_now = (await db.execute(select(func.now()))).scalar_one()
+    if row is None or row.used_at is not None or row.expires_at <= db_now:
         raise AppError(
             "VALIDATION_ERROR",
             "重置凭据无效或已过期",
@@ -158,7 +195,7 @@ async def complete_reset(db: AsyncSession, *, token: str, new_password: str) -> 
             422,
             details={"fields": [{"field": "body.token", "message": "无效或已过期"}]},
         )
-    row.used_at = _utcnow()
+    row.used_at = db_now
     await set_password(db, user, new_password)
     await revoke_all_sessions(db, user.id)
     return user
