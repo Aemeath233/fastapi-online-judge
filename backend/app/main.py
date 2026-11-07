@@ -13,6 +13,7 @@ from app.api import admin_problems as admin_problem_routes
 from app.api import auth as auth_routes
 from app.api import health as health_routes
 from app.api import problems as problem_routes
+from app.api import rankings as ranking_routes
 from app.api import submissions as submission_routes
 from app.api import users as users_routes
 from app.api.deps import admin_write_guard, csrf_protect
@@ -73,6 +74,10 @@ def create_app() -> FastAPI:
     )
     app.include_router(
         problem_routes.problems_router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
+    )
+    # 练习排行榜（P4）
+    app.include_router(
+        ranking_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
     )
     # 提交与评测读取（P3）
     app.include_router(

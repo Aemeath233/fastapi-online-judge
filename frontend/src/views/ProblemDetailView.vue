@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
 import { renderMarkdown } from '@/api/markdown'
@@ -11,17 +11,61 @@ import {
   getProblem,
   type ProblemDetail,
 } from '@/api/problems'
+import { createSubmission } from '@/api/submissions'
+import { getLanguages, type Language } from '@/api/users'
+import CodeEditor from '@/components/CodeEditor.vue'
+import {
+  LANGUAGE_TEMPLATES,
+  clearDraft,
+  loadDraft,
+  loadPreferredLanguage,
+  saveDraft,
+  savePreferredLanguage,
+} from '@/composables/drafts'
+import { IdempotentSubmitter, submitWithRetry } from '@/composables/submission'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const store = useAuthStore()
+
 const loading = ref(false)
 const errorMessage = ref('')
 const notFound = ref(false)
 const problem = ref<ProblemDetail | null>(null)
+const languages = ref<Language[]>([])
+const language = ref('cpp17')
+const source = ref('')
+const submitting = ref(false)
+const submitError = ref('')
+const draftHint = ref('')
+
+const submitter = new IdempotentSubmitter()
+let saveTimer: ReturnType<typeof setTimeout> | null = null
 
 const statementHtml = computed(() => renderMarkdown(problem.value?.statement_md))
 const inputSpecHtml = computed(() => renderMarkdown(problem.value?.input_spec_md))
 const outputSpecHtml = computed(() => renderMarkdown(problem.value?.output_spec_md))
 const hintHtml = computed(() => renderMarkdown(problem.value?.hint_md))
+
+const availableLanguages = computed(() => {
+  const allowed = problem.value?.allowed_languages ?? []
+  return allowed.map((key) => {
+    const found = languages.value.find((item) => item.language_key === key)
+    return {
+      key,
+      label: found?.display_name ?? LANGUAGE_LABELS[key] ?? key,
+      environment: found?.environment_version ?? '',
+    }
+  })
+})
+
+const draftKey = computed(() => ({
+  userId: store.user?.id ?? null,
+  problemId: problem.value?.slug ?? '',
+  language: language.value,
+  context: 'practice',
+}))
 
 function limitRows(p: ProblemDetail) {
   return [
@@ -41,13 +85,59 @@ async function copy(text: string, label: string) {
   }
 }
 
-async function load(slug: string) {
+function loadSource(): void {
+  if (!problem.value) return
+  const draft = loadDraft(draftKey.value)
+  source.value = draft ?? LANGUAGE_TEMPLATES[language.value] ?? ''
+  draftHint.value = draft ? '已恢复本地草稿' : ''
+  submitter.reset()
+}
+
+function scheduleSave(): void {
+  if (saveTimer !== null) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveTimer = null
+    saveDraft(draftKey.value, source.value)
+    draftHint.value = '草稿已自动保存到本机'
+  }, 400)
+}
+
+function flushDraft(): void {
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  if (problem.value) saveDraft(draftKey.value, source.value)
+}
+
+function clearLocalDraft(): void {
+  clearDraft(draftKey.value)
+  source.value = LANGUAGE_TEMPLATES[language.value] ?? ''
+  draftHint.value = '草稿已清空'
+  submitter.reset()
+}
+
+function onLanguageChange(value: string): void {
+  savePreferredLanguage(store.user?.id ?? null, value)
+  language.value = value
+  loadSource()
+}
+
+async function load(slug: string): Promise<void> {
+  if (problem.value) flushDraft()
   loading.value = true
   errorMessage.value = ''
   notFound.value = false
   problem.value = null
   try {
-    problem.value = await getProblem(slug)
+    const detail = await getProblem(slug)
+    const langs = await getLanguages().catch(() => ({ items: [] as Language[] }))
+    problem.value = detail
+    languages.value = langs.items
+    const allowed = detail.allowed_languages
+    const preferred = loadPreferredLanguage(store.user?.id ?? null)
+    language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? 'cpp17'
+    loadSource()
   } catch (error) {
     if (error instanceof ApiError && error.code === 'PROBLEM_NOT_PUBLISHED') {
       notFound.value = true
@@ -59,6 +149,46 @@ async function load(slug: string) {
   }
 }
 
+async function onSubmit(): Promise<void> {
+  if (!problem.value) return
+  if (source.value.trim() === '') {
+    submitError.value = '源码不能为空'
+    return
+  }
+  if (!store.isAuthenticated) {
+    await router.push({ name: 'login', query: { next: route.fullPath } })
+    return
+  }
+  submitting.value = true
+  submitError.value = ''
+  const payload = {
+    problem_id: problem.value.id,
+    language_key: language.value,
+    source_code: source.value,
+  }
+  try {
+    flushDraft()
+    const accepted = await store.write((csrf) =>
+      submitWithRetry(submitter, payload, (body, key) =>
+        createSubmission(body, key, csrf),
+      ),
+    )
+    ElMessage.success('提交已受理')
+    await router.push({ name: 'submission-detail', params: { id: accepted.submission_id } })
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
+    ) {
+      await router.push({ name: 'login', query: { next: route.fullPath } })
+      return
+    }
+    submitError.value = error instanceof ApiError ? error.message : '网络错误，提交未受理'
+  } finally {
+    submitting.value = false
+  }
+}
+
 watch(
   () => route.params.slug,
   (slug) => {
@@ -66,6 +196,21 @@ watch(
   },
   { immediate: true },
 )
+
+watch(
+  () => store.user?.id,
+  () => {
+    if (problem.value) loadSource()
+  },
+)
+
+watch(source, () => {
+  scheduleSave()
+})
+
+onBeforeUnmount(() => {
+  flushDraft()
+})
 </script>
 
 <template>
@@ -91,88 +236,142 @@ watch(
       <el-button size="small" @click="load(String(route.params.slug))">重试</el-button>
     </el-alert>
 
-    <article v-else-if="problem">
-      <header class="head">
-        <h2>{{ problem.title }}</h2>
-        <div class="meta">
-          <el-tag
-            size="small"
-            :type="problem.difficulty === 'easy' ? 'success' : problem.difficulty === 'hard' ? 'danger' : 'warning'"
-          >
-            {{ DIFFICULTY_LABELS[problem.difficulty] }}
-          </el-tag>
-          <el-tag v-for="tag in problem.tags" :key="tag.id" size="small" type="info">
-            {{ tag.name }}
-          </el-tag>
-        </div>
-        <p class="limits">
-          <span v-for="row in limitRows(problem)" :key="row.label" class="limit">
-            {{ row.label }}：{{ row.value }}
-          </span>
-        </p>
-        <p class="languages">
-          支持语言：
-          <el-tag
-            v-for="lang in problem.allowed_languages"
-            :key="lang"
-            size="small"
-            effect="plain"
-          >
-            {{ LANGUAGE_LABELS[lang] ?? lang }}
-          </el-tag>
-        </p>
-      </header>
-
-      <section class="block">
-        <h3>题目描述</h3>
-        <div class="markdown" v-html="statementHtml" />
-      </section>
-      <section class="block">
-        <h3>输入格式</h3>
-        <div class="markdown" v-html="inputSpecHtml" />
-      </section>
-      <section class="block">
-        <h3>输出格式</h3>
-        <div class="markdown" v-html="outputSpecHtml" />
-      </section>
-
-      <section v-if="problem.samples.length" class="block">
-        <h3>样例</h3>
-        <el-card v-for="sample in problem.samples" :key="sample.ordinal" class="sample" shadow="never">
-          <div class="sample-head">
-            <strong>样例 {{ sample.ordinal }}</strong>
-            <div class="sample-actions">
-              <el-button size="small" @click="copy(sample.input, '输入')">复制输入</el-button>
-              <el-button size="small" @click="copy(sample.output, '输出')">复制输出</el-button>
-            </div>
+    <div v-else-if="problem" class="layout">
+      <article class="statement">
+        <header class="head">
+          <h2>{{ problem.title }}</h2>
+          <div class="meta">
+            <el-tag
+              size="small"
+              :type="problem.difficulty === 'easy' ? 'success' : problem.difficulty === 'hard' ? 'danger' : 'warning'"
+            >
+              {{ DIFFICULTY_LABELS[problem.difficulty] }}
+            </el-tag>
+            <el-tag v-for="tag in problem.tags" :key="tag.id" size="small" type="info">
+              {{ tag.name }}
+            </el-tag>
           </div>
-          <div class="sample-body">
-            <div>
-              <p class="caption">输入</p>
-              <pre>{{ sample.input }}</pre>
-            </div>
-            <div>
-              <p class="caption">输出</p>
-              <pre>{{ sample.output }}</pre>
-            </div>
-          </div>
-          <p v-if="sample.explanation" class="explanation">
-            说明：{{ sample.explanation }}
+          <p class="limits">
+            <span v-for="row in limitRows(problem)" :key="row.label" class="limit">
+              {{ row.label }}：{{ row.value }}
+            </span>
           </p>
-        </el-card>
-      </section>
+          <p class="languages">
+            支持语言：
+            <el-tag
+              v-for="lang in problem.allowed_languages"
+              :key="lang"
+              size="small"
+              effect="plain"
+            >
+              {{ LANGUAGE_LABELS[lang] ?? lang }}
+            </el-tag>
+          </p>
+        </header>
 
-      <section v-if="problem.hint_md" class="block">
-        <h3>提示</h3>
-        <div class="markdown" v-html="hintHtml" />
-      </section>
-    </article>
+        <section class="block">
+          <h3>题目描述</h3>
+          <div class="markdown" v-html="statementHtml" />
+        </section>
+        <section class="block">
+          <h3>输入格式</h3>
+          <div class="markdown" v-html="inputSpecHtml" />
+        </section>
+        <section class="block">
+          <h3>输出格式</h3>
+          <div class="markdown" v-html="outputSpecHtml" />
+        </section>
+
+        <section v-if="problem.samples.length" class="block">
+          <h3>样例</h3>
+          <el-card
+            v-for="sample in problem.samples"
+            :key="sample.ordinal"
+            class="sample"
+            shadow="never"
+          >
+            <div class="sample-head">
+              <strong>样例 {{ sample.ordinal }}</strong>
+              <div class="sample-actions">
+                <el-button size="small" @click="copy(sample.input, '输入')">复制输入</el-button>
+                <el-button size="small" @click="copy(sample.output, '输出')">复制输出</el-button>
+              </div>
+            </div>
+            <div class="sample-body">
+              <div>
+                <p class="caption">输入</p>
+                <pre>{{ sample.input }}</pre>
+              </div>
+              <div>
+                <p class="caption">输出</p>
+                <pre>{{ sample.output }}</pre>
+              </div>
+            </div>
+            <p v-if="sample.explanation" class="explanation">说明：{{ sample.explanation }}</p>
+          </el-card>
+        </section>
+
+        <section v-if="problem.hint_md" class="block">
+          <h3>提示</h3>
+          <div class="markdown" v-html="hintHtml" />
+        </section>
+      </article>
+
+      <aside class="editor-panel">
+        <div class="editor-head">
+          <h3>代码</h3>
+          <el-select
+            :model-value="language"
+            size="small"
+            class="lang-select"
+            @update:model-value="onLanguageChange"
+          >
+            <el-option
+              v-for="item in availableLanguages"
+              :key="item.key"
+              :label="item.label"
+              :value="item.key"
+            />
+          </el-select>
+        </div>
+        <p v-if="availableLanguages.length > 1" class="env-hint">
+          {{ availableLanguages.find((item) => item.key === language)?.environment }}
+        </p>
+        <CodeEditor v-model="source" :language="language" :height="460" />
+        <p class="draft-hint">{{ draftHint }}</p>
+        <div class="editor-actions">
+          <el-button size="small" :disabled="submitting" @click="clearLocalDraft">
+            清空草稿
+          </el-button>
+          <el-button type="primary" :loading="submitting" @click="onSubmit">提交</el-button>
+        </div>
+        <p v-if="!store.isAuthenticated" class="login-hint">
+          <router-link :to="{ name: 'login', query: { next: route.fullPath } }">
+            登录后提交
+          </router-link>
+        </p>
+        <el-alert
+          v-if="submitError"
+          type="error"
+          :closable="false"
+          :title="submitError"
+          class="submit-error"
+        />
+      </aside>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .detail {
   min-height: 240px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 20px;
+  align-items: start;
 }
 
 .head h2 {
@@ -268,5 +467,68 @@ watch(
 
 .state {
   margin-bottom: 12px;
+}
+
+.editor-panel {
+  position: sticky;
+  top: 72px;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.editor-head h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.lang-select {
+  width: 140px;
+}
+
+.env-hint,
+.draft-hint {
+  margin: 6px 0;
+  font-size: 12px;
+  color: #86909c;
+  min-height: 16px;
+}
+
+.editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.login-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.submit-error {
+  margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .editor-panel {
+    position: static;
+  }
+
+  .sample-body {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -53,6 +53,7 @@ from app.models import (
     TestCase,
     TestSuite,
 )
+from app.services import rankings
 from app.storage import read_test_file
 
 logger = get_logger("app.judge.worker")
@@ -643,7 +644,11 @@ async def execute_run(run_id: int) -> str:
     heartbeat = asyncio.create_task(_heartbeat_loop(run_id, token, stop, lost))
     started = time.monotonic()
     try:
-        return await _execute_attempt(run_id, token, lost, started)
+        outcome = await _execute_attempt(run_id, token, lost, started)
+        if outcome == "published":
+            # 统计口径依赖 effective_run_id；发布提交后使榜单缓存失效（失败不影响结果）
+            await rankings.invalidate_practice_cache()
+        return outcome
     except InfrastructureError as exc:
         if lost.is_set():
             return "lost"

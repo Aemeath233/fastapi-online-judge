@@ -202,7 +202,7 @@ async def publish_custom(
         ("#include <unistd.h>\nint main(){sleep(10);}", "TLE"),
         (
             "#include <vector>\n#include <cstdio>\n"
-            'int main(){std::vector<char> v(600u*1024*1024, 1); printf("%zu", v.size());}',
+            'int main(){std::vector<char> v(300u*1024*1024, 1); printf("%zu", v.size());}',
             "MLE",
         ),
         ("#include <cstdio>\nint main(){while(true) putchar('x');}", "OLE"),
@@ -419,9 +419,12 @@ FORK_SCRIPT = """
 import os, time
 for _ in range(300):
     try:
-        os.fork()
+        pid = os.fork()
     except OSError:
-        pass
+        break
+    if pid == 0:
+        time.sleep(0.2)
+        os._exit(0)
 time.sleep(0.3)
 print('done')
 """

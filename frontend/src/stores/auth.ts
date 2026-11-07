@@ -167,6 +167,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     isAdmin,
     ensureCsrf,
+    write,
     initSession,
     login,
     register,

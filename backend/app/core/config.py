@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     submit_rate_per_minute: int = 30
     submit_min_interval_ms: int = 2000
     submit_pending_limit: int = 5
+    rankings_cache_seconds: int = 15
 
     # Dispatcher / 恢复扫描周期（API_CONTRACT §12.5）
     dispatcher_poll_seconds: float = 1.0

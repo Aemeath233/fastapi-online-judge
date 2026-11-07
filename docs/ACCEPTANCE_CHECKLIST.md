@@ -293,19 +293,21 @@
 
 ## A5 刷题体验与练习榜
 
-- [ ] Monaco、语言切换、草稿隔离、样例复制和提交按钮可用。
-- [ ] 网络超时重试复用幂等键，成功受理后展示真实提交。
-- [ ] 页面离开、隐藏、终态和登录失效时轮询正确收敛。
-- [ ] 自己的源码与编译日志可读，他人访问权限正确。
-- [ ] 公开提交摘要字段无内部错误、存储路径和隐藏输出。
-- [ ] 同一道公开练习题反复 AC，去重通过数保持 1。
-- [ ] 多个有效 AC 中一个被重判为 WA，其余仍能贡献通过。
-- [ ] 所有 AC 变为非 AC 后，通过题数回退。
-- [ ] 题目公开状态、归档和账号资格变化反映到练习榜。
-- [ ] 练习榜排序、同分竞赛排名、零通过排序准确。
-- [ ] 比赛提交采用独立统计口径，练习榜遵循 practice 过滤。
-- [ ] 清空 Redis 缓存后，从 PostgreSQL 重建相同统计。
-- [ ] 手机可阅读题面、查看结果和排名，桌面编辑器操作正常。
+验收日期 2026-11-07。证据：后端 **229 passed / 26 skipped**、真实沙箱 **25 passed**、前端 **22 passed** 与构建通过；浏览器真实闭环 1 次 AC 全流程（6 张截图，含手机视口）。
+
+- [x] Monaco、语言切换、草稿隔离、样例复制和提交按钮可用。（`CodeEditor.vue` + `/languages`；`drafts.spec.ts` 验证用户/题目/语言/上下文 5 种键互不覆盖；浏览器选择 A+B、编辑、提交成功）
+- [x] 网络超时重试复用幂等键，成功受理后展示真实提交。（`submission.spec.ts`：网络失败两次发送同一键、业务错误不重试、内容变化换新键；受理后跳转 `/submissions/{id}` 并轮询真实结果）
+- [x] 页面离开、隐藏、终态和登录失效时轮询正确收敛。（`runPolling.spec.ts` 3 项：FINISHED 后不再请求、RUNNING 每 2s、hidden 暂停/可见恢复；组件卸载 `dispose`；401 停止并提示）
+- [x] 自己的源码与编译日志可读，他人访问权限正确。（P3 后端源码/详情权限回归；详情页仅 Detail 显示源码/日志，Summary 显示权限提示；浏览器本人源码可见）
+- [x] 公开提交摘要字段无内部错误、存储路径和隐藏输出。（`test_public_submission_list_has_no_internal_fields` 断言摘要无 `source_code/compile_log/request_hash/internal_error_code`）
+- [x] 同一道公开练习题反复 AC，去重通过数保持 1。（`test_profile_stats_dedup_and_superseded_effective`：同题 2 次 AC → `practice_solved=1`）
+- [x] 多个有效 AC 中一个被重判为 WA，其余仍能贡献通过。（同用例：一条 effective AC → WA 后仍 solved=1/accepted=1）
+- [x] 所有 AC 变为非 AC 后，通过题数回退。（同用例：两条均失效 → solved/accepted=0、`last_ac_at=null`）
+- [x] 题目公开状态、归档和账号资格变化反映到练习榜。（`test_ranking_excludes_admin_disabled_and_archived`：禁用、归档后缓存失效并立即重算；`test_own_stats_include_private_and_contest` 验证私有题只进本人统计）
+- [x] 练习榜排序、同分竞赛排名、零通过排序准确。（`test_ranking_order_ties_zero_and_include_zero`：rank `[1,1,3,4,4]`，`include_zero=false` 过滤零通过）
+- [x] 比赛提交采用独立统计口径，练习榜遵循 practice 过滤。（榜单 SQL `context='practice'`；本人统计含 contest 用例）
+- [x] 清空 Redis 缓存后，从 PostgreSQL 重建相同统计。（`test_ranking_cache_hit_rebuild_and_clear`：cache_hit false→true、flushdb 后重算一致、`rebuild_practice_cache` 覆盖；CLI `rebuild-rankings`）
+- [x] 手机可阅读题面、查看结果和排名，桌面编辑器操作正常。（浏览器 390×844 视口题面与编辑器可用；桌面 1440×1000 提交/详情/榜单截图）
 
 ## A6 比赛
 

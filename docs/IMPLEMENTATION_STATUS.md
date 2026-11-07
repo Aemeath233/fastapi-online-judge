@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-07（P3-R3 退避溢出补修完成；后端 221 passed / 26 skipped、真实沙箱 25 passed、前端 11 passed 与构建通过；P3 交付等待复核，P4 待开始）。
+最后更新：2026-11-07（P4 刷题体验与练习榜完成并通过 A5；后端 229 passed / 26 skipped、真实沙箱 25 passed、前端 22 passed 与构建通过；浏览器真实 AC 闭环与手机视口验证通过；P5 待开始）。
 
 ## 当前进度
 
@@ -12,14 +12,14 @@
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
-| P4 刷题体验与练习榜 | ⬜ 未开始 | A5 |
+| P4 刷题体验与练习榜 | ✅ 完成（2026-11-07） | A5（已逐项回填） |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P3 交付待复核**。P0、P1、P2（基础 + 修订）与 P3（真实判题闭环 + P3-R 修订）均已完成，各阶段提交可回退；复核通过后按 `AI_EXECUTION_PROMPTS.md` 第 6 节进入 P4（Monaco、提交详情轮询与练习榜）。
+当前阶段为 **P5 待开始**。P0–P4 均已完成，各阶段提交可回退；P5 按 `AI_EXECUTION_PROMPTS.md` 第 7 节实现比赛闭环（A6）。
 
-仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1、P2、P3 阶段均已保留可回退提交。
+仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P4 阶段均已保留可回退提交。
 
 ## P0 交付物
 
@@ -703,4 +703,68 @@ uv run python <审计脚本>                          # published_versions=6 ove
 
 ### 提交
 
-P3-R 修订提交 `022efeb`；退避溢出补修提交见交付说明（父提交 `022efeb`）。复核通过后再进入 P4。
+P3-R 修订提交 `022efeb`；退避溢出补修提交 `282b3c5`（父提交 `022efeb`）。复核通过后再进入 P4。
+
+## P4 交付与实际验证（2026-11-07）
+
+### 交付物
+
+| 交付项 | 位置 |
+| --- | --- |
+| 真实练习统计 | `backend/app/services/stats.py`：公开口径（practice + public/published + effective AC）与本人口径（全部上下文） |
+| 练习排行榜 | `backend/app/services/rankings.py`、`backend/app/api/rankings.py`、`backend/app/schemas/rankings.py`：事实 SQL、rank `1,1,3`、零通过、`include_zero`、15s Redis 缓存、`cache_hit/generated_at/rule_version` |
+| 缓存重建/失效 | `backend/app/cli.py rebuild-rankings`；提交发布、题目发布/编辑/归档、账号禁用/启用后失效缓存 |
+| 个人页去重通过 | `GET /users/{username}/solved`（契约 §11.1） |
+| Monaco 编辑器 | `frontend/src/monaco.ts`、`frontend/src/components/CodeEditor.vue`（monaco-editor 0.52.2，C++/Python 高亮，worker 本地打包） |
+| 刷题页 | `ProblemDetailView.vue`：语言切换、记住偏好、样例复制、本地草稿（用户/题目/语言/上下文隔离）、清空草稿、幂等提交 |
+| 提交列表/详情 | `SubmissionListView.vue`（题目/用户/语言/状态筛选）、`SubmissionDetailView.vue`（2s 轮询→30s 后 5s、终态/隐藏/卸载/401 收敛、逐点/资源/编译日志/源码、重判提示） |
+| 个人页/排行榜 | `ProfileView.vue`（公开统计、本人全部统计、去重通过题目）、`LeaderboardView.vue`（排行、同分、零通过开关、缓存标记） |
+| 幂等与轮询 | `frontend/src/composables/submission.ts`（网络重试复用键）、`frontend/src/composables/runPolling.ts` |
+| 依赖 | `frontend/package.json` / `pnpm-lock.yaml` 新增 `monaco-editor@0.52.2` |
+
+### 关键决策
+
+1. 草稿按方案 §3.3 保存在浏览器 `localStorage`（键含用户/题目/语言/上下文），不新增服务端草稿接口；清理只影响当前键。
+2. 排行榜缓存保存完整已排序条目（含 rank），分页在内存完成；TTL 15s，发布/归档/禁用等入口显式失效，Redis 不可用时回源 PostgreSQL（`cache_hit=false`）。
+3. 公开统计只取 `effective_run.verdict=AC` 的当前公开已发布练习题；本人统计含比赛上下文与私有题，用于个人页区分口径。
+4. 轮询 2s 起步、30s 后 5s；`document.hidden` 暂停、可见立即恢复、组件卸载 `dispose`；401 停止并提示重新登录。
+5. 幂等键在内容签名不变时复用；网络层失败自动重试一次，业务 4xx/5xx 不重试。
+
+### 实际命令与结果
+
+```text
+cd backend && uv run --frozen ruff check .      # All checks passed!
+uv run ruff format --check .                     # 80 files already formatted
+uv run mypy app                                  # Success: no issues found (57 source files)
+uv run python -u -m pytest -q                    # 229 passed, 26 skipped in 53.39s
+OJ_REAL_JUDGE=1 uv run python -u -m pytest -q tests/test_judge_real.py
+                                                 # 25 passed in 33.21s
+cd frontend && pnpm gen:api                      # schema.d.ts 同步 /users/{username}/solved 与 rankings
+pnpm type-check && pnpm test && pnpm build       # 22 passed；构建通过（Monaco chunk 2.29MB 警告）
+```
+
+### 浏览器真实刷题闭环
+
+```text
+环境：Playwright Chromium；Vite http://localhost:5173；API 8000；Celery + Dispatcher + 真实 go-judge
+流程：注册 p4e2e… → 题库进入 A+B → Monaco 输入 C++ → 提交 → /submissions/4 → 轮询 FINISHED/AC
+      → 源码可见 → 提交列表含 #4 → /profile solved=1 → /rankings 含该用户
+      → 390×844 手机视口题面与编辑器可用
+截图：1-problem-editor、2-submission-detail、3-submissions、4-profile、5-leaderboard、6-mobile-problem
+日志：POST /submissions 202 → dispatcher_delivered count=1 → Celery oj.judge_run published
+```
+
+### 已知问题与边界
+
+- Monaco 编辑器 chunk 约 2.29MB（gzip 588KB），构建仅有 chunk 体积告警；后续可按语言懒加载优化。
+- 排行榜缓存为 15s TTL + 显式失效；Redis 故障时回源，`cache_hit=false`，不影响正确性。
+- 浏览器走查账号与提交保留在 dev 库；真实沙箱测试仍需 `OJ_REAL_JUDGE=1` 与 WSL2 Docker。
+- 比赛上下文统计字段已在后端预留并过滤，P5 比赛榜将复用同一 effective 结果口径。
+
+### 下一步
+
+P5：比赛模型/报名/时间窗/ACM 榜单/赛后回顾（A6）。
+
+### 提交
+
+P4 提交见交付说明（父提交 `282b3c5`）。

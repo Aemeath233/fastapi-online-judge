@@ -30,7 +30,7 @@ from app.schemas.problem import (
     VersionListResponse,
     Visibility,
 )
-from app.services import audit
+from app.services import audit, rankings
 from app.services.problem_service import (
     archive_problem,
     create_problem,
@@ -171,6 +171,7 @@ async def admin_patch_problem(
         request_id=getattr(request.state, "request_id", None),
     )
     await db.commit()
+    await rankings.invalidate_practice_cache()
     return await _admin_detail(db, problem, include_versions=True)
 
 
@@ -186,6 +187,7 @@ async def admin_archive_problem(
         request_id=getattr(request.state, "request_id", None),
     )
     await db.commit()
+    await rankings.invalidate_practice_cache()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -266,6 +268,7 @@ async def admin_publish_version(
             request_id=getattr(request.state, "request_id", None),
         )
         await db.commit()
+    await rankings.invalidate_practice_cache()
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None
     return version_detail(version, problem.published_version_id)

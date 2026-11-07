@@ -1,0 +1,75 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+import { languageId, monaco } from '@/monaco'
+
+const props = withDefaults(
+  defineProps<{
+    modelValue: string
+    language: string
+    height?: number
+    readonly?: boolean
+  }>(),
+  { height: 420, readonly: false },
+)
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+
+const container = ref<HTMLElement | null>(null)
+let editor: monaco.editor.IStandaloneCodeEditor | null = null
+
+onMounted(() => {
+  if (!container.value) return
+  editor = monaco.editor.create(container.value, {
+    value: props.modelValue,
+    language: languageId(props.language),
+    theme: 'vs',
+    automaticLayout: true,
+    minimap: { enabled: false },
+    fontSize: 14,
+    tabSize: 4,
+    scrollBeyondLastLine: false,
+    readOnly: props.readonly,
+    wordWrap: 'on',
+  })
+  editor.onDidChangeModelContent(() => {
+    if (editor) emit('update:modelValue', editor.getValue())
+  })
+})
+
+watch(
+  () => props.modelValue,
+  (value) => {
+    if (editor && editor.getValue() !== value) {
+      const position = editor.getPosition()
+      editor.setValue(value)
+      if (position) editor.setPosition(position)
+    }
+  },
+)
+
+watch(
+  () => props.language,
+  (value) => {
+    const model = editor?.getModel()
+    if (model && editor) monaco.editor.setModelLanguage(model, languageId(value))
+  },
+)
+
+onBeforeUnmount(() => {
+  editor?.dispose()
+  editor = null
+})
+</script>
+
+<template>
+  <div ref="container" class="code-editor" :style="{ height: `${height}px` }" />
+</template>
+
+<style scoped>
+.code-editor {
+  width: 100%;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  overflow: hidden;
+}
+</style>

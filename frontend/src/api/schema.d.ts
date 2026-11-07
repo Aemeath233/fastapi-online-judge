@@ -166,6 +166,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{username}/solved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Solved Problems */
+        get: operations["get_solved_problems_api_v1_users__username__solved_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -209,6 +226,23 @@ export interface paths {
         };
         /** Get Problem */
         get: operations["get_problem_api_v1_problems__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rankings/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Practice Rankings */
+        get: operations["practice_rankings_api_v1_rankings_practice_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -928,6 +962,41 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** PracticeRankingEntry */
+        PracticeRankingEntry: {
+            /** Rank */
+            rank: number;
+            user: components["schemas"]["RankingUser"];
+            /** Solved */
+            solved: number;
+            /** Last Ac At */
+            last_ac_at: string | null;
+            /** Practice Submissions */
+            practice_submissions: number;
+            /** Practice Accepted */
+            practice_accepted: number;
+        };
+        /** PracticeRankingResponse */
+        PracticeRankingResponse: {
+            /** Items */
+            items: components["schemas"]["PracticeRankingEntry"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Generated At */
+            generated_at: string;
+            /**
+             * Rule Version
+             * @default practice-v1
+             * @constant
+             */
+            rule_version: "practice-v1";
+            /** Cache Hit */
+            cache_hit: boolean;
+        };
         /** ProblemDetail */
         ProblemDetail: {
             /** Id */
@@ -1018,6 +1087,15 @@ export interface components {
         PublicProfile: {
             user: components["schemas"]["User"];
             stats: components["schemas"]["PublicPracticeStats"];
+        };
+        /** RankingUser */
+        RankingUser: {
+            /** Id */
+            id: string;
+            /** Username */
+            username: string;
+            /** Nickname */
+            nickname: string;
         };
         /** ReadyChecks */
         ReadyChecks: {
@@ -1134,6 +1212,24 @@ export interface components {
             output: string;
             /** Explanation */
             explanation?: string | null;
+        };
+        /** SolvedProblemItem */
+        SolvedProblemItem: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /** First Ac At */
+            first_ac_at: string;
+        };
+        /** SolvedProblemsResponse */
+        SolvedProblemsResponse: {
+            /** Items */
+            items: components["schemas"]["SolvedProblemItem"][];
+            /** Total */
+            total: number;
         };
         /** SubmissionAccepted */
         SubmissionAccepted: {
@@ -1686,6 +1782,37 @@ export interface operations {
             };
         };
     };
+    get_solved_problems_api_v1_users__username__solved_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SolvedProblemsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tags_api_v1_tags_get: {
         parameters: {
             query?: never;
@@ -1759,6 +1886,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    practice_rankings_api_v1_rankings_practice_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                include_zero?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeRankingResponse"];
                 };
             };
             /** @description Validation Error */

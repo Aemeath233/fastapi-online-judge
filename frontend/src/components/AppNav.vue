@@ -22,8 +22,11 @@ async function onLogout() {
       <nav class="links">
         <router-link to="/">首页</router-link>
         <router-link to="/problems">题库</router-link>
+        <router-link to="/submissions">提交</router-link>
+        <router-link to="/rankings">排行榜</router-link>
         <template v-if="store.isAuthenticated">
           <router-link v-if="store.isAdmin" to="/admin/problems">管理</router-link>
+          <router-link to="/profile">我的</router-link>
           <router-link to="/settings">设置</router-link>
           <span class="whoami">{{ store.user?.nickname || store.user?.username }}</span>
           <el-button size="small" @click="onLogout">退出登录</el-button>
@@ -46,11 +49,13 @@ async function onLogout() {
 .nav-inner {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 0 16px;
-  height: 56px;
+  padding: 8px 16px;
+  min-height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .brand {
@@ -64,6 +69,7 @@ async function onLogout() {
   display: flex;
   align-items: center;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
 .links a {

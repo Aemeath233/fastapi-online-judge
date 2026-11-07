@@ -41,3 +41,15 @@ class MeResponse(BaseModel):
 
 class UpdateMeRequest(BaseModel):
     nickname: str | None = Field(default=None, min_length=1, max_length=32)
+
+
+class SolvedProblemItem(BaseModel):
+    id: BigId
+    slug: str
+    title: str
+    first_ac_at: UTCDateTime
+
+
+class SolvedProblemsResponse(BaseModel):
+    items: list[SolvedProblemItem]
+    total: int

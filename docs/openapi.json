@@ -314,6 +314,48 @@
         }
       }
     },
+    "/api/v1/users/{username}/solved": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Get Solved Problems",
+        "operationId": "get_solved_problems_api_v1_users__username__solved_get",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Username"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SolvedProblemsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tags": {
       "get": {
         "tags": [
@@ -476,6 +518,72 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/rankings/practice": {
+      "get": {
+        "tags": [
+          "rankings"
+        ],
+        "summary": "Practice Rankings",
+        "operationId": "practice_rankings_api_v1_rankings_practice_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "include_zero",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Zero"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeRankingResponse"
                 }
               }
             }
@@ -2798,6 +2906,97 @@
         ],
         "title": "Page[User]"
       },
+      "PracticeRankingEntry": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "user": {
+            "$ref": "#/components/schemas/RankingUser"
+          },
+          "solved": {
+            "type": "integer",
+            "title": "Solved"
+          },
+          "last_ac_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ac At"
+          },
+          "practice_submissions": {
+            "type": "integer",
+            "title": "Practice Submissions"
+          },
+          "practice_accepted": {
+            "type": "integer",
+            "title": "Practice Accepted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "user",
+          "solved",
+          "last_ac_at",
+          "practice_submissions",
+          "practice_accepted"
+        ],
+        "title": "PracticeRankingEntry"
+      },
+      "PracticeRankingResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PracticeRankingEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "rule_version": {
+            "type": "string",
+            "const": "practice-v1",
+            "title": "Rule Version",
+            "default": "practice-v1"
+          },
+          "cache_hit": {
+            "type": "boolean",
+            "title": "Cache Hit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "generated_at",
+          "cache_hit"
+        ],
+        "title": "PracticeRankingResponse"
+      },
       "ProblemDetail": {
         "properties": {
           "id": {
@@ -3024,6 +3223,29 @@
           "stats"
         ],
         "title": "PublicProfile"
+      },
+      "RankingUser": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "nickname"
+        ],
+        "title": "RankingUser"
       },
       "ReadyChecks": {
         "properties": {
@@ -3408,6 +3630,55 @@
         ],
         "title": "SampleInput",
         "description": "写入侧样例：ordinal 由服务端按数组序 1..n 赋值。"
+      },
+      "SolvedProblemItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "first_ac_at": {
+            "type": "string",
+            "title": "First Ac At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "first_ac_at"
+        ],
+        "title": "SolvedProblemItem"
+      },
+      "SolvedProblemsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SolvedProblemItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SolvedProblemsResponse"
       },
       "SubmissionAccepted": {
         "properties": {

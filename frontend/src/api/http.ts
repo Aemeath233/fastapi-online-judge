@@ -32,6 +32,7 @@ export interface RequestOptions {
   /** 非安全方法必须携带的 CSRF 令牌 */
   csrf?: string | null
   signal?: AbortSignal
+  headers?: Record<string, string>
 }
 
 type UnauthorizedHandler = (error: ApiError) => void
@@ -84,7 +85,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     }
   }
 
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET' && options.csrf) headers['X-CSRF-Token'] = options.csrf
 

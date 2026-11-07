@@ -15,6 +15,32 @@ const router = createRouter({
       component: () => import('@/views/ProblemDetailView.vue'),
     },
     {
+      path: '/submissions',
+      name: 'submissions',
+      component: () => import('@/views/SubmissionListView.vue'),
+    },
+    {
+      path: '/submissions/:id',
+      name: 'submission-detail',
+      component: () => import('@/views/SubmissionDetailView.vue'),
+    },
+    {
+      path: '/rankings',
+      name: 'rankings',
+      component: () => import('@/views/LeaderboardView.vue'),
+    },
+    {
+      path: '/profile',
+      name: 'profile',
+      component: () => import('@/views/ProfileView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/users/:username',
+      name: 'user-profile',
+      component: () => import('@/views/ProfileView.vue'),
+    },
+    {
       path: '/admin/problems',
       name: 'admin-problems',
       component: () => import('@/views/admin/AdminProblemsView.vue'),

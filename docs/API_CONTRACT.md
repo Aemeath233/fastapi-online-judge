@@ -776,8 +776,22 @@ worst_case_seconds =
 
 - P1：`/admin/users*`（禁用、一次性重置凭据发放、会话撤销）；管理员初始化走 CLI 交互命令，不提供 HTTP 接口。
 - P3：`GET /languages` 的环境版本字段实值（§4.1）、`/admin/judge-health`（§10.4）——已实现。
+- P4：`GET /users/{username}/solved`（个人页去重通过题目，§11.1）；编辑草稿仅保存在浏览器 `localStorage`（键含用户/题目/语言/上下文），不新增服务端接口——已实现。
 - P6：`GET /admin/overview`、`POST /admin/rejudge-batch`、`POST /admin/rankings/rebuild`、`POST /admin/judge-runs/{id}/acknowledge-system-error`（结构见方案 §11，P6 定稿）。
 - P7：压测与容量口径写入 `DELIVERY_REPORT.md`。
+
+### 11.1 个人页去重通过题目（P4 追加）
+
+`GET /users/{username}/solved`：公开；用户不存在或禁用 → 404 `NOT_FOUND`。
+
+**200 `SolvedProblemsResponse`**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `items` | `SolvedProblemItem[]` | 按首次有效 AC 时间降序、problem_id 升序 |
+| `total` | int | 去重后的通过题数 |
+
+`SolvedProblemItem`：`id` string(bigint)、`slug` string、`title` string、`first_ac_at` UTC 毫秒时间。口径 = practice 上下文 + 当前 public/published 题目 + `effective_run.verdict=AC`，每题取最早有效 AC 的 `submitted_at`。
 
 ---
 

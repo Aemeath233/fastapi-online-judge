@@ -6,6 +6,7 @@
     uv run python -m app.cli enable-user <username>
     uv run python -m app.cli issue-reset-token <username>
     uv run python -m app.cli seed-demo
+    uv run python -m app.cli rebuild-rankings
     uv run python -m app.cli gc-test-data [--grace-hours N] [--dry-run]
 """
 
@@ -31,7 +32,7 @@ from app.core.errors import AppError
 from app.core.security import PASSWORD_MIN_LENGTH
 from app.models.problem import Problem, ProblemVersion, TestCase, TestSuite
 from app.models.user import User
-from app.services import auth_service, problem_service
+from app.services import auth_service, problem_service, rankings
 from app.services.test_package import validate_package
 
 DEMO_SLUG = "a-plus-b"
@@ -299,6 +300,14 @@ async def issue_reset(username: str) -> int:
     return 0
 
 
+async def rebuild_rankings() -> int:
+    """从 PostgreSQL 事实重算练习榜并覆盖 Redis 缓存。"""
+    async with session_scope() as db:
+        count = await rankings.rebuild_practice_cache(db)
+    print(f"rankings rebuilt: {count} entries")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli", description="FastAPI OJ 管理命令")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -311,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("username")
 
     sub.add_parser("seed-demo", help="幂等导入演示题目与样例数据包")
+    sub.add_parser("rebuild-rankings", help="从数据库重建练习榜缓存")
 
     p_gc = sub.add_parser("gc-test-data", help="回收孤立临时文件/测试集/内容目录")
     p_gc.add_argument("--grace-hours", type=int, default=None, help="宽限期小时数（默认取配置）")
@@ -329,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(issue_reset(args.username))
         if args.command == "seed-demo":
             return asyncio.run(seed_demo())
+        if args.command == "rebuild-rankings":
+            return asyncio.run(rebuild_rankings())
         if args.command == "gc-test-data":
             return asyncio.run(gc_test_data(args.grace_hours, args.dry_run))
     except AppError as exc:
