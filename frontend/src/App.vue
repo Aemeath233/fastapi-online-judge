@@ -38,6 +38,7 @@ body {
   flex: 1;
   width: 100%;
   max-width: 1100px;
+  box-sizing: border-box;
   margin: 0 auto;
   padding: 24px 16px 48px;
 }

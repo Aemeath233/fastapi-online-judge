@@ -1,16 +1,16 @@
 import { fileURLToPath, URL } from 'node:url'
 
+import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 
-// 单测只覆盖纯 TS 模块（store / api），无需 @vitejs/plugin-vue
 export default defineConfig({
+  plugins: [vue()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
   test: {
-    environment: 'node',
-    include: ['src/**/*.spec.ts'],
+    environment: 'jsdom',
   },
 })

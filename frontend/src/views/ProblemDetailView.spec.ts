@@ -1,0 +1,268 @@
+// @vitest-environment jsdom
+/** P4-R1：草稿在语言/题目/身份切换与卸载时按旧键快照保存。 */
+
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick } from 'vue'
+
+import ProblemDetailView from '@/views/ProblemDetailView.vue'
+import { draftStorageKey } from '@/composables/drafts'
+import { useAuthStore } from '@/stores/auth'
+
+const mocks = vi.hoisted(() => ({
+  getProblem: vi.fn(),
+  getLanguages: vi.fn(),
+  push: vi.fn(),
+}))
+
+vi.mock('@/api/problems', () => ({
+  DIFFICULTY_LABELS: { easy: '简单', medium: '中等', hard: '困难' },
+  LANGUAGE_LABELS: { cpp17: 'C++17', python3: 'Python 3' },
+  getProblem: mocks.getProblem,
+}))
+
+vi.mock('@/api/users', () => ({
+  getLanguages: mocks.getLanguages,
+}))
+
+vi.mock('element-plus', () => ({
+  ElMessage: { success: vi.fn(), warning: vi.fn() },
+}))
+
+vi.mock('@/components/CodeEditor.vue', async () => {
+  const { defineComponent } = await vi.importActual<typeof import('vue')>('vue')
+  return {
+    default: defineComponent({
+      props: {
+        modelValue: { type: String, default: '' },
+        language: { type: String, default: '' },
+      },
+      emits: ['update:modelValue'],
+      template:
+        '<textarea class="editor" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)"></textarea>',
+    }),
+  }
+})
+
+vi.mock('vue-router', async () => {
+  const { reactive } = await vi.importActual<typeof import('vue')>('vue')
+  const route = reactive({ params: { slug: 'a-plus-b' }, fullPath: '/problems/a-plus-b' })
+  return {
+    useRoute: () => route,
+    useRouter: () => ({ push: mocks.push }),
+    __route: route,
+  }
+})
+
+const ElSelectStub = defineComponent({
+  props: { modelValue: { type: String, default: '' } },
+  emits: ['update:modelValue'],
+  template:
+    '<select class="lang" :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
+})
+
+const ElOptionStub = defineComponent({
+  props: { label: String, value: String },
+  template: '<option :value="value">{{ label }}</option>',
+})
+
+const ElButtonStub = defineComponent({
+  emits: ['click'],
+  template: '<button @click="$emit(\'click\')"><slot /></button>',
+})
+
+const problem = {
+  id: '1',
+  slug: 'a-plus-b',
+  title: 'A+B 问题',
+  difficulty: 'easy',
+  tags: [],
+  statement_md: '题目',
+  input_spec_md: '',
+  output_spec_md: '',
+  hint_md: '',
+  limits: { cpu_ms: 1000, wall_ms: 3000, memory_bytes: 268435456, output_bytes: 4194304 },
+  allowed_languages: ['cpp17', 'python3'],
+  samples: [],
+  accepted_count: 0,
+  submission_count: 0,
+}
+
+function key(userId: string | null, language: string) {
+  return draftStorageKey({ userId, problemId: 'a-plus-b', language, context: 'practice' })
+}
+
+let routeRef: { params: { slug: string }; fullPath: string }
+let wrapper: ReturnType<typeof mount> | null = null
+
+async function mountView(userId = '1') {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useAuthStore()
+  store.user = {
+    id: userId,
+    username: `u${userId}`,
+    nickname: `U${userId}`,
+    role: 'user',
+    status: 'active',
+    created_at: '2026-11-06T00:00:00.000Z',
+  }
+  const current = mount(ProblemDetailView, {
+    global: {
+      plugins: [pinia],
+      stubs: {
+        'el-select': ElSelectStub,
+        'el-option': ElOptionStub,
+        'el-button': ElButtonStub,
+        'el-tag': true,
+        'el-card': true,
+        'el-result': true,
+        'el-alert': true,
+        RouterLink: true,
+      },
+      directives: { loading: {} },
+    },
+  })
+  wrapper = current
+  await flushPromises()
+  return current
+}
+
+function editorValue(current: ReturnType<typeof mount>): string {
+  return (current.find('textarea.editor').element as HTMLTextAreaElement).value
+}
+
+async function typeSource(current: ReturnType<typeof mount>, value: string): Promise<void> {
+  await current.find('textarea.editor').setValue(value)
+  await nextTick()
+}
+
+async function selectLanguage(current: ReturnType<typeof mount>, language: string): Promise<void> {
+  await current.find('select.lang').setValue(language)
+  await flushPromises()
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+beforeEach(async () => {
+  localStorage.clear()
+  vi.useFakeTimers()
+  routeRef = (
+    (await import('vue-router')) as unknown as { __route: typeof routeRef }
+  ).__route
+  routeRef.params.slug = 'a-plus-b'
+  mocks.getProblem.mockResolvedValue(problem)
+  mocks.getLanguages.mockResolvedValue({
+    items: [
+      { language_key: 'cpp17', display_name: 'C++17', enabled: true },
+      { language_key: 'python3', display_name: 'Python 3', enabled: true },
+    ],
+  })
+})
+
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+  vi.useRealTimers()
+  vi.clearAllMocks()
+})
+
+describe('ProblemDetailView 草稿切换', () => {
+  it('未自动保存时切换语言，最新源码按旧键保存并可恢复', async () => {
+    const current = await mountView()
+    await typeSource(current, 'cpp-new-source')
+    await selectLanguage(current, 'python3')
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('cpp-new-source')
+    expect(editorValue(current)).toContain('import sys')
+    expect(localStorage.getItem(key('1', 'python3'))).not.toBe('cpp-new-source')
+
+    await selectLanguage(current, 'cpp17')
+    expect(editorValue(current)).toBe('cpp-new-source')
+  })
+
+  it('连续快速切换保留两种语言各自的编辑', async () => {
+    const current = await mountView()
+    await typeSource(current, 'cpp-A')
+    await selectLanguage(current, 'python3')
+    await typeSource(current, 'python-B')
+    await selectLanguage(current, 'cpp17')
+    expect(editorValue(current)).toBe('cpp-A')
+    await selectLanguage(current, 'python3')
+    expect(editorValue(current)).toBe('python-B')
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('cpp-A')
+    expect(localStorage.getItem(key('1', 'python3'))).toBe('python-B')
+  })
+
+  it('身份切换保存旧用户草稿并按新用户键加载', async () => {
+    const current = await mountView('1')
+    await typeSource(current, 'user-1-code')
+    const store = useAuthStore()
+    store.user = {
+      id: '2',
+      username: 'u2',
+      nickname: 'U2',
+      role: 'user',
+      status: 'active',
+      created_at: '2026-11-06T00:00:00.000Z',
+    }
+    await nextTick()
+    await flushPromises()
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('user-1-code')
+    expect(localStorage.getItem(key('2', 'cpp17'))).toBeNull()
+    expect(editorValue(current)).toContain('#include <iostream>')
+  })
+
+  it('题目切换保存旧题目草稿', async () => {
+    const current = await mountView()
+    await typeSource(current, 'old-problem-code')
+    mocks.getProblem.mockResolvedValue({ ...problem, id: '2', slug: 'other', title: 'Other' })
+    routeRef.params.slug = 'other'
+    await flushPromises()
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('old-problem-code')
+  })
+
+  it('卸载后旧定时器不再写入，已有草稿兼容且清空不影响其他键', async () => {
+    localStorage.setItem(key('1', 'cpp17'), 'legacy-code')
+    localStorage.setItem(key('1', 'python3'), 'python-keep')
+    const current = await mountView()
+    expect(editorValue(current)).toBe('legacy-code')
+
+    const clear = current.findAll('button').find((button) => button.text().includes('清空草稿'))
+    expect(clear).toBeTruthy()
+    await clear!.trigger('click')
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBeNull()
+    expect(localStorage.getItem(key('1', 'python3'))).toBe('python-keep')
+
+    await typeSource(current, 'before-unmount')
+    current.unmount()
+    wrapper = null
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('before-unmount')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('before-unmount')
+  })
+
+  it('旧题面迟到返回不覆盖已切换的题目上下文', async () => {
+    const first = deferred<typeof problem>()
+    mocks.getProblem.mockImplementation((slug: string) =>
+      slug === 'a-plus-b' ? first.promise : Promise.resolve({ ...problem, id: '2', slug: 'other', title: 'Other' }),
+    )
+    const current = await mountView()
+    expect(current.text()).toBe('')
+
+    routeRef.params.slug = 'other'
+    await flushPromises()
+    expect(current.text()).toContain('Other')
+
+    first.resolve({ ...problem, id: '1', slug: 'a-plus-b', title: 'A+B 问题' })
+    await flushPromises()
+    expect(current.text()).toContain('Other')
+    expect(current.text()).not.toContain('A+B 问题')
+  })
+})

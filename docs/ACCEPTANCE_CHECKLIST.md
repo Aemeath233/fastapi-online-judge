@@ -309,6 +309,90 @@
 - [x] 清空 Redis 缓存后，从 PostgreSQL 重建相同统计。（`test_ranking_cache_hit_rebuild_and_clear`：cache_hit false→true、flushdb 后重算一致、`rebuild_practice_cache` 覆盖；CLI `rebuild-rankings`）
 - [x] 手机可阅读题面、查看结果和排名，桌面编辑器操作正常。（浏览器 390×844 视口题面与编辑器可用；桌面 1440×1000 提交/详情/榜单截图）
 
+## A5R P4 审阅修订验收
+
+验收日期 2026-11-07。修订基线 `839f60c`，父提交 `282b3c5`。证据分类：**自动化实测**（后端 237 passed / 26 skipped；真实沙箱 25 passed；前端 44 passed）；**反向验证**（临时回退修复点 → 新增回归失败 → 恢复 → 通过）；**浏览器实测**（Playwright Chromium，30/30 检查通过，14 张截图）。
+
+### A5R.1 P4-R1 草稿切换保存
+
+- [x] 新编辑尚未自动保存时 C++ → Python → C++，恢复最新源码。（`ProblemDetailView.spec.ts`「未自动保存时切换语言，最新源码按旧键保存并可恢复」；切换前 `flushDraft(snapshotKey())` 写入旧键）
+- [x] 连续快速切换，两种语言各自的编辑均保留。（同文件「连续快速切换保留两种语言各自的编辑」；浏览器 1a 真实 Monaco 编辑后立即切换并切回，源码含 `P4RDRAFTCPP`）
+- [x] 待保存定时器在题目/身份切换时键与内容归属正确。（`scheduleSave` 捕获键与源码快照 + `pendingSave`；同文件「身份切换保存旧用户草稿并按新用户键加载」「题目切换保存旧题目草稿」；浏览器 2a–2c 站内切题、3a–3b 退出再登录另一账号）
+- [x] 组件卸载后旧定时器无法向其他上下文写入。（同文件「卸载后旧定时器不再写入，已有草稿兼容且清空不影响其他键」）
+- [x] 已有 localStorage 草稿可继续恢复；清空当前草稿不影响其他键。（同用例预置旧键并清空 C++ 键，Python 键保留；浏览器复用 P4 已存在的 `oj:draft:v1` 键）
+- [x] 源码保存/恢复逐字符一致，覆盖空串、中文、换行、C++ 模板与尖括号。（`drafts.spec.ts`「保存与恢复逐字符一致（空串、中文、换行、C++ 模板与尖括号）」）
+- [x] localStorage 配额/隐私模式失败时不阻断编辑。（`drafts.spec.ts`「localStorage 写入失败时不抛出，编辑可继续」）
+- [x] 异步题面迟到返回不改变当前题目与草稿上下文。（`ProblemDetailView.spec.ts`「旧题面迟到返回不覆盖已切换的题目上下文」；`load` 捕获 `generation` 并在 `getProblem`/`getLanguages` 后校验 `route.params.slug`）
+- [x] 反向验证：临时移除切换语言前的 `flushDraft` → 2 项失败（旧键为 `null`、连续切换恢复模板）；恢复后 6 passed。
+
+### A5R.2 P4-R2 请求生命周期与轮询
+
+- [x] 旧代成功响应失去写入资格，新代不被旧 FINISHED 停止。（`runPolling.spec.ts`「旧代 FINISHED 不污染新代，新轮询继续」；`generation` + `inFlightGeneration` + `finally` 代次校验）
+- [x] 旧错误与旧 401 不影响新代；当前代普通错误按既定策略继续轮询。（同文件「旧代错误与 401 不影响新代」「当前代错误交给调用方处理，普通错误继续轮询」）
+- [x] 详情 #1 → #2 先返回 #2、再返回 #1 迟到详情，页面始终显示 #2。（`SubmissionDetailView.spec.ts`「详情 #1 迟到 FINISHED 不覆盖已显示的 #2，轮询保持在新提交」）
+- [x] 旧源码响应晚于新源码响应，最终展示新提交源码。（同文件「源码 #1 迟到返回不覆盖 #2 已显示的源码」；`loadSource(id, generation)` 校验提交编号）
+- [x] 详情迟到错误不覆盖新提交，也不显示错误提示。（同文件「详情 #1 迟到错误不覆盖 #2，也不显示错误提示」）
+- [x] 同一当前代至多一个在途请求；隐藏/可见不并行、不累积定时器。（`runPolling.spec.ts`「同代在途请求期间隐藏/可见不并行、不累积定时器」「页面隐藏时暂停，可见后立即恢复」）
+- [x] FINISHED、主动停止、卸载、当前代 401 各自收敛；401 由详情调用方停止并提示。（`runPolling.spec.ts`「终态后停止且不再请求」「主动停止后清理定时器与监听器」；`SubmissionDetailView` 对 `AUTH_REQUIRED/SESSION_EXPIRED` 调用 `stopPoll`）
+- [x] 60 秒后降频为 5 秒（原 30 秒实现与文档同步改为 60 秒）。（`runPolling.spec.ts`「60 秒后降频为 5 秒」；`slowAfterMs` 默认 60000，`API_CONTRACT` §5）
+- [x] 幂等提交流程保持：网络重试复用同一次受理键，内容变化换新键。（`submission.spec.ts` 4 项，未改动）
+- [x] 浏览器可见性实测：RUNNING 详情轮询 3 次 → 隐藏 3 秒无新增 → 可见恢复 +2 次 → 卸载无新增 → 真实 FINISHED 后无新增（浏览器 9a–9d；反向返回以自动化确定性时序为主要证据）
+- [x] 反向验证：临时移除成功路径 `myGeneration !== generation` 判断 → 「旧代 FINISHED 不污染新代」失败（新轮询被停止）；恢复后 9 passed。
+
+### A5R.3 P4-R3 公开账号资格
+
+- [x] 公开个人页、公开统计、公开 solved 与练习榜统一目标资格 `role=user && status=active`。（`app/api/users.py` 两处 404 条件；`rankings.py` SQL `WHERE u.role='user' AND u.status='active'`）
+- [x] 管理员存在真实有效 AC 时，`GET /users/{admin}` 与 `/solved` 均 404；本人仍可读 `/users/me`。（`test_admin_public_profile_and_solved_are_hidden`；dev API 实测 `walkadmin` 两项 404、`/users/me` own_stats 可读）
+- [x] 匿名、本人（管理员）、其他用户、管理员访问同一公共入口时资格判断一致；不存在账号同形 404。（同用例以匿名 `client`、普通用户、管理员三种调用者遍历，并断言不存在账号两个入口 404）
+- [x] 禁用账号公开页与 solved 404，排行榜剔除；启用后恢复。（`test_ranking_excludes_admin_disabled_and_archived`、`test_solved_problems_dedup_and_order`）
+- [x] 普通用户与管理员 `/users/me` 均可读取本人统计，他人私有统计边界不变。（同用例普通用户 `own_stats` 断言；`test_own_stats_include_private_and_contest`）
+- [x] 前端管理员“我的”页面走 `/users/me`：展示基础资料、本人统计与准确说明；普通用户保留公开统计 + 本人统计两套口径。（`ProfileView.spec.ts` 5 项：管理员自视图不调用公开接口、普通用户双口径、查看他人、管理员查看他人、管理员访问自己用户名的公共页仍 404；浏览器 6a–6c、10a–10b）
+- [x] 契约先改：`API_CONTRACT` §3.1 明确普通启用账号资格与统一 404，§11.1 与 §3.1/§8 对齐，§8 补缓存一致性说明。
+- [x] 反向验证：临时移除 `user.role != "user"` → 管理员公共页返回 200、用例失败；恢复后 16 passed。
+
+### A5R.4 P4-R4 缓存失效与并发回填
+
+- [x] 精确复现“计算旧快照 → 归档并完成失效 → 旧计算回填”，后续当前代与数据库一致且首次 `cache_hit=false`。（`test_old_snapshot_cannot_backfill_after_invalidation`；Redis generation 推进 + `rankings:practice:v1:g:<token>` 版本化键）
+- [x] 账号禁用、题目转私有、重判结果变化的失效路径均核对；至少再覆盖一种失效与回填交错。（`test_ranking_excludes_admin_disabled_and_archived`、`test_publish_and_rejudge_invalidate_ranking_cache`；浏览器 11b–11f 禁用/启用、转私有/恢复公开后 `solved` 1→0→1）
+- [x] CLI 重建与失效交错，旧重建不覆盖新代。（`test_rebuild_during_invalidation_uses_current_generation`：旧代写入后 `rebuild_practice_cache` 捕获当前代，返回 5 条且 alice solved=0）
+- [x] 多个缓存未命中并发完成时排序、竞赛排名、分页与 `include_zero` 正确。（`test_concurrent_cache_misses_are_consistent`：5 路并发，rank `[1,1,3,4,4]`、total=5）
+- [x] Redis 清空后旧计算不能污染重建后的当前缓存。（`test_flushed_redis_rejects_old_generation_backfill`：flushdb 后随机新代 ≠ 旧代，旧代写入不被读取）
+- [x] 旧格式缓存（无 generation）按未命中重建并清理旧键。（`test_legacy_cache_format_rebuilt_and_cleared`：伪造 `rankings:practice:v1` 旧快照，返回事实数据且旧键删除）
+- [x] Redis 不可用时回源 PostgreSQL、`cache_hit=false`；失效失败返回 false 并记录脱敏日志。（`test_redis_unavailable_serves_database_and_invalidate_failure`）
+- [x] 至少一项跨进程验证，证明协调状态由共享 Redis 承载。（`test_generation_is_shared_across_processes`：子进程读取同一代次，失效后子进程读到新代次）
+- [x] 15s TTL、`generated_at`/`rule_version`/分页信封与事实 SQL 口径不变。（`rankings_cache_seconds=15`；`test_ranking_cache_hit_rebuild_and_clear`、`test_ranking_order_ties_zero_and_include_zero`）
+- [x] 失效发生在数据库事务提交之后；发布、归档、可见性、禁用/启用、CLI 均核对实际调用路径（`admin.py`、`admin_problems` 发布/归档、`cli.py rebuild-rankings`）。
+- [x] 反向验证：临时改回“只删当前键、不推进代次” → 「旧快照回填」`solved=1` 断言失败；恢复后 16 passed。
+
+### A5R.5 门禁、浏览器与交付
+
+```text
+cd backend
+uv run --frozen ruff check .                     # All checks passed!
+uv run --frozen ruff format --check .            # 80 files already formatted
+uv run --frozen mypy app                         # Success: no issues found in 57 source files
+uv run --frozen python -u -m pytest -q           # 237 passed, 26 skipped
+$env:OJ_REAL_JUDGE='1'; uv run --frozen python -u -m pytest -q tests/test_judge_real.py
+                                                 # 25 passed
+
+cd frontend
+pnpm gen:api                                     # 重新生成 schema.d.ts，无 diff
+pnpm test                                        # 8 files / 44 tests passed
+pnpm type-check                                  # 通过
+pnpm build                                       # 通过（Monaco chunk 2.29MB 体积告警）
+```
+
+- [x] 浏览器环境：Vite `http://localhost:5173`、API 8000、Dispatcher、Celery `--pool=solo`、真实 go-judge（`deploy-judge-1` healthy）。脚本 `%TEMP%\oj_p4r_walkthrough.py`，截图 `%TEMP%\oj_p4r_walk\` 14 张，30/30 检查通过。
+- [x] 真实 AC：普通用户提交带标记 C++ → 提交 #8 → FINISHED/AC，详情显示源码与 CPU/内存；提交列表含 `#8`（截图 `4-submission-ac`、`5-submissions`）。
+- [x] 草稿：语言即时切换（`1-draft-language`）、题目切换（`2-draft-problem`）、身份切换（`3-draft-identity`）。
+- [x] 可见性：RUNNING 拦截下隐藏暂停、可见恢复、卸载停止、真实终态停止（`9-visibility`）。
+- [x] 个人页：普通用户双口径（`6-profile-user`）、管理员本人统计（`10-profile-admin`）、管理员公共入口 404（`10-admin-public-404`）。
+- [x] 榜单失效：禁用/启用账号、题目转私有/恢复公开，均即时重算（`11-ranking-private`、`11-ranking-restored`）。
+- [x] 手机 390×844：题面/编辑器无横向溢出、提交详情与榜单可读（`8-mobile-*`）；修复 `.app-main` `box-sizing: border-box` 与题面/编辑器 `min-width: 0`。
+- [x] 契约、生成类型与锁文件：`API_CONTRACT.md` §3.1/§8/§11.1 更新；`docs/openapi.json` 与 `schema.d.ts` 无变更；前端仅新增 `@vue/test-utils@2.4.6` 并更新 `pnpm-lock.yaml`，后端 `uv.lock` 不变。
+- [x] 临时文件清理：测试使用 `tests/conftest.py` 的每轮临时目录；浏览器截图与脚本仅在系统 `%TEMP%`；工作区无测试产物。
+- [x] 状态与提交：`IMPLEMENTATION_STATUS.md` 记录 P4-R 完成、实际命令/数量、可逆决策与边界；保留规划文档改动，新增 P4-R 可回退提交（提交号见交付摘要）。
+
 ## A6 比赛
 
 ### A6.1 时间和权限

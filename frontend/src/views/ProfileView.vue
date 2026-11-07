@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { ApiError } from '@/api/http'
-import { getMyProfile, type PublicProfile } from '@/api/auth'
+import { getMyProfile, type MeResponse, type PublicProfile } from '@/api/auth'
 import {
   getPublicProfile,
   getSolvedProblems,
@@ -17,6 +17,7 @@ const store = useAuthStore()
 const loading = ref(true)
 const errorMessage = ref('')
 const profile = ref<PublicProfile | null>(null)
+const myProfile = ref<MeResponse | null>(null)
 const solved = ref<SolvedProblemItem[]>([])
 const ownStats = ref<PublicProfile['stats'] | null>(null)
 
@@ -25,6 +26,19 @@ const username = computed(() => {
   if (typeof param === 'string' && param) return param
   return store.user?.username ?? ''
 })
+
+const hasUsernameParam = computed(() => {
+  const param = route.params.username
+  return typeof param === 'string' && param.length > 0
+})
+
+// 只有“我的”页面走 /users/me；/users/:username 始终按公共入口资格处理（管理员目标同样 404）
+const isAdminSelf = computed(
+  () =>
+    !hasUsernameParam.value &&
+    store.user?.role === 'admin' &&
+    username.value === store.user?.username,
+)
 
 const isSelf = computed(() => profile.value?.user.username === store.user?.username)
 
@@ -42,9 +56,17 @@ async function load(name: string): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   profile.value = null
+  myProfile.value = null
   solved.value = []
   ownStats.value = null
   try {
+    if (isAdminSelf.value) {
+      // 公共个人页/统计/已通过列表对管理员统一 404，管理员自视图走 /users/me
+      const me = await getMyProfile()
+      myProfile.value = me
+      ownStats.value = me.own_stats
+      return
+    }
     const [publicProfile, solvedProblems] = await Promise.all([
       getPublicProfile(name),
       getSolvedProblems(name),
@@ -79,6 +101,53 @@ watch(
       :title="errorMessage"
       class="state"
     />
+
+    <template v-else-if="myProfile">
+      <header class="head">
+        <div class="who">
+          <h2>{{ myProfile.user.nickname }}</h2>
+          <p class="username">@{{ myProfile.user.username }}</p>
+          <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
+        </div>
+        <router-link
+          :to="{ name: 'submissions', query: { username: myProfile.user.username } }"
+        >
+          <el-button type="primary" plain>查看提交</el-button>
+        </router-link>
+      </header>
+
+      <el-alert
+        type="info"
+        :closable="false"
+        title="管理员账号不参与公开个人页、公开统计与练习榜，公开入口访问会返回 404"
+        class="state"
+      />
+
+      <h3>本人统计</h3>
+      <el-alert
+        type="info"
+        :closable="false"
+        title="本人统计包含比赛等非公开上下文，公开榜只统计公开练习题"
+      />
+      <div class="stats-grid">
+        <el-card shadow="never" class="stat">
+          <p class="stat-label">通过题目</p>
+          <p class="stat-value">{{ myProfile.own_stats.practice_solved }}</p>
+        </el-card>
+        <el-card shadow="never" class="stat">
+          <p class="stat-label">全部提交</p>
+          <p class="stat-value">{{ myProfile.own_stats.practice_submissions }}</p>
+        </el-card>
+        <el-card shadow="never" class="stat">
+          <p class="stat-label">有效 AC</p>
+          <p class="stat-value">{{ myProfile.own_stats.practice_accepted }}</p>
+        </el-card>
+        <el-card shadow="never" class="stat">
+          <p class="stat-label">最近 AC</p>
+          <p class="stat-value small">{{ formatTime(myProfile.own_stats.last_ac_at) }}</p>
+        </el-card>
+      </div>
+    </template>
 
     <template v-else-if="profile">
       <header class="head">

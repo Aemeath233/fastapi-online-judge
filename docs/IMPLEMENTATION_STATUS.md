@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-07（P4 刷题体验与练习榜完成并通过 A5；后端 229 passed / 26 skipped、真实沙箱 25 passed、前端 22 passed 与构建通过；浏览器真实 AC 闭环与手机视口验证通过；P5 待开始）。
+最后更新：2026-11-07（P4-R1–R4 修订完成并通过 A5R，当前为 P4-R 等待复核；修订基线 `839f60c`，后端 237 passed / 26 skipped、真实沙箱 25 passed、前端 44 passed；P5 待开始）。
 
 ## 当前进度
 
@@ -12,12 +12,12 @@
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
-| P4 刷题体验与练习榜 | ✅ 完成（2026-11-07） | A5（已逐项回填） |
+| P4 刷题体验与练习榜 | P4-R 修订完成（2026-11-07），等待复核 | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ⬜ 未开始 | A6 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P5 待开始**。P0–P4 均已完成，各阶段提交可回退；P5 按 `AI_EXECUTION_PROMPTS.md` 第 7 节实现比赛闭环（A6）。
+当前阶段为 **P4-R 等待复核**。R1–R4 与 A5R 已完成；复核通过后按 `AI_EXECUTION_PROMPTS.md` 第 7 节进入 P5 比赛闭环（A6）。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P4 阶段均已保留可回退提交。
 
@@ -763,8 +763,92 @@ pnpm type-check && pnpm test && pnpm build       # 22 passed；构建通过（Mo
 
 ### 下一步
 
-P5：比赛模型/报名/时间窗/ACM 榜单/赛后回顾（A6）。
+当前先执行 P4-R1 至 P4-R4 与 A5R。通过复核后进入 P5 比赛模型、报名、时间窗、ACM 榜单与赛后回顾（A6）。
 
 ### 提交
 
 P4 提交见交付说明（父提交 `282b3c5`）。
+
+## P4 审阅与修订入口（2026-11-07）
+
+审阅基线为 `839f60c`。审阅者复跑后端 **229 passed / 26 skipped**、真实沙箱 **25 passed**、前端 **22 passed**，静态检查、类型生成与构建通过。补充组件测试和真实数据库/Redis 并发验证确认以下四项待修订问题。
+
+| 编号 | 已确认行为 | 修订验收 |
+| --- | --- | --- |
+| P4-R1 | 编辑后在 400ms 自动保存前切换语言，返回时恢复旧草稿或模板，最新源码丢失 | 旧上下文先保存，定时器归属明确，组件交互回归 |
+| P4-R2 | dispose/start 后旧 FINISHED 停止新轮询；详情路由为 #2 时，迟到响应将标题改为 #1 | 请求代次与上下文保护，详情/源码组件回归，降频时点按契约为 60s |
+| P4-R3 | 管理员公开个人页与 solved 接口返回 200 及 AC 统计，与普通启用账号资格不一致 | 公共入口统一资格，本人能力通过 /users/me 提供 |
+| P4-R4 | 归档提交并失效缓存后，旧查询回填 solved=1；后续缓存命中，数据库事实为 0，TTL 仍有 15s | 跨进程缓存代次或等价原子机制，失效/重建/清空竞态回归 |
+
+完整执行入口为 `P4_REMEDIATION_PROMPT.md`，配套验收为 A5R。本轮修订已执行完成，交付记录见下节；当前状态为等待复核。
+
+审阅复现文件位于系统临时目录，名称为 `oj_p4_review_frontend.spec.ts`、`oj_p4_review_vitest.config.ts` 和 `oj_p4_review_backend.py`。执行者将关键场景纳入仓库正式测试，复现文件用于核对具体时序。
+
+## P4-R 修订交付（2026-11-07，等待复核）
+
+修订基线 `839f60c`（父提交 `282b3c5`）。R1–R4 四项已完成，A5R 已逐项回填。
+
+### 修复位置与方式
+
+| 编号 | 修复方式 | 代码位置 |
+| --- | --- | --- |
+| R1 草稿切换 | 语言/题目/身份/卸载前按旧键快照保存；自动保存定时器捕获 `(key, source)`；异步题面用代次 + slug 守卫；草稿键格式保持兼容 | `frontend/src/views/ProblemDetailView.vue`、`frontend/src/composables/drafts.ts`、`ProblemDetailView.spec.ts`、`drafts.spec.ts` |
+| R2 请求生命周期 | 轮询/详情/源码各自代次；旧成功、旧错误、旧 `finally` 失去写入资格；当前代单一在途；隐藏暂停/可见恢复；降频阈值 60s → 5s | `frontend/src/composables/runPolling.ts`、`views/SubmissionDetailView.vue`、`runPolling.spec.ts`、`SubmissionDetailView.spec.ts` |
+| R3 公开资格 | 公开个人页/统计/solved 统一 `role=user && status=active`；管理员/禁用/不存在 404；`/users/me` 支持两种角色；管理员“我的”走 `/users/me`，`/users/:username` 对管理员目标仍 404 | `backend/app/api/users.py`、`frontend/src/views/ProfileView.vue`、`ProfileView.spec.ts`、`API_CONTRACT` §3.1/§8/§11.1 |
+| R4 缓存一致性 | 共享 Redis 随机 generation + `rankings:practice:v1:g:<token>` 版本化键；失效在提交后推进代次；旧格式按未命中并删除；Redis 故障回源 | `backend/app/services/rankings.py`、`backend/tests/test_stats_rankings.py` |
+
+### 实际命令与结果
+
+```text
+cd backend
+uv run --frozen ruff check .                     # All checks passed!
+uv run --frozen ruff format --check .            # 80 files already formatted
+uv run --frozen mypy app                         # Success: no issues found in 57 source files
+uv run --frozen python -u -m pytest -q           # 237 passed, 26 skipped
+$env:OJ_REAL_JUDGE='1'; uv run --frozen python -u -m pytest -q tests/test_judge_real.py
+                                                 # 25 passed
+
+cd frontend
+pnpm gen:api                                     # 重新生成 schema.d.ts，无 diff
+pnpm test                                        # 8 files / 44 tests passed
+pnpm type-check                                  # 通过
+pnpm build                                       # 通过（Monaco chunk 2.29MB 告警）
+```
+
+反向验证（临时回退 → 新增回归失败 → 恢复 → 通过）：R1 移除切换语言前保存 → 2 failed；R2 移除成功路径代次判断 → 旧代 FINISHED 用例失败；R3 移除 `role != user` → 管理员公共页 200 导致失败；R4 改回“只删当前键” → 旧快照回填 `solved=1` 失败。
+
+### 关键决策（可逆）
+
+1. 缓存采用共享 Redis 随机令牌作为代次，而非自增计数：Redis 清空/重启后旧代不会与新代复用；旧代键依赖 15s TTL 自然过期，不做显式清理。
+2. 旧格式 `rankings:practice:v1` 按安全未命中处理，并在首次初始化代次时删除；不在读路径做格式迁移。
+3. 轮询默认 2s，持续 60s 后降为 5s（原 30s 实现与文档同步对齐契约）。
+4. 管理员资料只在 `/profile`（`/users/me`）展示；`/users/:username` 始终按公共目标资格判断，管理员目标返回 404。
+5. 前端新增 `@vue/test-utils@2.4.6`，Vitest 使用 `@vitejs/plugin-vue` 挂载真实 SFC；后端依赖与 `uv.lock` 不变。
+
+### 浏览器真实验证
+
+```text
+环境：Playwright Chromium；Vite http://localhost:5173；API 8000；Dispatcher；Celery --pool=solo；真实 go-judge（deploy-judge-1 healthy）
+脚本：%TEMP%\oj_p4r_walkthrough.py；截图 14 张：%TEMP%\oj_p4r_walk\
+结果：30/30 PASS；真实提交 #8 FINISHED/AC；第二道公开题 problem_id=24
+覆盖：语言即时切换、站内切题、退出登录换账号草稿归属、真实 AC 与源码/资源、提交列表、
+      普通用户管理员个人页、管理员公共入口 404、账号禁用/启用与题目私有/公开后的榜单重算、
+      RUNNING 详情隐藏暂停/可见恢复/卸载与终态停止、390×844 手机视口
+```
+
+### 已知边界
+
+- 旧代缓存键在 TTL 内仍可能存在，但当前代读取不会命中；高内存压力下依赖 15s TTL 过期。
+- 详情/源码“反向返回”以组件级确定性回归为主要证据；浏览器仅补充可见性收敛的可见行为。
+- 浏览器复用既有 dev 账号（注册限流 5 次/小时/IP）；验证产生的账号、题目、提交保留在 dev 库。
+- Monaco chunk 2.29MB（gzip 588KB）体积告警仍在，与 P4 已知边界一致。
+
+### 仓库外环境与复核条件
+
+- WSL2 Docker 已重启并运行 dev/test 两套 PostgreSQL/Redis 与真实 go-judge；本轮额外启动了 API、Dispatcher、Celery、Vite 进程。
+- 复核需保持 WSL2 Docker Engine 与上述进程可用；真实沙箱仍需 `OJ_REAL_JUDGE=1`。
+- P4-R 提交可回退到 `839f60c`；工作区规划文档改动保留。
+
+### 下一步
+
+复核通过后进入 P5 比赛模型、报名、时间窗、ACM 榜单与赛后回顾（A6）。

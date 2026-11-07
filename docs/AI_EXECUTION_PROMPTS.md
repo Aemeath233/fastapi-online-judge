@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-2026-11-06 当前入口为 `P2_REMEDIATION_PLAN.md` 第 8 节。先完成 P2-R1 至 P2-R5 和 A2R 修订验收，再进入第 5 节 P3。此前 P1 修订记录见 `P1_REMEDIATION_PLAN.md`。
+2026-11-07 当前入口为 `P4_REMEDIATION_PROMPT.md` 的完整执行 Prompt，修订基线为 `839f60c`。先完成 P4-R1 至 P4-R4 和 A5R 修订验收，通过复核后进入第 7 节 P5。此前修订记录见 `P1_REMEDIATION_PLAN.md`、`P2_REMEDIATION_PLAN.md` 和 `IMPLEMENTATION_STATUS.md`。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 

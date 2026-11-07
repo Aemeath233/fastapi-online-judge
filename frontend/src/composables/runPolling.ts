@@ -1,4 +1,4 @@
-/** 评测轮询：2s 起步，30s 后降为 5s；终态停止，页面隐藏暂停，卸载释放（A5）。 */
+/** 评测轮询：2s 起步，60s 后降为 5s；代号隔离迟到响应，终态/隐藏/卸载收敛（A5/A5R）。 */
 
 import { ref } from 'vue'
 
@@ -17,10 +17,13 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
   let timer: ReturnType<typeof setTimeout> | null = null
   let startedAt = 0
   let disposed = false
+  let generation = 0
+  // 当前代最多一个在途请求；旧代的在途请求不阻塞新代，但其结果会被代号检查丢弃
+  let inFlightGeneration: number | null = null
 
   const fastMs = options.fastMs ?? 2000
   const slowMs = options.slowMs ?? 5000
-  const slowAfterMs = options.slowAfterMs ?? 30000
+  const slowAfterMs = options.slowAfterMs ?? 60000
 
   function clearTimer(): void {
     if (timer !== null) {
@@ -29,8 +32,8 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
     }
   }
 
-  function schedule(): void {
-    if (disposed || !polling.value) return
+  function schedule(myGeneration: number): void {
+    if (disposed || !polling.value || myGeneration !== generation || timer !== null) return
     const delay = Date.now() - startedAt >= slowAfterMs ? slowMs : fastMs
     timer = setTimeout(() => {
       timer = null
@@ -40,26 +43,34 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
 
   async function tick(): Promise<void> {
     if (disposed || !polling.value) return
-    if (typeof document !== 'undefined' && document.hidden) {
-      return
-    }
+    if (typeof document !== 'undefined' && document.hidden) return
+    const myGeneration = generation
+    if (inFlightGeneration === myGeneration) return
+    inFlightGeneration = myGeneration
     try {
       const value = await options.fetcher()
-      if (disposed || !polling.value) return
+      // 旧代/已停止/已卸载：成功响应也失去写入资格
+      if (disposed || !polling.value || myGeneration !== generation) return
       options.onData?.(value)
       if (options.isTerminal(value)) {
         stop()
         return
       }
     } catch (error) {
+      if (disposed || !polling.value || myGeneration !== generation) return
       options.onError?.(error)
+    } finally {
+      if (inFlightGeneration === myGeneration) inFlightGeneration = null
+      if (!disposed && polling.value && myGeneration === generation) {
+        schedule(myGeneration)
+      }
     }
-    schedule()
   }
 
   function start(): void {
     stop()
     disposed = false
+    generation += 1
     addVisibilityListener()
     polling.value = true
     startedAt = Date.now()
@@ -67,6 +78,7 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
   }
 
   function stop(): void {
+    generation += 1
     polling.value = false
     clearTimer()
   }
@@ -75,7 +87,11 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
     if (typeof document === 'undefined') return
     if (document.hidden) {
       clearTimer()
-    } else if (polling.value && timer === null) {
+    } else if (
+      polling.value &&
+      timer === null &&
+      inFlightGeneration !== generation
+    ) {
       void tick()
     }
   }

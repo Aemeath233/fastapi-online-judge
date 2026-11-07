@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import subprocess
+import sys
 import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -11,7 +15,7 @@ import httpx
 import pytest_asyncio
 from sqlalchemy import select
 
-from app.core.db import session_scope
+from app.core.db import session_factory, session_scope
 from app.core.redis_client import get_redis
 from app.models import (
     JudgeRun,
@@ -25,6 +29,7 @@ from tests.test_admin_accounts import make_admin
 from tests.test_admin_problems import ADMIN_PASSWORD, publish_flow
 
 BASE_TIME = datetime(2026, 11, 6, 8, 0, 0, tzinfo=UTC)
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 @pytest_asyncio.fixture
@@ -373,6 +378,206 @@ async def test_solved_problems_dedup_and_order(admin, users, problems):
         await write(admin, "POST", f"/api/v1/admin/users/{carol_id}/disable")
     ).status_code == 200
     assert (await users["alice"].get("/api/v1/users/carol/solved")).status_code == 404
+
+
+async def test_admin_public_profile_and_solved_are_hidden(admin, users, problems, client):
+    await seed_submission(
+        username="root", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+    # 匿名、本人（管理员）、其他用户调用公共入口 → 目标资格统一 404
+    for caller in (client, users["alice"], admin):
+        assert (await caller.get("/api/v1/users/root")).status_code == 404
+        assert (await caller.get("/api/v1/users/root/solved")).status_code == 404
+    # 不存在的账号同样 404，且两个公开入口同形
+    assert (await client.get("/api/v1/users/no-such-user")).status_code == 404
+    assert (await client.get("/api/v1/users/no-such-user/solved")).status_code == 404
+    me = (await admin.get("/api/v1/users/me")).json()
+    assert me["user"]["role"] == "admin"
+    assert me["own_stats"]["practice_accepted"] == 1
+    assert me["own_stats"]["practice_solved"] == 1
+
+    ordinary = (await users["alice"].get("/api/v1/users/me")).json()
+    assert ordinary["user"]["role"] == "user"
+    assert ordinary["own_stats"]["practice_submissions"] == 0
+
+
+async def test_old_snapshot_cannot_backfill_after_invalidation(admin, users, problems):
+    """R4：计算旧快照 → 归档并失效 → 旧计算写回，后续请求仍以新代事实为准。"""
+    await seed_submission(
+        username="alice", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+    generation = await rankings.current_generation()
+    assert generation is not None
+    async with session_factory() as db:
+        stale_rows = await rankings.compute_entries(db)
+    assert stale_rows[0]["solved"] == 1
+
+    archived = await write(admin, "DELETE", f"/api/v1/admin/problems/{problems[0][0]}")
+    assert archived.status_code == 204
+    # 模拟失效前开始的旧计算在失效完成后回填旧代键
+    await rankings._write_cache(generation, stale_rows, datetime.now(UTC))
+
+    after = await ranking(users["alice"])
+    by_name = {e["user"]["username"]: e for e in after["items"]}
+    assert by_name["alice"]["solved"] == 0
+    assert after["cache_hit"] is False
+
+    warmed = await ranking(users["alice"])
+    assert warmed["cache_hit"] is True
+    assert {e["user"]["username"]: e["solved"] for e in warmed["items"]}["alice"] == 0
+
+
+async def test_legacy_cache_format_rebuilt_and_cleared(admin, users, problems):
+    await seed_submission(
+        username="alice", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+    await get_redis().flushdb()
+    legacy = {
+        "generated_at": "2026-11-06T00:00:00.000Z",
+        "entries": [
+            {
+                "id": "999",
+                "username": "ghost",
+                "nickname": "ghost",
+                "solved": 99,
+                "last_ac_at": None,
+                "practice_submissions": 99,
+                "practice_accepted": 99,
+                "rank": 1,
+            }
+        ],
+    }
+    await get_redis().set(rankings.LEGACY_CACHE_KEY, json.dumps(legacy))
+    data = await ranking(users["alice"])
+    assert data["cache_hit"] is False
+    assert data["items"][0]["user"]["username"] == "alice"
+    assert "ghost" not in [e["user"]["username"] for e in data["items"]]
+    assert await get_redis().exists(rankings.LEGACY_CACHE_KEY) == 0
+
+
+async def test_flushed_redis_rejects_old_generation_backfill(admin, users, problems):
+    """R4：Redis 清空后使用新的随机代次，清空前的旧计算不能污染重建结果。"""
+    await seed_submission(
+        username="alice", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+    old_generation = await rankings.current_generation()
+    assert old_generation is not None
+    async with session_factory() as db:
+        old_rows = await rankings.compute_entries(db)
+    assert old_rows[0]["solved"] == 1
+
+    archived = await write(admin, "DELETE", f"/api/v1/admin/problems/{problems[0][0]}")
+    assert archived.status_code == 204
+    await get_redis().flushdb()
+    new_generation = await rankings.current_generation()
+    assert new_generation is not None
+    assert new_generation != old_generation
+    await rankings._write_cache(old_generation, old_rows, datetime.now(UTC))
+
+    data = await ranking(users["alice"])
+    assert data["cache_hit"] is False
+    assert {e["user"]["username"]: e["solved"] for e in data["items"]}["alice"] == 0
+
+
+async def test_concurrent_cache_misses_are_consistent(admin, users, problems):
+    await seed_practice_set(problems, users)
+    await get_redis().flushdb()
+
+    async def one() -> dict:
+        async with session_factory() as db:
+            return (
+                await rankings.get_practice_rankings(db, page=1, page_size=20, include_zero=True)
+            ).model_dump(mode="json")
+
+    results = await asyncio.gather(one(), one(), one(), one(), one())
+    for result in results:
+        assert result["total"] == 5
+        assert [e["rank"] for e in result["items"]] == [1, 1, 3, 4, 4]
+        assert [e["user"]["username"] for e in result["items"]][:3] == ["alice", "bob", "carol"]
+
+
+async def test_generation_is_shared_across_processes(admin, users, problems):
+    await seed_submission(
+        username="alice", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+    parent = await rankings.current_generation()
+    assert parent is not None
+    code = (
+        "import asyncio\n"
+        "from app.services.rankings import current_generation\n"
+        "print(asyncio.run(current_generation()))\n"
+    )
+    child = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert child.returncode == 0, child.stderr
+    assert child.stdout.strip() == parent
+
+    assert await rankings.invalidate_practice_cache() is True
+    child_after = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert child_after.returncode == 0, child_after.stderr
+    assert child_after.stdout.strip() != parent
+
+
+async def test_redis_unavailable_serves_database_and_invalidate_failure(
+    admin, users, problems, monkeypatch
+):
+    await seed_submission(
+        username="alice", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+
+    class DownRedis:
+        async def get(self, *_args, **_kwargs):
+            raise ConnectionError("redis down")
+
+        async def set(self, *_args, **_kwargs):
+            raise ConnectionError("redis down")
+
+        async def delete(self, *_args, **_kwargs):
+            raise ConnectionError("redis down")
+
+        async def exists(self, *_args, **_kwargs):
+            raise ConnectionError("redis down")
+
+    monkeypatch.setattr(rankings, "get_redis", lambda: DownRedis())
+    assert await rankings.current_generation() is None
+    assert await rankings.invalidate_practice_cache() is False
+    async with session_factory() as db:
+        data = await rankings.get_practice_rankings(db, page=1, page_size=20, include_zero=True)
+    assert data.cache_hit is False
+    assert data.items[0].user.username == "alice"
+    assert data.items[0].solved == 1
+
+
+async def test_rebuild_during_invalidation_uses_current_generation(admin, users, problems):
+    await seed_submission(
+        username="alice", problem=problems[0], verdict="AC", submitted_at=BASE_TIME
+    )
+    generation = await rankings.current_generation()
+    assert generation is not None
+    async with session_factory() as db:
+        old_rows = await rankings.compute_entries(db)
+
+    archived = await write(admin, "DELETE", f"/api/v1/admin/problems/{problems[0][0]}")
+    assert archived.status_code == 204
+    await rankings._write_cache(generation, old_rows, datetime.now(UTC))
+
+    async with session_factory() as db:
+        count = await rankings.rebuild_practice_cache(db)
+    assert count == 5
+    data = await ranking(users["alice"])
+    assert data["cache_hit"] is True
+    assert {e["user"]["username"]: e["solved"] for e in data["items"]}["alice"] == 0
 
 
 async def test_public_submission_list_has_no_internal_fields(admin, users, problems):

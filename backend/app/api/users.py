@@ -43,7 +43,7 @@ async def update_me(body: UpdateMeRequest, db: DbSession, user: CurrentUser) -> 
 async def get_profile(username: str, db: DbSession) -> PublicProfile:
     stmt = select(User).where(User.username == username.strip().lower())
     user = (await db.execute(stmt)).scalar_one_or_none()
-    if user is None or user.status != "active":
+    if user is None or user.status != "active" or user.role != "user":
         raise AppError("NOT_FOUND", "用户不存在", 404)
     return PublicProfile(
         user=UserSchema.model_validate(user),
@@ -55,7 +55,7 @@ async def get_profile(username: str, db: DbSession) -> PublicProfile:
 async def get_solved_problems(username: str, db: DbSession) -> SolvedProblemsResponse:
     stmt = select(User).where(User.username == username.strip().lower())
     user = (await db.execute(stmt)).scalar_one_or_none()
-    if user is None or user.status != "active":
+    if user is None or user.status != "active" or user.role != "user":
         raise AppError("NOT_FOUND", "用户不存在", 404)
     rows = (
         await db.execute(

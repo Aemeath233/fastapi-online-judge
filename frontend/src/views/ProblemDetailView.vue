@@ -21,6 +21,7 @@ import {
   loadPreferredLanguage,
   saveDraft,
   savePreferredLanguage,
+  type DraftKey,
 } from '@/composables/drafts'
 import { IdempotentSubmitter, submitWithRetry } from '@/composables/submission'
 import { useAuthStore } from '@/stores/auth'
@@ -42,6 +43,9 @@ const draftHint = ref('')
 
 const submitter = new IdempotentSubmitter()
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: { key: DraftKey; source: string } | null = null
+let disposed = false
+let loadGeneration = 0
 
 const statementHtml = computed(() => renderMarkdown(problem.value?.statement_md))
 const inputSpecHtml = computed(() => renderMarkdown(problem.value?.input_spec_md))
@@ -85,32 +89,57 @@ async function copy(text: string, label: string) {
   }
 }
 
+function snapshotKey(userId: string | null = store.user?.id ?? null): DraftKey {
+  return {
+    userId,
+    problemId: problem.value?.slug ?? '',
+    language: language.value,
+    context: 'practice',
+  }
+}
+
+function clearSaveTimer(): void {
+  if (saveTimer !== null) clearTimeout(saveTimer)
+  saveTimer = null
+  pendingSave = null
+}
+
 function loadSource(): void {
   if (!problem.value) return
+  clearSaveTimer()
   const draft = loadDraft(draftKey.value)
   source.value = draft ?? LANGUAGE_TEMPLATES[language.value] ?? ''
-  draftHint.value = draft ? '已恢复本地草稿' : ''
+  draftHint.value = draft !== null ? '已恢复本地草稿' : ''
   submitter.reset()
 }
 
-function scheduleSave(): void {
+function scheduleSave(key: DraftKey, value: string): void {
+  if (disposed) return
   if (saveTimer !== null) clearTimeout(saveTimer)
+  // 定时器捕获键与源码快照，避免延迟执行时读取到另一个上下文
+  pendingSave = { key, source: value }
   saveTimer = setTimeout(() => {
     saveTimer = null
-    saveDraft(draftKey.value, source.value)
+    const snapshot = pendingSave
+    pendingSave = null
+    if (disposed || !snapshot) return
+    saveDraft(snapshot.key, snapshot.source)
     draftHint.value = '草稿已自动保存到本机'
   }, 400)
 }
 
-function flushDraft(): void {
+function flushDraft(key?: DraftKey): void {
   if (saveTimer !== null) {
     clearTimeout(saveTimer)
     saveTimer = null
   }
-  if (problem.value) saveDraft(draftKey.value, source.value)
+  const snapshot = pendingSave ?? (key || problem.value ? { key: key ?? snapshotKey(), source: source.value } : null)
+  pendingSave = null
+  if (snapshot) saveDraft(snapshot.key, snapshot.source)
 }
 
 function clearLocalDraft(): void {
+  clearSaveTimer()
   clearDraft(draftKey.value)
   source.value = LANGUAGE_TEMPLATES[language.value] ?? ''
   draftHint.value = '草稿已清空'
@@ -118,12 +147,15 @@ function clearLocalDraft(): void {
 }
 
 function onLanguageChange(value: string): void {
+  // 切换语言前先按旧键保存当前源码，再加载新语言草稿
+  flushDraft(snapshotKey())
   savePreferredLanguage(store.user?.id ?? null, value)
   language.value = value
   loadSource()
 }
 
 async function load(slug: string): Promise<void> {
+  const generation = ++loadGeneration
   if (problem.value) flushDraft()
   loading.value = true
   errorMessage.value = ''
@@ -131,7 +163,9 @@ async function load(slug: string): Promise<void> {
   problem.value = null
   try {
     const detail = await getProblem(slug)
+    if (generation !== loadGeneration || String(route.params.slug) !== slug) return
     const langs = await getLanguages().catch(() => ({ items: [] as Language[] }))
+    if (generation !== loadGeneration || String(route.params.slug) !== slug) return
     problem.value = detail
     languages.value = langs.items
     const allowed = detail.allowed_languages
@@ -139,13 +173,16 @@ async function load(slug: string): Promise<void> {
     language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? 'cpp17'
     loadSource()
   } catch (error) {
+    if (generation !== loadGeneration || String(route.params.slug) !== slug) return
     if (error instanceof ApiError && error.code === 'PROBLEM_NOT_PUBLISHED') {
       notFound.value = true
     } else {
       errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
     }
   } finally {
-    loading.value = false
+    if (generation === loadGeneration && String(route.params.slug) === slug) {
+      loading.value = false
+    }
   }
 }
 
@@ -199,17 +236,21 @@ watch(
 
 watch(
   () => store.user?.id,
-  () => {
-    if (problem.value) loadSource()
+  (_id, oldId) => {
+    if (!problem.value) return
+    flushDraft({ ...snapshotKey(), userId: oldId ?? null })
+    loadSource()
   },
 )
 
-watch(source, () => {
-  scheduleSave()
+watch(source, (value) => {
+  scheduleSave({ ...draftKey.value }, value)
 })
 
 onBeforeUnmount(() => {
   flushDraft()
+  clearSaveTimer()
+  disposed = true
 })
 </script>
 
@@ -372,6 +413,11 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr) 440px;
   gap: 20px;
   align-items: start;
+}
+
+.statement,
+.editor-panel {
+  min-width: 0;
 }
 
 .head h2 {

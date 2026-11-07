@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** 草稿隔离：键包含用户/题目/语言/上下文，清理互不影响。 */
 
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   clearDraft,
@@ -50,5 +50,28 @@ describe('本地草稿隔离', () => {
     savePreferredLanguage('1', 'python3')
     expect(loadPreferredLanguage('1')).toBe('python3')
     expect(loadPreferredLanguage('2')).toBeNull()
+  })
+
+  it('保存与恢复逐字符一致（空串、中文、换行、C++ 模板与尖括号）', () => {
+    const samples = [
+      '',
+      '中文注释\n第二行\r\n第三行',
+      '#include <bits/stdc++.h>\ntemplate <class T> T f(T x) { return x; }',
+      '  \n\t ',
+    ]
+    for (const sample of samples) {
+      saveDraft(base, sample)
+      expect(loadDraft(base)).toBe(sample)
+    }
+    clearDraft(base)
+    expect(loadDraft(base)).toBeNull()
+  })
+
+  it('localStorage 写入失败时不抛出，编辑可继续', () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    expect(() => saveDraft(base, 'still-editable')).not.toThrow()
+    spy.mockRestore()
   })
 })

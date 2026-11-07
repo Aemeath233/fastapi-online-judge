@@ -22,6 +22,7 @@ const pollError = ref('')
 const detail = ref<SubmissionDetail | null>(null)
 const summary = ref<SubmissionSummary | null>(null)
 const source = ref<string | null>(null)
+let loadGeneration = 0
 
 function isDetail(value: SubmissionDetail | SubmissionSummary): value is SubmissionDetail {
   return 'current_run' in value
@@ -29,6 +30,10 @@ function isDetail(value: SubmissionDetail | SubmissionSummary): value is Submiss
 
 function isTerminal(value: SubmissionDetail | SubmissionSummary): boolean {
   return isDetail(value) ? value.current_run.state === 'FINISHED' : value.state === 'FINISHED'
+}
+
+function isCurrentRoute(id: string, generation: number): boolean {
+  return generation === loadGeneration && String(route.params.id) === id
 }
 
 const {
@@ -40,11 +45,14 @@ const {
   fetcher: () => getSubmission(String(route.params.id)),
   isTerminal,
   onData: (value) => {
+    if (String(route.params.id) !== String(value.id)) return
     pollError.value = ''
     if (isDetail(value)) {
       detail.value = value
       summary.value = null
-      if (source.value === null && value.current_run.state !== 'QUEUED') void loadSource()
+      if (source.value === null && value.current_run.state !== 'QUEUED') {
+        void loadSource(String(route.params.id), loadGeneration)
+      }
     } else {
       summary.value = value
       detail.value = null
@@ -71,15 +79,18 @@ const view = computed<SubmissionDetail | SubmissionSummary | null>(
   () => detail.value ?? summary.value,
 )
 
-async function loadSource(): Promise<void> {
+async function loadSource(id: string, generation: number): Promise<void> {
   try {
-    source.value = (await getSubmissionSource(String(route.params.id))).source_code
+    const loaded = (await getSubmissionSource(id)).source_code
+    if (!isCurrentRoute(id, generation)) return
+    source.value = loaded
   } catch {
-    source.value = null
+    if (isCurrentRoute(id, generation)) source.value = null
   }
 }
 
 async function load(id: string): Promise<void> {
+  const generation = ++loadGeneration
   disposePoll()
   loading.value = true
   errorMessage.value = ''
@@ -89,15 +100,17 @@ async function load(id: string): Promise<void> {
   source.value = null
   try {
     const data = await getSubmission(id)
+    if (!isCurrentRoute(id, generation)) return
     if (isDetail(data)) {
       detail.value = data
-      if (data.current_run.state !== 'QUEUED') void loadSource()
+      if (data.current_run.state !== 'QUEUED') void loadSource(id, generation)
     } else {
       summary.value = data
     }
     loading.value = false
     if (!isTerminal(data)) startPoll()
   } catch (error) {
+    if (!isCurrentRoute(id, generation)) return
     loading.value = false
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   }

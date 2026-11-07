@@ -195,7 +195,7 @@ Verdict 语义与方案 §8.1 一致：
 | `user` | User | 否 |
 | `stats` | `PublicPracticeStats` | 否 |
 
-**PublicPracticeStats**（全部字段始终存在）：`practice_solved` int、`practice_submissions` int、`practice_accepted` int、`last_ac_at` string **| null**（零通过为 null）。口径 = 公开已发布练习题 + 有效（effective）结果 + 普通启用账号资格；对无资格展示的用户返回 404。
+**PublicPracticeStats**（全部字段始终存在）：`practice_solved` int、`practice_submissions` int、`practice_accepted` int、`last_ac_at` string **| null**（零通过为 null）。口径 = 公开已发布练习题 + 有效（effective）结果 + **普通启用账号（role=user 且 status=active）**；对管理员、禁用账号与不存在账号，公开个人页与公开统计统一返回 404。
 
 **MeResponse**（全部字段非空）：`user: User` + `own_stats: PublicPracticeStats`（本人全部提交口径，含比赛上下文，与公开榜口径分开展示）。
 
@@ -586,6 +586,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 4. 排序：`solved DESC, last_ac_at ASC`（null 视为最小，排在最后）；主排序完全相同 → 并列同 `rank`，竞赛排名；`user_id` 仅用于并列行稳定展示。
 5. 过滤：`role=admin`、`status=disabled` 不入榜；零通过用户排在所有有通过者之后并列。
 6. 触发重算：结果发布（重判）、题目归档/可见性变更、账号禁用、缓存重建。
+7. 缓存一致性：缓存代次由共享 Redis 承载，写入使用版本化键；失效在数据库事务提交后推进代次，旧代计算结果不得成为当前缓存。旧格式缓存按未命中重建；Redis 不可用时回源 PostgreSQL（`cache_hit=false`），缓存写入/失效失败只影响陈旧窗口（不超过 TTL），不影响业务事实。
 
 ---
 
@@ -782,7 +783,7 @@ worst_case_seconds =
 
 ### 11.1 个人页去重通过题目（P4 追加）
 
-`GET /users/{username}/solved`：公开；用户不存在或禁用 → 404 `NOT_FOUND`。
+`GET /users/{username}/solved`：公开；目标账号资格与 §3.1 公开统计一致（**role=user 且 status=active**）；管理员、禁用账号、不存在账号统一 404 `NOT_FOUND`。匿名、本人、其他用户与管理员调用同一公共入口时均按目标账号资格判断；`/users/me` 不受此限（管理员与普通用户均可读取本人资料与全量统计）。
 
 **200 `SolvedProblemsResponse`**
 

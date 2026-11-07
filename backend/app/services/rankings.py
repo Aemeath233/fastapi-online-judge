@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +27,9 @@ from app.schemas.rankings import (
 logger = get_logger("app.rankings")
 settings = get_settings()
 
-CACHE_KEY = "rankings:practice:v1"
+CACHE_PREFIX = "rankings:practice:v1"
+LEGACY_CACHE_KEY = CACHE_PREFIX
+GENERATION_KEY = f"{CACHE_PREFIX}:generation"
 RULE_VERSION = "practice-v1"
 
 _RANKING_SQL = text(
@@ -120,9 +123,41 @@ def _payload(rows: list[dict[str, Any]], generated_at: datetime) -> dict[str, An
     return {"generated_at": to_rfc3339_ms(generated_at), "entries": rows}
 
 
-async def _read_cache() -> dict[str, Any] | None:
+def _cache_key(generation: str) -> str:
+    return f"{CACHE_PREFIX}:g:{generation}"
+
+
+def _decode(value: bytes | str | None) -> str | None:
+    if value is None:
+        return None
+    return value.decode() if isinstance(value, bytes) else value
+
+
+async def current_generation() -> str | None:
+    """读取共享缓存代次；缺失时以随机令牌原子初始化。
+
+    随机令牌保证 Redis 清空/重启后旧代次不会与新代次复用；
+    Redis 不可用时返回 None，调用方回源数据库且不写缓存。
+    """
     try:
-        raw = await get_redis().get(CACHE_KEY)
+        redis = get_redis()
+        generation = _decode(await redis.get(GENERATION_KEY))
+        if generation:
+            return generation
+        candidate = uuid4().hex
+        created = await redis.set(GENERATION_KEY, candidate, nx=True)
+        if created:
+            # 旧格式（无代次）缓存按安全未命中处理，随后重建
+            await redis.delete(LEGACY_CACHE_KEY)
+        return _decode(await redis.get(GENERATION_KEY))
+    except Exception as exc:
+        logger.warning("rankings_generation_read_failed", error=str(exc))
+        return None
+
+
+async def _read_cache(generation: str) -> dict[str, Any] | None:
+    try:
+        raw = await get_redis().get(_cache_key(generation))
     except Exception as exc:
         logger.warning("rankings_cache_read_failed", error=str(exc))
         return None
@@ -137,28 +172,35 @@ async def _read_cache() -> dict[str, Any] | None:
     return data
 
 
-async def _write_cache(rows: list[dict[str, Any]], generated_at: datetime) -> None:
+async def _write_cache(generation: str, rows: list[dict[str, Any]], generated_at: datetime) -> bool:
     try:
         await get_redis().set(
-            CACHE_KEY,
+            _cache_key(generation),
             json.dumps(_payload(rows, generated_at), ensure_ascii=False),
             ex=settings.rankings_cache_seconds,
         )
+        return True
     except Exception as exc:
         logger.warning("rankings_cache_write_failed", error=str(exc))
+        return False
 
 
-async def invalidate_practice_cache() -> None:
+async def invalidate_practice_cache() -> bool:
+    """在数据库事务提交后推进代次；旧代计算只能写入旧代键。"""
     try:
-        await get_redis().delete(CACHE_KEY)
+        await get_redis().set(GENERATION_KEY, uuid4().hex)
+        return True
     except Exception as exc:
         logger.warning("rankings_cache_invalidate_failed", error=str(exc))
+        return False
 
 
 async def rebuild_practice_cache(db: AsyncSession) -> int:
+    generation = await current_generation()
     generated_at = datetime.now(UTC)
     rows = await compute_entries(db)
-    await _write_cache(rows, generated_at)
+    if generation is not None:
+        await _write_cache(generation, rows, generated_at)
     return len(rows)
 
 
@@ -169,7 +211,8 @@ async def get_practice_rankings(
     page_size: int,
     include_zero: bool,
 ) -> PracticeRankingResponse:
-    cached = await _read_cache()
+    generation = await current_generation()
+    cached = await _read_cache(generation) if generation is not None else None
     if cached is not None:
         rows = list(cached["entries"])
         generated_at = _parse_time(cached.get("generated_at")) or datetime.now(UTC)
@@ -177,7 +220,9 @@ async def get_practice_rankings(
     else:
         generated_at = datetime.now(UTC)
         rows = await compute_entries(db)
-        await _write_cache(rows, generated_at)
+        if generation is not None:
+            # 计算期间若发生失效，代次已推进；本结果只写入旧代键，不成为当前缓存
+            await _write_cache(generation, rows, generated_at)
         cache_hit = False
 
     if not include_zero:
