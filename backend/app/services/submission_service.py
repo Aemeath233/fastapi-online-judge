@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
 from app.models import (
+    ContestProblem,
     IdempotencyRecord,
     JudgeCaseResult,
     JudgeRun,
@@ -24,6 +25,7 @@ from app.models import (
     TestCase,
     User,
 )
+from app.schemas.contest import SystemErrorAckResponse
 from app.schemas.submission import (
     CaseResult,
     RejudgeAccepted,
@@ -34,7 +36,7 @@ from app.schemas.submission import (
     SubmissionSummary,
     SubmissionUser,
 )
-from app.services import audit
+from app.services import audit, contest_standings
 
 settings = get_settings()
 
@@ -302,6 +304,15 @@ async def summary_for(
     effective = (
         await db.get(JudgeRun, submission.effective_run_id) if submission.effective_run_id else None
     )
+    contest_label = None
+    if submission.contest_problem_id is not None:
+        contest_label = (
+            await db.execute(
+                select(ContestProblem.label).where(
+                    ContestProblem.id == submission.contest_problem_id
+                )
+            )
+        ).scalar_one_or_none()
     source_run = effective or current
     assert user is not None and problem is not None and profile is not None
     return SubmissionSummary(
@@ -309,7 +320,7 @@ async def summary_for(
         user=SubmissionUser(id=user.id, username=user.username, nickname=user.nickname),
         problem=SubmissionProblem(id=problem.id, slug=problem.slug, title=problem.title),
         contest_id=submission.contest_id,
-        contest_label=None,
+        contest_label=contest_label,
         language_key=profile.language_key,
         state=current.state,  # type: ignore[arg-type]
         verdict=current.verdict,  # type: ignore[arg-type]
@@ -465,11 +476,55 @@ async def rejudge(
             _record_conflict(existing, request_hash)
             return RejudgeAccepted.model_validate(existing.response)
         raise exc
+    if submission.contest_id is not None:
+        await contest_standings.invalidate_contest_standings(submission.contest_id)
     return RejudgeAccepted.model_validate(payload)
+
+
+async def acknowledge_system_error(
+    db: AsyncSession,
+    admin: User,
+    *,
+    run_id: int,
+    reason: str,
+    request_id: str | None = None,
+) -> SystemErrorAckResponse:
+    run = (
+        await db.execute(select(JudgeRun).where(JudgeRun.id == run_id).with_for_update())
+    ).scalar_one_or_none()
+    if run is None:
+        raise AppError("NOT_FOUND", "评测运行不存在", 404)
+    if run.verdict != "SE":
+        raise AppError("NOT_SYSTEM_ERROR", "该运行不是系统错误", 409)
+    now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+    run.se_acknowledged_at = now
+    run.se_acknowledged_by = admin.id
+    run.se_acknowledgement_reason = reason
+    submission = await db.get(Submission, run.submission_id)
+    await audit.record(
+        db,
+        actor_id=admin.id,
+        action="judge_run.acknowledge_system_error",
+        object_type="judge_run",
+        object_id=run.id,
+        summary="确认系统错误已人工处理",
+        reason=reason,
+        request_id=request_id,
+    )
+    await db.commit()
+    if submission is not None and submission.contest_id is not None:
+        await contest_standings.invalidate_contest_standings(submission.contest_id)
+    return SystemErrorAckResponse(
+        run_id=run.id,
+        acknowledged_by=admin.id,
+        acknowledged_at=now,
+        reason=reason,
+    )
 
 
 __all__ = [
     "accept_practice_submission",
+    "acknowledge_system_error",
     "rejudge",
     "load_submission",
     "load_runs",

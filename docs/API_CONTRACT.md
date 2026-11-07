@@ -520,7 +520,11 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | GET | `/contests/{id}/problems/{label}` | 200 `ContestProblemDetail` | 见下方题面时间矩阵 |
 | POST | `/contests/{id}/submissions` | 202 `SubmissionAccepted` | 见 7.3 |
 | GET | `/contests/{id}/submissions` | 200 分页 `SubmissionSummary` | 本人；管理员可加 `username?` 查全量；赛前任何读取 → 403 `CONTEST_NOT_STARTED` |
+| GET | `/contests/{id}/submissions/{submission_id}` | 200 `SubmissionSummary \| SubmissionDetail` | 本人或管理员；比赛/提交不匹配 404；比赛未开始 403（管理员 200） |
+| GET | `/contests/{id}/submissions/{submission_id}/source` | 200 `SubmissionSource` | 本人或管理员；否则 404 |
 | GET | `/contests/{id}/standings` | 200 `ContestStandingsResponse` | 已发布且 `now >= start_at` 可读；赛前 403 `CONTEST_NOT_STARTED` |
+
+> 比赛提交不进入通用 `/submissions` 列表，也不能通过 `/submissions/{id}` 读取（统一 404）；详情、源码与轮询必须走比赛路由，避免绕过比赛题面权限。
 
 **题面时间矩阵 [定稿，方案 §4.2 的细化]**
 
@@ -556,6 +560,46 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 - 锁等待跨越 `end_at` → 取锁后的数据库时间重新校验 → 409。
 - 截止前受理、截止后才评测完成 → 正常计分。
 - 截止后幂等重放已受理请求 → 202 原结果，计分不变。
+
+---
+
+### 7.4 管理端比赛接口（P5 追加）
+
+管理路由统一先管理员资格（非管理员 404），再 Origin/CSRF 校验。
+
+| 方法 | 路由 | 说明 | 成功 |
+| --- | --- | --- | --- |
+| POST | `/admin/contests` | 创建草稿比赛 | 201 `AdminContestDetail` |
+| GET | `/admin/contests` | 全部比赛分页（含 draft/cancelled；`status?` 过滤管理状态） | 200 `Page[AdminContestSummary]` |
+| GET | `/admin/contests/{id}` | 管理详情（含题目绑定与版本） | 200 `AdminContestDetail` |
+| PATCH | `/admin/contests/{id}` | 编辑；`now >= start_at` 后 409 `CONTEST_STARTED`，`cancelled` 后 409 `CONTEST_CANCELLED` | 200 `AdminContestDetail` |
+| POST | `/admin/contests/{id}/publish` | 发布前校验并锁定题目版本 | 200 `AdminContestDetail` |
+| POST | `/admin/contests/{id}/cancel` | 取消；已取消幂等返回 | 200 `AdminContestDetail` |
+
+**ContestWriteRequest（创建/编辑共用；编辑字段均可省略）**
+
+| 字段 | 类型 | 可空 | 约束 |
+| --- | --- | --- | --- |
+| `title` | string | 创建时否 | 1–120 |
+| `description_md` | string | 是 | 清洗由前端统一入口完成 |
+| `start_at` / `end_at` | string | 创建时否 | `start_at < end_at` |
+| `registration_open_at` | string | 创建时否 | `<= registration_close_at` |
+| `registration_close_at` | string | 是 | 默认 `end_at`，且 `<= end_at` |
+| `penalty_seconds` | int | 是 | 默认 1200，范围 0–7200 |
+| `allowed_languages` | string[] | 是 | 默认 `["cpp17","python3"]`，均须为启用语言 |
+| `problems` | `{problem_id, version_id, label}`[] | 创建时否 | label 1–8 位大写字母/数字且唯一；version 属于该题目且已发布、测试集完整 |
+
+**发布校验**：时间有序、报名窗有序、至少 1 道题、每个版本已发布且测试集非空、比赛与题目语言白名单存在交集、题目未被归档；失败 422 `VALIDATION_ERROR`（`details.errors[]`）。发布成功后 `status=published`，题目版本在比赛中固定；开始后任何配置修改返回 409 `CONTEST_STARTED`。
+
+**AdminContestSummary / AdminContestDetail**：在 `ContestListItem` 基础上增加 `created_at`、`published_at`（可空）与 `problems`（仅 Detail）。
+
+### 7.5 SE 人工确认（P5 追加）
+
+`POST /admin/judge-runs/{run_id}/acknowledge-system-error`，body `{"reason": "..."}`（1–200 字符），需 CSRF。
+
+- 仅 `verdict=SE` 的 run 可确认，否则 409 `NOT_SYSTEM_ERROR`；重复确认幂等更新原因。
+- 保存 `acknowledged_by`、`acknowledged_at`、`reason`，原始 verdict 与 `internal_error_code` 保留。
+- 200 `{run_id, acknowledged_by, acknowledged_at, reason}`；确认后比赛榜 `unresolved_system_errors` 减少并失效缓存。
 
 ---
 

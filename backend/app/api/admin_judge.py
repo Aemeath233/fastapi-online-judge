@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.api.deps import AdminUser, DbSession
 from app.core.errors import AppError
 from app.judge.client import create_client
+from app.schemas.contest import SystemErrorAckRequest, SystemErrorAckResponse
 from app.schemas.submission import JudgeHealth, RejudgeAccepted
 from app.services import submission_service
 from app.services.submission_service import validate_idempotency_key
@@ -47,6 +48,30 @@ async def rejudge_submission(
         submission_id=sid,
         idempotency_key=key,
         reason=reason,
+        request_id=getattr(request.state, "request_id", None),
+    )
+
+
+@router.post(
+    "/judge-runs/{run_id}/acknowledge-system-error",
+    response_model=SystemErrorAckResponse,
+)
+async def acknowledge_system_error(
+    run_id: str,
+    body: SystemErrorAckRequest,
+    request: Request,
+    db: DbSession,
+    admin: AdminUser,
+) -> SystemErrorAckResponse:
+    try:
+        rid = int(run_id)
+    except ValueError:
+        raise AppError("NOT_FOUND", "评测运行不存在", 404) from None
+    return await submission_service.acknowledge_system_error(
+        db,
+        admin,
+        run_id=rid,
+        reason=body.reason,
         request_id=getattr(request.state, "request_id", None),
     )
 

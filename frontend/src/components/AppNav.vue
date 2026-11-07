@@ -22,10 +22,12 @@ async function onLogout() {
       <nav class="links">
         <router-link to="/">首页</router-link>
         <router-link to="/problems">题库</router-link>
+        <router-link to="/contests">比赛</router-link>
         <router-link to="/submissions">提交</router-link>
         <router-link to="/rankings">排行榜</router-link>
         <template v-if="store.isAuthenticated">
           <router-link v-if="store.isAdmin" to="/admin/problems">管理</router-link>
+          <router-link v-if="store.isAdmin" to="/admin/contests">比赛管理</router-link>
           <router-link to="/profile">我的</router-link>
           <router-link to="/settings">设置</router-link>
           <span class="whoami">{{ store.user?.nickname || store.user?.username }}</span>

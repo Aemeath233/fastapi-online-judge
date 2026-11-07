@@ -396,45 +396,59 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 ## A6 比赛
 
+验收日期 2026-11-07。证据：后端 **254 passed / 26 skipped**（`tests/test_contests.py` 17 项）、真实沙箱 **25 passed**、前端 **50 passed**；浏览器 3 普通账号 + 1 管理员 + 3 道题完整演练，13/13 检查与 3/3 管理端检查通过，10 张截图（`%TEMP%\oj_p5_walk\`）。
+
 ### A6.1 时间和权限
 
-- [ ] 创建、发布、取消及派生时间状态正确。
-- [ ] 报名开闭时间、重复报名、赛前取消、禁用账号规则正确。
-- [ ] 赛前通过比赛、题库、版本与提交接口查询，私有题面保持权限边界。
-- [ ] 恰好 start_at 可以受理，恰好 end_at 结束受理。
-- [ ] 截止前受理、赛后完成的提交参与正式排名。
-- [ ] 客户端时间错误或绕过倒计时，服务端仍按数据库时间检查。
-- [ ] 锁等待跨越截止时间后使用实际数据库当前时间重新校验。
-- [ ] 题目、版本、语言白名单与比赛关系经过服务端验证。
-- [ ] 开始后的时间、题目版本和计分规则锁定。
-- [ ] 管理员测试提交单独标记，榜单根据正式提交计算。
-- [ ] 赛后登录用户可以在比赛上下文回顾，公开题库发布单独控制。
+- [x] 创建、发布、取消及派生时间状态正确。（`test_admin_contest_create_publish_and_lock`、`test_admin_contest_publish_validation`；浏览器管理端发布/取消截图 `9-admin-contest-published`、`10-admin-contest-cancelled`）
+- [x] 报名开闭时间、重复报名、赛前取消、禁用账号规则正确。（`test_registration_window_duplicate_cancel_and_reregister`：窗口内 201、重复 409、取消 204、再报名 201、窗口外 409、禁用账号 401/403）
+- [x] 赛前通过比赛、题库、版本与提交接口查询，私有题面保持权限边界。（`test_problem_access_matrix_and_private_problem`：赛前匿名/登录 403、管理员 200；`/problems/{private}` 404；进行中匿名 401、未报名 403、报名 200）
+- [x] 恰好 start_at 可以受理，恰好 end_at 结束受理。（`test_submission_window_exact_start_end_and_lock_wait` 以数据库时钟固定 `start_at` 受理、`end_at` 返回 409 `CONTEST_ENDED`）
+- [x] 截止前受理、赛后完成的提交参与正式排名。（`test_submission_before_end_counted_after_end`：`submitted_at < end`、`finished_at > end` 仍 solved=1）
+- [x] 客户端时间错误或绕过倒计时，服务端仍按数据库时间检查。（提交服务只读取 `clock_timestamp()`；`test_submission_window...` 与锁等待用例均不依赖客户端时间）
+- [x] 锁等待跨越截止时间后使用实际数据库当前时间重新校验。（`test_submission_window_exact_start_end_and_lock_wait`：持锁事务以数据库时钟把 `end_at` 推到过去，等待中的提交取锁后返回 409；`_lock_contest` 使用 `populate_existing` 刷新陈旧配置）
+- [x] 题目、版本、语言白名单与比赛关系经过服务端验证。（`test_admin_contest_publish_validation`、`test_contest_submission_eligibility_and_language_whitelist`：未报名 403、语言白名单 422、非比赛题目 404）
+- [x] 开始后的时间、题目版本和计分规则锁定。（`test_admin_contest_create_publish_and_lock`：`now >= start_at` 后 PATCH 409 `CONTEST_STARTED`；比赛提交绑定 `contest_problem.problem_version_id`）
+- [x] 管理员测试提交单独标记，榜单根据正式提交计算。（`test_admin_test_submission_is_not_official`、`test_acm_standings_scoring_pending_and_se`；前端详情与列表显示“测试提交”徽标，浏览器 `7-admin-test-submission`；榜单不含 admin）
+- [x] 赛后登录用户可以在比赛上下文回顾，公开题库发布单独控制。（`test_problem_access_matrix_and_private_problem`：ended 匿名 401、登录未报名 200；私有题 `/problems/{slug}` 始终 404，需管理员单独发布）
 
 ### A6.2 固定计分样例
 
 以比赛开始时间为零，罚时 20 分钟。
 
-| 输入记录 | 预期 |
-| --- | --- |
-| A 在第 10 分钟 AC | 解题 1，罚时 10 分钟 |
-| A 第 5 分钟 WA，第 10 分钟 AC | 解题 1，罚时 30 分钟 |
-| A 第 5 分钟 CE，第 10 分钟 AC | 解题 1，罚时 10 分钟 |
-| A 第 5 分钟 SE，第 10 分钟 AC | 解题 1，罚时 10 分钟，SE 单独统计 |
-| A 连续 3 次 WA | 解题 0，罚时 0，错误次数 3 |
-| A 第 10 分钟 AC，第 15 分钟 WA | 解题 1，罚时 10 分钟 |
-| A 第 10 分钟 AC，第 15 分钟 AC | 使用第 10 分钟 AC |
-| 前序 WA 重判成第 5 分钟 AC | 最早 AC 和罚时重算 |
-| 最早 AC 重判为 WA，之后仍有 AC | 使用后续 AC 并重算之前错误次数 |
+| 输入记录 | 预期 | 证据 |
+| --- | --- | --- |
+| A 在第 10 分钟 AC | 解题 1，罚时 10 分钟 | `test_multiple_ac_and_three_wa_rules`（A 最早 AC +10 → 600s） |
+| A 第 5 分钟 WA，第 10 分钟 AC | 解题 1，罚时 30 分钟 | `test_acm_standings_scoring_pending_and_se`（alice A = 1800s） |
+| A 第 5 分钟 CE，第 10 分钟 AC | 解题 1，罚时 10 分钟 | 同用例 alice B：CE 不计罚时，AC +30 → 1800s |
+| A 第 5 分钟 SE，第 10 分钟 AC | 解题 1，罚时 10 分钟，SE 单独统计 | `carol` A：SE 不罚、`se_count=1`；`test_acm...` 断言 |
+| A 连续 3 次 WA | 解题 0，罚时 0，错误次数 3 | `test_multiple_ac_and_three_wa_rules`（B 题 failed、attempts=3、penalty=0、wrong_count=3） |
+| A 第 10 分钟 AC，第 15 分钟 WA | 解题 1，罚时 10 分钟 | `test_acm...` alice C：AC +50 后 WA +55，罚时 3000s |
+| A 第 10 分钟 AC，第 15 分钟 AC | 使用第 10 分钟 AC | `test_multiple_ac_and_three_wa_rules`（A 两次 AC → 600s） |
+| 前序 WA 重判成第 5 分钟 AC | 最早 AC 和罚时重算 | `test_rejudge_changes_standings_and_cache_rebuild`（alice 6600 → 5100） |
+| 最早 AC 重判为 WA，之后仍有 AC | 使用后续 AC 并重算之前错误次数 | 同一用例 bob A：AC→WA 后 solved=1、罚时 2400s |
 
-- [ ] WA、TLE、MLE、OLE、RE 都参与首次 AC 前罚时。
-- [ ] `(submitted_at, submission_id)` 排序在同时间提交时确定。
-- [ ] 排名按解题数、罚时、最后一次计分 AC 时间排序，完全同分并列。
-- [ ] 零通过选手、待判选手、管理员和禁用账号的榜单资格一致。
-- [ ] pending、SE 和重判中状态在榜单正确标记。
-- [ ] SE 人工确认记录操作者、时间和原因，原始评测状态继续可追溯。
-- [ ] 结算中、已结算与赛后重判触发的状态准确。
-- [ ] 重建缓存与直接查询得到相同排名，多个字段来自一致快照。
-- [ ] 3 个普通账号、1 个管理员、3 道题完成完整比赛演练。
+- [x] WA、TLE、MLE、OLE、RE 都参与首次 AC 前罚时。（`test_penalty_verdicts_before_first_ac`：5 类各 1 次 → 600 + 5×1200）
+- [x] `(submitted_at, submission_id)` 排序在同时间提交时确定。（`test_same_timestamp_order_by_submission_id`：同一时刻 2 WA + AC → attempts=2、罚时 3000s）
+- [x] 排名按解题数、罚时、最后一次计分 AC 时间排序，完全同分并列。（`test_acm_standings_scoring_pending_and_se`：alice 3 题第一；bob/dave 完全同分并列；`test_ranking_order...` 竞赛排名）
+- [x] 零通过选手、待判选手、管理员和禁用账号的榜单资格一致。（同用例 erin 零通过入榜、carol 待判入榜、root 测试提交不入榜；`test_disabled_user_filtered_from_standings` 禁用 alice 后移除）
+- [x] pending、SE 和重判中状态在榜单正确标记。（`test_acm...`：carol pending=1、se_count=1、unresolved=1；`provisional=true`；重判创建 QUEUED 期间保留旧 effective）
+- [x] SE 人工确认记录操作者、时间和原因，原始评测状态继续可追溯。（`POST /admin/judge-runs/{id}/acknowledge-system-error`；`test_acm...` 断言 `verdict=SE` 保留、`se_acknowledged_by/at/reason` 写入、unresolved 归零）
+- [x] 结算中、已结算与赛后重判触发的状态准确。（同用例：SE 确认后仍有 pending → 临时榜；待判完成后 `provisional=false`、`pending_count=0`）
+- [x] 重建缓存与直接查询得到相同排名，多个字段来自一致快照。（`test_rejudge...`：`rebuild_contest_standings` 与 `get_standings` 一致；Redis flush 后重算一致；CLI `rebuild-contest-standings`）
+- [x] 3 个普通账号、1 个管理员、3 道题完成完整比赛演练。（浏览器 13/13：报名 → 三题提交 → 榜单；实际排名 u1 rank1 solved3 penalty 554s、u3 rank2 703s、u2 rank3 1843s，`provisional=false`，admin/测试提交不入榜）
+
+### 浏览器比赛演练记录
+
+```text
+环境：Playwright Chromium；Vite 5173；API 8000；Dispatcher；Celery --pool=solo；真实 go-judge
+脚本：%TEMP%\oj_p5_walkthrough.py、%TEMP%\oj_p5_admin_walk.py
+截图：%TEMP%\oj_p5_walk\（10 张：提交详情、比赛列表/详情/未开始、提交列表、榜单、
+      管理员测试提交、管理列表/发布/取消）
+流程：管理员创建并发布进行中比赛（3 题）→ 3 普通账号报名 → 各自提交（u2 A 先 WA 后 AC）
+     → 比赛详情/题面/提交列表 → 榜单 → 管理员测试提交（标记“测试提交”，不入榜）
+     → 管理端发布草稿比赛、取消未开始比赛
+```
 
 ## A7 维护与恢复
 

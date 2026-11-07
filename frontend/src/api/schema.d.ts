@@ -251,6 +251,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Contests */
+        get: operations["list_contests_api_v1_contests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contest */
+        get: operations["get_contest_api_v1_contests__contest_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Contest */
+        post: operations["register_contest_api_v1_contests__contest_id__registration_post"];
+        /** Unregister Contest */
+        delete: operations["unregister_contest_api_v1_contests__contest_id__registration_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Contest Problems */
+        get: operations["list_contest_problems_api_v1_contests__contest_id__problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/problems/{label}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contest Problem */
+        get: operations["get_contest_problem_api_v1_contests__contest_id__problems__label__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Contest Submissions */
+        get: operations["list_contest_submissions_api_v1_contests__contest_id__submissions_get"];
+        put?: never;
+        /** Create Contest Submission */
+        post: operations["create_contest_submission_api_v1_contests__contest_id__submissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contest Submission */
+        get: operations["get_contest_submission_api_v1_contests__contest_id__submissions__submission_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/submissions/{submission_id}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contest Submission Source */
+        get: operations["get_contest_submission_source_api_v1_contests__contest_id__submissions__submission_id__source_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/standings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contest Standings */
+        get: operations["get_contest_standings_api_v1_contests__contest_id__standings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/submissions": {
         parameters: {
             query?: never;
@@ -546,6 +701,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/judge-runs/{run_id}/acknowledge-system-error": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Acknowledge System Error */
+        post: operations["acknowledge_system_error_api_v1_admin_judge_runs__run_id__acknowledge_system_error_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/judge-health": {
         parameters: {
             query?: never;
@@ -557,6 +729,76 @@ export interface paths {
         get: operations["judge_health_api_v1_admin_judge_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/contests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin List Contests */
+        get: operations["admin_list_contests_api_v1_admin_contests_get"];
+        put?: never;
+        /** Admin Create Contest */
+        post: operations["admin_create_contest_api_v1_admin_contests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/contests/{contest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Get Contest */
+        get: operations["admin_get_contest_api_v1_admin_contests__contest_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Admin Update Contest */
+        patch: operations["admin_update_contest_api_v1_admin_contests__contest_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/contests/{contest_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Publish Contest */
+        post: operations["admin_publish_contest_api_v1_admin_contests__contest_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/contests/{contest_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Cancel Contest */
+        post: operations["admin_cancel_contest_api_v1_admin_contests__contest_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -635,6 +877,103 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdminContestDetail */
+        AdminContestDetail: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Description Md */
+            description_md: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "cancelled";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "running" | "ended";
+            /** Start At */
+            start_at: string;
+            /** End At */
+            end_at: string;
+            /** Registration Open At */
+            registration_open_at: string;
+            /** Registration Close At */
+            registration_close_at: string;
+            /** Penalty Seconds */
+            penalty_seconds: number;
+            /** Allowed Languages */
+            allowed_languages: string[];
+            /** Problem Count */
+            problem_count: number;
+            /** Created By */
+            created_by: string;
+            /** Created At */
+            created_at: string;
+            /** Published At */
+            published_at?: string | null;
+            /** Problems */
+            problems: components["schemas"]["AdminContestProblem"][];
+        };
+        /** AdminContestProblem */
+        AdminContestProblem: {
+            /** Label */
+            label: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Problem Id */
+            problem_id: string;
+            /** Version Id */
+            version_id: string;
+            /** Problem Slug */
+            problem_slug: string;
+            /** Problem Title */
+            problem_title: string;
+            /** Version No */
+            version_no: number;
+        };
+        /** AdminContestSummary */
+        AdminContestSummary: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Description Md */
+            description_md: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "cancelled";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "running" | "ended";
+            /** Start At */
+            start_at: string;
+            /** End At */
+            end_at: string;
+            /** Registration Open At */
+            registration_open_at: string;
+            /** Registration Close At */
+            registration_close_at: string;
+            /** Penalty Seconds */
+            penalty_seconds: number;
+            /** Allowed Languages */
+            allowed_languages: string[];
+            /** Problem Count */
+            problem_count: number;
+            /** Created By */
+            created_by: string;
+            /** Created At */
+            created_at: string;
+            /** Published At */
+            published_at?: string | null;
+        };
         /** AdminProblemDetail */
         AdminProblemDetail: {
             /** Id */
@@ -782,6 +1121,298 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** ContestCreateRequest */
+        ContestCreateRequest: {
+            /** Title */
+            title: string;
+            /**
+             * Description Md
+             * @default
+             */
+            description_md: string;
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /**
+             * Registration Open At
+             * Format: date-time
+             */
+            registration_open_at: string;
+            /** Registration Close At */
+            registration_close_at?: string | null;
+            /**
+             * Penalty Seconds
+             * @default 1200
+             */
+            penalty_seconds: number;
+            /** Allowed Languages */
+            allowed_languages?: string[];
+            /** Problems */
+            problems: components["schemas"]["ContestProblemWrite"][];
+        };
+        /** ContestDetail */
+        ContestDetail: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Description Md */
+            description_md: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "cancelled";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "running" | "ended";
+            /** Server Time */
+            server_time: string;
+            /** Start At */
+            start_at: string;
+            /** End At */
+            end_at: string;
+            /** Registration Open At */
+            registration_open_at: string;
+            /** Registration Close At */
+            registration_close_at: string;
+            /** Penalty Seconds */
+            penalty_seconds: number;
+            /** Allowed Languages */
+            allowed_languages: string[];
+            /** Problem Count */
+            problem_count: number;
+            registration: components["schemas"]["RegistrationInfo"] | null;
+            /** Created By */
+            created_by: string;
+        };
+        /** ContestListItem */
+        ContestListItem: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Description Md */
+            description_md: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "cancelled";
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "upcoming" | "running" | "ended";
+            /** Server Time */
+            server_time: string;
+            /** Start At */
+            start_at: string;
+            /** End At */
+            end_at: string;
+            /** Registration Open At */
+            registration_open_at: string;
+            /** Registration Close At */
+            registration_close_at: string;
+            /** Penalty Seconds */
+            penalty_seconds: number;
+            /** Allowed Languages */
+            allowed_languages: string[];
+            /** Problem Count */
+            problem_count: number;
+            registration: components["schemas"]["RegistrationInfo"] | null;
+            /** Created By */
+            created_by: string;
+        };
+        /** ContestProblemDetail */
+        ContestProblemDetail: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Difficulty
+             * @enum {string}
+             */
+            difficulty: "easy" | "medium" | "hard";
+            /** Tags */
+            tags: components["schemas"]["Tag"][];
+            /** Statement Md */
+            statement_md: string;
+            /** Input Spec Md */
+            input_spec_md: string;
+            /** Output Spec Md */
+            output_spec_md: string;
+            /** Hint Md */
+            hint_md: string | null;
+            /** Samples */
+            samples: components["schemas"]["Sample"][];
+            limits: components["schemas"]["Limits"];
+            /**
+             * Checker
+             * @enum {string}
+             */
+            checker: "tokens" | "exact";
+            /** Allowed Languages */
+            allowed_languages: string[];
+            version: components["schemas"]["VersionRef"];
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "public";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "archived";
+            context: components["schemas"]["ContextInfo"];
+            /** Contest Id */
+            contest_id: string;
+            /** Label */
+            label: string;
+        };
+        /** ContestProblemItem */
+        ContestProblemItem: {
+            /** Label */
+            label: string;
+            /** Title */
+            title: string;
+            /** Ordinal */
+            ordinal: number;
+        };
+        /** ContestProblemListResponse */
+        ContestProblemListResponse: {
+            /** Items */
+            items: components["schemas"]["ContestProblemItem"][];
+        };
+        /** ContestProblemWrite */
+        ContestProblemWrite: {
+            /** Problem Id */
+            problem_id: number;
+            /** Version Id */
+            version_id: number;
+            /** Label */
+            label: string;
+        };
+        /** ContestStandingProblem */
+        ContestStandingProblem: {
+            /** Label */
+            label: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "solved" | "failed" | "pending" | "untouched";
+            /** Attempts */
+            attempts: number;
+            /** Penalty Seconds */
+            penalty_seconds: number;
+            /** First Ac At */
+            first_ac_at: string | null;
+        };
+        /** ContestStandingUser */
+        ContestStandingUser: {
+            /** Id */
+            id: string;
+            /** Username */
+            username: string;
+            /** Nickname */
+            nickname: string;
+        };
+        /** ContestStandingsEntry */
+        ContestStandingsEntry: {
+            /** Rank */
+            rank: number;
+            user: components["schemas"]["ContestStandingUser"];
+            /** Solved */
+            solved: number;
+            /** Penalty Seconds */
+            penalty_seconds: number;
+            /** Last Ac At */
+            last_ac_at: string | null;
+            /** Pending Count */
+            pending_count: number;
+            /** Wrong Count */
+            wrong_count: number;
+            /** Ce Count */
+            ce_count: number;
+            /** Se Count */
+            se_count: number;
+            /** Problems */
+            problems: components["schemas"]["ContestStandingProblem"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "disabled";
+        };
+        /** ContestStandingsResponse */
+        ContestStandingsResponse: {
+            /** Items */
+            items: components["schemas"]["ContestStandingsEntry"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Generated At */
+            generated_at: string;
+            /**
+             * Rule Version
+             * @default acm-v1
+             * @constant
+             */
+            rule_version: "acm-v1";
+            /** Provisional */
+            provisional: boolean;
+            /** Pending Count */
+            pending_count: number;
+            /** Unresolved System Errors */
+            unresolved_system_errors: number;
+        };
+        /** ContestSubmissionCreate */
+        ContestSubmissionCreate: {
+            /** Problem Label */
+            problem_label: string;
+            /** Language Key */
+            language_key: string;
+            /** Source Code */
+            source_code: string;
+        };
+        /** ContestUpdateRequest */
+        ContestUpdateRequest: {
+            /** Title */
+            title?: string | null;
+            /** Description Md */
+            description_md?: string | null;
+            /** Start At */
+            start_at?: string | null;
+            /** End At */
+            end_at?: string | null;
+            /** Registration Open At */
+            registration_open_at?: string | null;
+            /** Registration Close At */
+            registration_close_at?: string | null;
+            /** Penalty Seconds */
+            penalty_seconds?: number | null;
+            /** Allowed Languages */
+            allowed_languages?: string[] | null;
+            /** Problems */
+            problems?: components["schemas"]["ContestProblemWrite"][] | null;
+        };
         /** ContextInfo */
         ContextInfo: {
             /** Contest Id */
@@ -907,10 +1538,32 @@ export interface components {
             user: components["schemas"]["User"];
             own_stats: components["schemas"]["PublicPracticeStats"];
         };
+        /** Page[AdminContestSummary] */
+        Page_AdminContestSummary_: {
+            /** Items */
+            items: components["schemas"]["AdminContestSummary"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
         /** Page[AdminProblemDetail] */
         Page_AdminProblemDetail_: {
             /** Items */
             items: components["schemas"]["AdminProblemDetail"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[ContestListItem] */
+        Page_ContestListItem_: {
+            /** Items */
+            items: components["schemas"]["ContestListItem"][];
             /** Page */
             page: number;
             /** Page Size */
@@ -1118,6 +1771,16 @@ export interface components {
             password: string;
             /** Nickname */
             nickname?: string | null;
+        };
+        /** RegistrationInfo */
+        RegistrationInfo: {
+            /** Registered */
+            registered: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "cancelled";
         };
         /** RejudgeAccepted */
         RejudgeAccepted: {
@@ -1371,6 +2034,22 @@ export interface components {
             username: string;
             /** Nickname */
             nickname: string;
+        };
+        /** SystemErrorAckRequest */
+        SystemErrorAckRequest: {
+            /** Reason */
+            reason: string;
+        };
+        /** SystemErrorAckResponse */
+        SystemErrorAckResponse: {
+            /** Run Id */
+            run_id: string;
+            /** Acknowledged By */
+            acknowledged_by: string | null;
+            /** Acknowledged At */
+            acknowledged_at: string;
+            /** Reason */
+            reason: string;
         };
         /** Tag */
         Tag: {
@@ -1919,6 +2598,364 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PracticeRankingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_contests_api_v1_contests_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                phase?: ("upcoming" | "running" | "ended") | null;
+                status?: ("upcoming" | "running" | "ended") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ContestListItem_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contest_api_v1_contests__contest_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_contest_api_v1_contests__contest_id__registration_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unregister_contest_api_v1_contests__contest_id__registration_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_contest_problems_api_v1_contests__contest_id__problems_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContestProblemListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contest_problem_api_v1_contests__contest_id__problems__label__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+                label: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContestProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_contest_submissions_api_v1_contests__contest_id__submissions_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                username?: string | null;
+            };
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SubmissionSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_contest_submission_api_v1_contests__contest_id__submissions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContestSubmissionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contest_submission_api_v1_contests__contest_id__submissions__submission_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionSummary"] | components["schemas"]["SubmissionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contest_submission_source_api_v1_contests__contest_id__submissions__submission_id__source_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionSource"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contest_standings_api_v1_contests__contest_id__standings_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContestStandingsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2675,6 +3712,41 @@ export interface operations {
             };
         };
     };
+    acknowledge_system_error_api_v1_admin_judge_runs__run_id__acknowledge_system_error_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SystemErrorAckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemErrorAckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     judge_health_api_v1_admin_judge_health_get: {
         parameters: {
             query?: never;
@@ -2691,6 +3763,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JudgeHealth"];
+                };
+            };
+        };
+    };
+    admin_list_contests_api_v1_admin_contests_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                status?: ("draft" | "published" | "cancelled") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AdminContestSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_create_contest_api_v1_admin_contests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContestCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_contest_api_v1_admin_contests__contest_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_update_contest_api_v1_admin_contests__contest_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContestUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_publish_contest_api_v1_admin_contests__contest_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_cancel_contest_api_v1_admin_contests__contest_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

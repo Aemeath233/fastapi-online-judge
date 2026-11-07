@@ -8,9 +8,11 @@ import time
 from fastapi import Depends, FastAPI, Request
 
 from app.api import admin as admin_routes
+from app.api import admin_contests as admin_contest_routes
 from app.api import admin_judge as admin_judge_routes
 from app.api import admin_problems as admin_problem_routes
 from app.api import auth as auth_routes
+from app.api import contests as contest_routes
 from app.api import health as health_routes
 from app.api import problems as problem_routes
 from app.api import rankings as ranking_routes
@@ -79,6 +81,10 @@ def create_app() -> FastAPI:
     app.include_router(
         ranking_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
     )
+    # 比赛（P5）
+    app.include_router(
+        contest_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
+    )
     # 提交与评测读取（P3）
     app.include_router(
         submission_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
@@ -95,6 +101,9 @@ def create_app() -> FastAPI:
     )
     app.include_router(
         admin_judge_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
+    )
+    app.include_router(
+        admin_contest_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
     )
     health_router = health_routes.build_router()
     app.include_router(health_router, prefix="/api/v1")

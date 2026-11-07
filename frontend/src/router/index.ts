@@ -30,6 +30,38 @@ const router = createRouter({
       component: () => import('@/views/LeaderboardView.vue'),
     },
     {
+      path: '/contests',
+      name: 'contests',
+      component: () => import('@/views/ContestsView.vue'),
+    },
+    {
+      path: '/contests/:id',
+      name: 'contest-detail',
+      component: () => import('@/views/ContestDetailView.vue'),
+    },
+    {
+      path: '/contests/:id/problems/:label',
+      name: 'contest-problem',
+      component: () => import('@/views/ContestProblemView.vue'),
+    },
+    {
+      path: '/contests/:id/standings',
+      name: 'contest-standings',
+      component: () => import('@/views/ContestStandingsView.vue'),
+    },
+    {
+      path: '/contests/:id/submissions',
+      name: 'contest-submissions',
+      component: () => import('@/views/ContestSubmissionsView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/contests/:id/submissions/:submissionId',
+      name: 'contest-submission-detail',
+      component: () => import('@/views/ContestSubmissionDetailView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/profile',
       name: 'profile',
       component: () => import('@/views/ProfileView.vue'),
@@ -50,6 +82,18 @@ const router = createRouter({
       path: '/admin/problems/:id',
       name: 'admin-problem-detail',
       component: () => import('@/views/admin/AdminProblemDetailView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true },
+    },
+    {
+      path: '/admin/contests',
+      name: 'admin-contests',
+      component: () => import('@/views/admin/AdminContestsView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true },
+    },
+    {
+      path: '/admin/contests/:id',
+      name: 'admin-contest-detail',
+      component: () => import('@/views/admin/AdminContestDetailView.vue'),
       meta: { requiresAuth: true, requiresAdmin: true },
     },
     {

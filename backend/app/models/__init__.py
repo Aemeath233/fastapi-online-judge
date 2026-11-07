@@ -1,6 +1,7 @@
 """模型集合（迁移与测试通过此入口导入全部模型）。"""
 
 from app.models.base import Base, TimestampMixin
+from app.models.contest import Contest, ContestProblem, ContestRegistration
 from app.models.judge import (
     IdempotencyRecord,
     JudgeCaseResult,
@@ -39,4 +40,7 @@ __all__ = [
     "JudgeCaseResult",
     "OutboxEvent",
     "IdempotencyRecord",
+    "Contest",
+    "ContestProblem",
+    "ContestRegistration",
 ]

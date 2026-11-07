@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-07（P4-R1–R4 修订完成并通过 A5R，另完成 R2 卸载边界补修，当前为 P4-R 等待复核；修订基线 `839f60c`，补修基线 `aaf913b`，后端 237 passed / 26 skipped、真实沙箱 25 passed、前端 47 passed；P5 待开始）。
+最后更新：2026-11-07（P5 个人 ACM 比赛闭环完成，当前为 P5 等待复核；基线 `1d44e71`，后端 254 passed / 26 skipped、真实沙箱 25 passed、前端 50 passed；浏览器 3 账号 + 管理员 + 3 题演练通过；P6 待开始）。
 
 ## 当前进度
 
@@ -12,14 +12,14 @@
 | P1 基础设施与账号 | ✅ 完成（2026-11-06，含审阅后修订 R1–R6） | A1、A1R（已逐项回填） |
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
-| P4 刷题体验与练习榜 | P4-R 修订完成（2026-11-07），等待复核 | A5（基础）、A5R（已逐项回填） |
-| P5 比赛 | ⬜ 未开始 | A6 |
+| P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
+| P5 比赛 | P5 交付完成（2026-11-07），等待复核 | A6（已逐项回填） |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P4-R 等待复核**。R1–R4 与 A5R 已完成；复核通过后按 `AI_EXECUTION_PROMPTS.md` 第 7 节进入 P5 比赛闭环（A6）。
+当前阶段为 **P5 等待复核**。P5 个人 ACM 比赛闭环与 A6 已完成；复核通过后按 `AI_EXECUTION_PROMPTS.md` 第 8 节进入 P6 运维管理（A7）。
 
-仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P4 阶段均已保留可回退提交。
+仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P5 阶段均已保留可回退提交。
 
 ## P0 交付物
 
@@ -859,3 +859,76 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 ### 下一步
 
 复核通过后进入 P5 比赛模型、报名、时间窗、ACM 榜单与赛后回顾（A6）。
+
+## P5 交付与实际验证（2026-11-07）
+
+基线 `1d44e71`。P5 个人 ACM 比赛闭环完成，A6 已逐项回填。
+
+### 交付物
+
+| 交付项 | 位置 |
+| --- | --- |
+| 比赛模型与迁移 | `0004_contests`：`contests`、`contest_problems`、`contest_registrations`；`judge_runs` 增加 SE 确认字段 |
+| 比赛服务 | `app/services/contest_service.py`：管理创建/编辑/发布/取消、报名、题面权限、比赛提交受理 |
+| 比赛 API | `app/api/contests.py`：列表/详情/报名/题面/提交/比赛提交详情与源码/榜单 |
+| 管理端比赛 | `app/api/admin_contests.py`：管理列表/详情/编辑/发布/取消 |
+| ACM 榜单 | `app/services/contest_standings.py`：事实查询、首次 AC 与罚时、pending/SE/provisional、版本化缓存、CLI 重建 |
+| SE 确认 | `POST /admin/judge-runs/{id}/acknowledge-system-error`，保存操作者/时间/原因并保留原始 verdict |
+| 前端 | `src/api/contests.ts`；比赛列表/详情/题面/榜单/提交/提交详情；管理端列表/详情；路由与导航 |
+| 契约 | `API_CONTRACT.md` §7.4 管理端比赛、§7.5 SE 确认，§7.2 比赛提交详情/源码；比赛提交隔离于通用提交接口 |
+
+### 关键决策
+
+1. 时间窗用比赛行锁 + `clock_timestamp()`：锁后 `populate_existing` 刷新配置，锁等待跨截止时间按实际数据库时间拒绝。
+2. 幂等重放在窗口校验之前；截止后同键同内容重放返回原 202 结果。scope 固定 `submit.contest`，请求哈希包含比赛、题目标号、语言与源码。
+3. 比赛提交固定绑定 `contest_problem.problem_version_id`；管理员测试提交 `is_official=false` 且无需报名；禁用账号从榜单过滤。
+4. 榜单从提交事实聚合：按 `(submitted_at, submission_id)` 取最早 effective AC；WA/TLE/MLE/OLE/RE 计罚，CE/SE 单独统计；pending 读 current run。
+5. 榜单缓存为每场比赛独立 Redis generation + 版本化键，TTL 15s；发布/重判/SE 确认后失效，`rebuild-contest-standings` 可重建。
+6. 通用 `/submissions` 与 `/submissions/{id}` 不暴露比赛提交；比赛详情/源码必须走 `/contests/{id}/submissions/{id}`。
+
+### 实际命令与结果
+
+```text
+cd backend
+uv run --frozen ruff check .                     # All checks passed!
+uv run --frozen ruff format --check .            # 88 files already formatted
+uv run --frozen mypy app                         # Success: no issues found (63 source files)
+uv run --frozen python -u -m pytest -q           # 254 passed, 26 skipped
+$env:OJ_REAL_JUDGE='1'; uv run --frozen python -u -m pytest -q tests/test_judge_real.py
+                                                 # 25 passed
+
+cd frontend
+pnpm gen:api                                     # 重新生成 P5 比赛类型
+pnpm test                                        # 9 files / 50 tests passed
+pnpm type-check                                  # 通过
+pnpm build                                       # 通过（Monaco chunk 2.29MB 告警）
+```
+
+### 浏览器比赛演练
+
+```text
+环境：Playwright Chromium；Vite 5173；API 8000；Dispatcher；Celery --pool=solo；真实 go-judge
+比赛：contest_id=1（进行中，A/B/C 三题）；contest_id=2（未开始）
+账号：p4r1794019184、p4r1794019373、p4probe1794018968 + walkadmin
+结果：13/13 主流程 + 3/3 管理端检查通过
+排名：u1 rank1 solved3 penalty554s；u3 rank2 703s；u2 rank3 1843s；provisional=false；admin/测试提交不入榜
+截图：%TEMP%\oj_p5_walk\ 10 张（提交详情、比赛列表/详情/未开始、提交列表、榜单、
+      管理员测试提交、管理列表/发布/取消）
+```
+
+### 已知边界
+
+- Celery 发布后的缓存失效日志可能出现 `Event loop is closed`（既有 P4 边界）；比赛榜单依赖 15s TTL 或 `rebuild-contest-standings` 收敛。
+- 榜单页面需手动刷新；未实现管理端 SE 人工确认 UI（API 已提供）。
+- 比赛提交详情轮询与用户多端并发未纳入浏览器演练；已由组件与后端回归覆盖。
+- 演练账号、比赛与提交保留在 dev 库；dev 数据库已应用 `0004_contests`。
+
+### 仓库外环境与复核条件
+
+- WSL2 Docker dev/test 栈与真实 go-judge 运行中；本轮重启了 API、Dispatcher、Celery、Vite。
+- 复核需保持上述服务可用；真实沙箱仍需 `OJ_REAL_JUDGE=1`。
+- P5 提交可回退到 `1d44e71`；工作区规划文档改动保留。
+
+### 下一步
+
+复核通过后进入 P6 运维管理（A7）：管理概览、重判与审计、缓存/临时文件清理、备份恢复与故障诊断。

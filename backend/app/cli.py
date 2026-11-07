@@ -308,6 +308,16 @@ async def rebuild_rankings() -> int:
     return 0
 
 
+async def rebuild_contest_standings(contest_id: int) -> int:
+    """从 PostgreSQL 事实重算指定比赛榜并覆盖 Redis 缓存。"""
+    from app.services import contest_standings
+
+    async with session_scope() as db:
+        count = await contest_standings.rebuild_contest_standings(db, contest_id)
+    print(f"contest standings rebuilt: contest={contest_id} entries={count}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli", description="FastAPI OJ 管理命令")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -321,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("seed-demo", help="幂等导入演示题目与样例数据包")
     sub.add_parser("rebuild-rankings", help="从数据库重建练习榜缓存")
+    p_standings = sub.add_parser("rebuild-contest-standings", help="从数据库重建比赛榜缓存")
+    p_standings.add_argument("contest_id", type=int)
 
     p_gc = sub.add_parser("gc-test-data", help="回收孤立临时文件/测试集/内容目录")
     p_gc.add_argument("--grace-hours", type=int, default=None, help="宽限期小时数（默认取配置）")
@@ -341,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(seed_demo())
         if args.command == "rebuild-rankings":
             return asyncio.run(rebuild_rankings())
+        if args.command == "rebuild-contest-standings":
+            return asyncio.run(rebuild_contest_standings(args.contest_id))
         if args.command == "gc-test-data":
             return asyncio.run(gc_test_data(args.grace_hours, args.dry_run))
     except AppError as exc:

@@ -601,6 +601,637 @@
         }
       }
     },
+    "/api/v1/contests": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "List Contests",
+        "operationId": "list_contests_api_v1_contests_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "upcoming",
+                    "running",
+                    "ended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "upcoming",
+                    "running",
+                    "ended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ContestListItem_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Get Contest",
+        "operationId": "get_contest_api_v1_contests__contest_id__get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/registration": {
+      "post": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Register Contest",
+        "operationId": "register_contest_api_v1_contests__contest_id__registration_post",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Unregister Contest",
+        "operationId": "unregister_contest_api_v1_contests__contest_id__registration_delete",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/problems": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "List Contest Problems",
+        "operationId": "list_contest_problems_api_v1_contests__contest_id__problems_get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContestProblemListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/problems/{label}": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Get Contest Problem",
+        "operationId": "get_contest_problem_api_v1_contests__contest_id__problems__label__get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "label",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Label"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContestProblemDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/submissions": {
+      "post": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Create Contest Submission",
+        "operationId": "create_contest_submission_api_v1_contests__contest_id__submissions_post",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContestSubmissionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionAccepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "List Contest Submissions",
+        "operationId": "list_contest_submissions_api_v1_contests__contest_id__submissions_get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "username",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Username"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SubmissionSummary_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/submissions/{submission_id}": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Get Contest Submission",
+        "operationId": "get_contest_submission_api_v1_contests__contest_id__submissions__submission_id__get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "submission_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Submission Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SubmissionSummary"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SubmissionDetail"
+                    }
+                  ],
+                  "title": "Response Get Contest Submission Api V1 Contests  Contest Id  Submissions  Submission Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/submissions/{submission_id}/source": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Get Contest Submission Source",
+        "operationId": "get_contest_submission_source_api_v1_contests__contest_id__submissions__submission_id__source_get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "submission_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Submission Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionSource"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/standings": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Get Contest Standings",
+        "operationId": "get_contest_standings_api_v1_contests__contest_id__standings_get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContestStandingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/submissions": {
       "post": {
         "tags": [
@@ -1847,6 +2478,58 @@
         }
       }
     },
+    "/api/v1/admin/judge-runs/{run_id}/acknowledge-system-error": {
+      "post": {
+        "tags": [
+          "admin-judge"
+        ],
+        "summary": "Acknowledge System Error",
+        "operationId": "acknowledge_system_error_api_v1_admin_judge_runs__run_id__acknowledge_system_error_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SystemErrorAckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemErrorAckResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/judge-health": {
       "get": {
         "tags": [
@@ -1861,6 +2544,298 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JudgeHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/contests": {
+      "post": {
+        "tags": [
+          "admin-contests"
+        ],
+        "summary": "Admin Create Contest",
+        "operationId": "admin_create_contest_api_v1_admin_contests_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContestCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "admin-contests"
+        ],
+        "summary": "Admin List Contests",
+        "operationId": "admin_list_contests_api_v1_admin_contests_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "published",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AdminContestSummary_"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/contests/{contest_id}": {
+      "get": {
+        "tags": [
+          "admin-contests"
+        ],
+        "summary": "Admin Get Contest",
+        "operationId": "admin_get_contest_api_v1_admin_contests__contest_id__get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin-contests"
+        ],
+        "summary": "Admin Update Contest",
+        "operationId": "admin_update_contest_api_v1_admin_contests__contest_id__patch",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContestUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/contests/{contest_id}/publish": {
+      "post": {
+        "tags": [
+          "admin-contests"
+        ],
+        "summary": "Admin Publish Contest",
+        "operationId": "admin_publish_contest_api_v1_admin_contests__contest_id__publish_post",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/contests/{contest_id}/cancel": {
+      "post": {
+        "tags": [
+          "admin-contests"
+        ],
+        "summary": "Admin Cancel Contest",
+        "operationId": "admin_cancel_contest_api_v1_admin_contests__contest_id__cancel_post",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminContestDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1955,6 +2930,261 @@
   },
   "components": {
     "schemas": {
+      "AdminContestDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description_md": {
+            "type": "string",
+            "title": "Description Md"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "running",
+              "ended"
+            ],
+            "title": "Phase"
+          },
+          "start_at": {
+            "type": "string",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "title": "End At"
+          },
+          "registration_open_at": {
+            "type": "string",
+            "title": "Registration Open At"
+          },
+          "registration_close_at": {
+            "type": "string",
+            "title": "Registration Close At"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "title": "Penalty Seconds"
+          },
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Languages"
+          },
+          "problem_count": {
+            "type": "integer",
+            "title": "Problem Count"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/AdminContestProblem"
+            },
+            "type": "array",
+            "title": "Problems"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description_md",
+          "status",
+          "phase",
+          "start_at",
+          "end_at",
+          "registration_open_at",
+          "registration_close_at",
+          "penalty_seconds",
+          "allowed_languages",
+          "problem_count",
+          "created_by",
+          "created_at",
+          "problems"
+        ],
+        "title": "AdminContestDetail"
+      },
+      "AdminContestProblem": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "ordinal": {
+            "type": "integer",
+            "title": "Ordinal"
+          },
+          "problem_id": {
+            "type": "string",
+            "title": "Problem Id"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "problem_slug": {
+            "type": "string",
+            "title": "Problem Slug"
+          },
+          "problem_title": {
+            "type": "string",
+            "title": "Problem Title"
+          },
+          "version_no": {
+            "type": "integer",
+            "title": "Version No"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "ordinal",
+          "problem_id",
+          "version_id",
+          "problem_slug",
+          "problem_title",
+          "version_no"
+        ],
+        "title": "AdminContestProblem"
+      },
+      "AdminContestSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description_md": {
+            "type": "string",
+            "title": "Description Md"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "running",
+              "ended"
+            ],
+            "title": "Phase"
+          },
+          "start_at": {
+            "type": "string",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "title": "End At"
+          },
+          "registration_open_at": {
+            "type": "string",
+            "title": "Registration Open At"
+          },
+          "registration_close_at": {
+            "type": "string",
+            "title": "Registration Close At"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "title": "Penalty Seconds"
+          },
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Languages"
+          },
+          "problem_count": {
+            "type": "integer",
+            "title": "Problem Count"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description_md",
+          "status",
+          "phase",
+          "start_at",
+          "end_at",
+          "registration_open_at",
+          "registration_close_at",
+          "penalty_seconds",
+          "allowed_languages",
+          "problem_count",
+          "created_by",
+          "created_at"
+        ],
+        "title": "AdminContestSummary"
+      },
       "AdminProblemDetail": {
         "properties": {
           "id": {
@@ -2426,6 +3656,832 @@
         ],
         "title": "ChangePasswordRequest"
       },
+      "ContestCreateRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "description_md": {
+            "type": "string",
+            "title": "Description Md",
+            "default": ""
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At"
+          },
+          "registration_open_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Registration Open At"
+          },
+          "registration_close_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Close At"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "maximum": 7200.0,
+            "minimum": 0.0,
+            "title": "Penalty Seconds",
+            "default": 1200
+          },
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Languages"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ContestProblemWrite"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Problems"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "start_at",
+          "end_at",
+          "registration_open_at",
+          "problems"
+        ],
+        "title": "ContestCreateRequest"
+      },
+      "ContestDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description_md": {
+            "type": "string",
+            "title": "Description Md"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "running",
+              "ended"
+            ],
+            "title": "Phase"
+          },
+          "server_time": {
+            "type": "string",
+            "title": "Server Time"
+          },
+          "start_at": {
+            "type": "string",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "title": "End At"
+          },
+          "registration_open_at": {
+            "type": "string",
+            "title": "Registration Open At"
+          },
+          "registration_close_at": {
+            "type": "string",
+            "title": "Registration Close At"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "title": "Penalty Seconds"
+          },
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Languages"
+          },
+          "problem_count": {
+            "type": "integer",
+            "title": "Problem Count"
+          },
+          "registration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegistrationInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description_md",
+          "status",
+          "phase",
+          "server_time",
+          "start_at",
+          "end_at",
+          "registration_open_at",
+          "registration_close_at",
+          "penalty_seconds",
+          "allowed_languages",
+          "problem_count",
+          "registration",
+          "created_by"
+        ],
+        "title": "ContestDetail"
+      },
+      "ContestListItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description_md": {
+            "type": "string",
+            "title": "Description Md"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "running",
+              "ended"
+            ],
+            "title": "Phase"
+          },
+          "server_time": {
+            "type": "string",
+            "title": "Server Time"
+          },
+          "start_at": {
+            "type": "string",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "title": "End At"
+          },
+          "registration_open_at": {
+            "type": "string",
+            "title": "Registration Open At"
+          },
+          "registration_close_at": {
+            "type": "string",
+            "title": "Registration Close At"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "title": "Penalty Seconds"
+          },
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Languages"
+          },
+          "problem_count": {
+            "type": "integer",
+            "title": "Problem Count"
+          },
+          "registration": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegistrationInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description_md",
+          "status",
+          "phase",
+          "server_time",
+          "start_at",
+          "end_at",
+          "registration_open_at",
+          "registration_close_at",
+          "penalty_seconds",
+          "allowed_languages",
+          "problem_count",
+          "registration",
+          "created_by"
+        ],
+        "title": "ContestListItem"
+      },
+      "ContestProblemDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "difficulty": {
+            "type": "string",
+            "enum": [
+              "easy",
+              "medium",
+              "hard"
+            ],
+            "title": "Difficulty"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/Tag"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "statement_md": {
+            "type": "string",
+            "title": "Statement Md"
+          },
+          "input_spec_md": {
+            "type": "string",
+            "title": "Input Spec Md"
+          },
+          "output_spec_md": {
+            "type": "string",
+            "title": "Output Spec Md"
+          },
+          "hint_md": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint Md"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/Sample"
+            },
+            "type": "array",
+            "title": "Samples"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "checker": {
+            "type": "string",
+            "enum": [
+              "tokens",
+              "exact"
+            ],
+            "title": "Checker"
+          },
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Languages"
+          },
+          "version": {
+            "$ref": "#/components/schemas/VersionRef"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "public"
+            ],
+            "title": "Visibility"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "published",
+              "archived"
+            ],
+            "title": "Status"
+          },
+          "context": {
+            "$ref": "#/components/schemas/ContextInfo"
+          },
+          "contest_id": {
+            "type": "string",
+            "title": "Contest Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "difficulty",
+          "tags",
+          "statement_md",
+          "input_spec_md",
+          "output_spec_md",
+          "hint_md",
+          "samples",
+          "limits",
+          "checker",
+          "allowed_languages",
+          "version",
+          "visibility",
+          "status",
+          "context",
+          "contest_id",
+          "label"
+        ],
+        "title": "ContestProblemDetail"
+      },
+      "ContestProblemItem": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "ordinal": {
+            "type": "integer",
+            "title": "Ordinal"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "title",
+          "ordinal"
+        ],
+        "title": "ContestProblemItem"
+      },
+      "ContestProblemListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContestProblemItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ContestProblemListResponse"
+      },
+      "ContestProblemWrite": {
+        "properties": {
+          "problem_id": {
+            "type": "integer",
+            "title": "Problem Id"
+          },
+          "version_id": {
+            "type": "integer",
+            "title": "Version Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem_id",
+          "version_id",
+          "label"
+        ],
+        "title": "ContestProblemWrite"
+      },
+      "ContestStandingProblem": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "solved",
+              "failed",
+              "pending",
+              "untouched"
+            ],
+            "title": "Status"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "title": "Penalty Seconds"
+          },
+          "first_ac_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Ac At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "status",
+          "attempts",
+          "penalty_seconds",
+          "first_ac_at"
+        ],
+        "title": "ContestStandingProblem"
+      },
+      "ContestStandingUser": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "nickname": {
+            "type": "string",
+            "title": "Nickname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "nickname"
+        ],
+        "title": "ContestStandingUser"
+      },
+      "ContestStandingsEntry": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "user": {
+            "$ref": "#/components/schemas/ContestStandingUser"
+          },
+          "solved": {
+            "type": "integer",
+            "title": "Solved"
+          },
+          "penalty_seconds": {
+            "type": "integer",
+            "title": "Penalty Seconds"
+          },
+          "last_ac_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ac At"
+          },
+          "pending_count": {
+            "type": "integer",
+            "title": "Pending Count"
+          },
+          "wrong_count": {
+            "type": "integer",
+            "title": "Wrong Count"
+          },
+          "ce_count": {
+            "type": "integer",
+            "title": "Ce Count"
+          },
+          "se_count": {
+            "type": "integer",
+            "title": "Se Count"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ContestStandingProblem"
+            },
+            "type": "array",
+            "title": "Problems"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "user",
+          "solved",
+          "penalty_seconds",
+          "last_ac_at",
+          "pending_count",
+          "wrong_count",
+          "ce_count",
+          "se_count",
+          "problems",
+          "status"
+        ],
+        "title": "ContestStandingsEntry"
+      },
+      "ContestStandingsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContestStandingsEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "generated_at": {
+            "type": "string",
+            "title": "Generated At"
+          },
+          "rule_version": {
+            "type": "string",
+            "const": "acm-v1",
+            "title": "Rule Version",
+            "default": "acm-v1"
+          },
+          "provisional": {
+            "type": "boolean",
+            "title": "Provisional"
+          },
+          "pending_count": {
+            "type": "integer",
+            "title": "Pending Count"
+          },
+          "unresolved_system_errors": {
+            "type": "integer",
+            "title": "Unresolved System Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "generated_at",
+          "provisional",
+          "pending_count",
+          "unresolved_system_errors"
+        ],
+        "title": "ContestStandingsResponse"
+      },
+      "ContestSubmissionCreate": {
+        "properties": {
+          "problem_label": {
+            "type": "string",
+            "maxLength": 8,
+            "minLength": 1,
+            "title": "Problem Label"
+          },
+          "language_key": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Language Key"
+          },
+          "source_code": {
+            "type": "string",
+            "title": "Source Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem_label",
+          "language_key",
+          "source_code"
+        ],
+        "title": "ContestSubmissionCreate"
+      },
+      "ContestUpdateRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description_md": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Md"
+          },
+          "start_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start At"
+          },
+          "end_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End At"
+          },
+          "registration_open_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Open At"
+          },
+          "registration_close_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Close At"
+          },
+          "penalty_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 7200.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Penalty Seconds"
+          },
+          "allowed_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Languages"
+          },
+          "problems": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ContestProblemWrite"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problems"
+          }
+        },
+        "type": "object",
+        "title": "ContestUpdateRequest"
+      },
       "ContextInfo": {
         "properties": {
           "contest_id": {
@@ -2751,6 +4807,37 @@
         ],
         "title": "MeResponse"
       },
+      "Page_AdminContestSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminContestSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "Page[AdminContestSummary]"
+      },
       "Page_AdminProblemDetail_": {
         "properties": {
           "items": {
@@ -2781,6 +4868,37 @@
           "total"
         ],
         "title": "Page[AdminProblemDetail]"
+      },
+      "Page_ContestListItem_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContestListItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "Page[ContestListItem]"
       },
       "Page_ProblemListItem_": {
         "properties": {
@@ -3315,6 +5433,28 @@
           "password"
         ],
         "title": "RegisterRequest"
+      },
+      "RegistrationInfo": {
+        "properties": {
+          "registered": {
+            "type": "boolean",
+            "title": "Registered"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "cancelled"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registered",
+          "status"
+        ],
+        "title": "RegistrationInfo"
       },
       "RejudgeAccepted": {
         "properties": {
@@ -4213,6 +6353,56 @@
           "nickname"
         ],
         "title": "SubmissionUser"
+      },
+      "SystemErrorAckRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "SystemErrorAckRequest"
+      },
+      "SystemErrorAckResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged By"
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "title": "Acknowledged At"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "acknowledged_by",
+          "acknowledged_at",
+          "reason"
+        ],
+        "title": "SystemErrorAckResponse"
       },
       "Tag": {
         "properties": {

@@ -119,6 +119,13 @@ class JudgeRun(Base):
     compile_log: Mapped[str | None] = mapped_column(Text, nullable=True)
     compile_log_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     internal_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    se_acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    se_acknowledged_by: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    se_acknowledgement_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class JudgeCaseResult(Base):
