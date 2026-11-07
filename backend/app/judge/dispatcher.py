@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import time
 from collections.abc import Callable
@@ -33,15 +34,31 @@ def _celery_send(run_id: int) -> None:
 
 
 def _dispatch_backoff_seconds(attempt_count: int) -> float:
-    """投递失败退避：指数增长 + 抖动，上限由配置约束。"""
-    exponent = max(0, attempt_count - 1)
-    base = min(
-        settings.outbox_backoff_max_seconds,
-        settings.outbox_backoff_base_seconds * (2**exponent),
-    )
-    if settings.outbox_backoff_jitter_seconds <= 0:
-        return base
-    return base + random.uniform(0, settings.outbox_backoff_jitter_seconds)
+    """投递失败退避：指数增长 + 抖动，上限由配置约束。
+
+    attempt_count 可能因长期故障持续增大；先计算封顶所需指数再取 min，
+    避免 `2 ** (attempt_count - 1)` 在 1025 次及以上时溢出。
+    """
+    attempt = max(1, int(attempt_count))
+    base = max(0.0, float(settings.outbox_backoff_base_seconds))
+    cap = max(0.0, float(settings.outbox_backoff_max_seconds))
+    jitter = max(0.0, float(settings.outbox_backoff_jitter_seconds))
+
+    if base <= 0.0 or cap <= 0.0:
+        capped = 0.0
+    elif base >= cap:
+        capped = cap
+    else:
+        try:
+            max_exponent = max(0, math.ceil(math.log2(cap / base)))
+        except (OverflowError, ValueError):
+            max_exponent = 1023
+        exponent = min(attempt - 1, max_exponent)
+        capped = min(cap, base * (2.0**exponent))
+
+    if jitter <= 0.0:
+        return capped
+    return capped + random.uniform(0.0, jitter)
 
 
 async def _release_claim(event_id: int, token: str, error: str, attempt_count: int) -> bool:

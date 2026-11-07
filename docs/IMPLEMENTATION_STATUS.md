@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-06（P3-R1–R4 审阅后修订完成；后端 220 passed / 26 skipped、真实沙箱 25 passed、前端 11 passed 与构建通过；P3 交付等待复核，P4 待开始）。
+最后更新：2026-11-07（P3-R3 退避溢出补修完成；后端 221 passed / 26 skipped、真实沙箱 25 passed、前端 11 passed 与构建通过；P3 交付等待复核，P4 待开始）。
 
 ## 当前进度
 
@@ -650,7 +650,7 @@ P4：Monaco 集成、草稿、幂等提交按钮、详情轮询、源码/日志�
 | --- | --- | --- |
 | R1 | 最终发布锁后刷新 | 新增 `app/judge/locks.py`：`lock_submission` / `lock_run` 统一 `FOR UPDATE` + `populate_existing`；`_finish` 仅先读 submission_id 标量，再按 submission → run 顺序加锁；`claim_run`、`recover_once`、`_requeue_or_se` 同步使用同一锁顺序 |
 | R2 | 逐点写入令牌复核 | `_write_case_result` 先锁 submission → run，锁后复核 attempt_token / state / current_run_id，再 INSERT/ON CONFLICT；移除无锁 SELECT 条件写入，旧 attempt 结果无法在令牌变更后落库 |
-| R3 | Dispatcher 失败分支 | `_release_claim` 改为原子条件 UPDATE（`id + claim_token + published_at IS NULL`），新 claim 不会被旧失败覆盖；`_dispatch_backoff_seconds` 实现指数退避（1/2/4/8/16/30s 上限）+ `[0,1]s` 抖动，失败事件写入 `available_at` |
+| R3 | Dispatcher 失败分支 | `_release_claim` 改为原子条件 UPDATE（`id + claim_token + published_at IS NULL`），新 claim 不会被旧失败覆盖；`_dispatch_backoff_seconds` 实现指数退避（1/2/4/8/16/30s 上限）+ `[0,1]s` 抖动，失败事件写入 `available_at`；大 attempt_count 先封顶指数再乘，避免 1025 次时 `OverflowError` |
 | R4 | 发布前最坏运行预算 | 新增 `app/judge/budget.py` 与 publish 校验：`编译墙钟 + 测试点数 × 允许语言最大生效 wall + 开销余量`，超过 `JUDGE_TOTAL_BUDGET_SECONDS` 返回 422 `BUDGET_EXCEEDED`；已有发布版本不追溯阻断，新草稿发布重新校验 |
 
 ### 配置与契约
@@ -668,15 +668,16 @@ P4：Monaco 集成、草稿、幂等提交按钮、详情轮询、源码/日志�
 | R3 | `test_release_claim_backoff_and_superseded`（新 claim 存在时旧释放返回 False） | 失败分支读取旧对象后覆盖新 claim |
 | R3 | `test_failed_dispatch_does_not_clear_new_claim`（双 Dispatcher + threading Event + 6/10s 超时） | 并发失败释放清空新 claim |
 | R3 | `test_dispatch_backoff_grows_and_caps` / `test_release_claim_backoff_and_superseded` | 失败后立即重试、无退避抖动 |
+| R3 补修 | `test_dispatch_backoff_large_attempt_counts_stay_finite`（1025/10000/10^9 次） | `2**(attempt_count-1)` 溢出 `OverflowError` |
 | R4 | `test_judge_budget.py` 3 项（公式、超预算发布、历史版本） | 超预算题目可发布，运行必然 SE |
 
 ### 实际命令与结果
 
 ```text
 cd backend && uv run --frozen ruff check .      # All checks passed!
-uv run ruff format --check .                     # 73 files already formatted
+uv run ruff format --check .                     # 76 files already formatted
 uv run mypy app                                  # Success: no issues found (54 source files)
-uv run python -u -m pytest -q                    # 220 passed, 26 skipped in 42.70s
+uv run python -u -m pytest -q                    # 221 passed, 26 skipped in 57.83s
 OJ_REAL_JUDGE=1 uv run python -u -m pytest -q tests/test_judge_real.py
                                                  # 25 passed in 32.77s
 cd frontend && pnpm gen:api                      # schema.d.ts 无 diff
@@ -693,6 +694,13 @@ uv run python <审计脚本>                          # published_versions=6 ove
 - 发布预算使用版本实际 `limits`（未设置字段回退语言 profile defaults）；允许语言为空/不可用仍先由 `VALIDATION_ERROR` 拦截。
 - 历史已发布版本保持只读可访问与可重判；超出预算的历史版本需通过新版本调整限制或受控提高 `JUDGE_TOTAL_BUDGET_SECONDS`，不做追溯改写。
 
+### R3 补修：退避计算溢出（2026-11-07）
+
+- 缺陷：`_dispatch_backoff_seconds` 直接计算 `base * 2 ** (attempt_count - 1)`，`attempt_count=1025` 时 `2 ** 1024` 抛 `OverflowError`，Dispatcher 失败路径可能中断。
+- 修复：先按 `ceil(log2(cap/base))` 求出封顶所需指数，`exponent = min(attempt - 1, max_exponent)` 后再乘；`base<=0`、`cap<=0`、`base>=cap` 分支直接封顶；最后统一叠加 `[0, jitter]` 抖动。`base/max/jitter` 配置语义不变。
+- 回归：`test_dispatch_backoff_large_attempt_counts_stay_finite` 覆盖 1025、10000、10^9 次；jitter=0 时结果恒为 30.0，jitter=1 时恒在 `[30,31]`，`math.isfinite` 为真；base=2/max=10 时大次数恒为 10.0。
+- 命令：Dispatcher 相关 6 passed；后端全量 221 passed / 26 skipped；ruff/format/mypy 通过。
+
 ### 提交
 
-修订提交见交付说明（父提交 `6cff64a`）。复核通过后再进入 P4。
+P3-R 修订提交 `022efeb`；退避溢出补修提交见交付说明（父提交 `022efeb`）。复核通过后再进入 P4。

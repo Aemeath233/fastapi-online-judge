@@ -745,6 +745,31 @@ def test_dispatch_backoff_grows_and_caps(monkeypatch):
         assert base <= value <= base + 1.0
 
 
+def test_dispatch_backoff_large_attempt_counts_stay_finite(monkeypatch):
+    """R3 补修：attempt_count ≥ 1025 不得因 2**exponent 溢出。"""
+    import math
+
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_base_seconds", 1.0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_max_seconds", 30.0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 0.0)
+    for attempt in (1025, 10_000, 10**9):
+        value = dispatcher._dispatch_backoff_seconds(attempt)
+        assert math.isfinite(value)
+        assert value == 30.0
+
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 1.0)
+    for attempt in (1025, 10_000, 10**9):
+        value = dispatcher._dispatch_backoff_seconds(attempt)
+        assert math.isfinite(value)
+        assert 30.0 <= value <= 31.0
+
+    # base/max 语义仍可配置：大次数同样封顶在 max + jitter 区间
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_base_seconds", 2.0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_max_seconds", 10.0)
+    monkeypatch.setattr(dispatcher.settings, "outbox_backoff_jitter_seconds", 0.0)
+    assert dispatcher._dispatch_backoff_seconds(1025) == 10.0
+
+
 async def test_failed_dispatch_does_not_clear_new_claim(admin, alice, monkeypatch):
     """A 的失败分支不得覆盖 B 的新 claim（显式线程同步 + 超时）。"""
     import threading

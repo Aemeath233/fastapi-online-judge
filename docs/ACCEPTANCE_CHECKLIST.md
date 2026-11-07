@@ -273,6 +273,7 @@
 
 - [x] 失败释放只匹配本次 claim（`id + claim_token + published_at IS NULL`），已被新 claim 取代时不做任何覆盖。（`_release_claim` 原子 UPDATE；`test_release_claim_backoff_and_superseded`）
 - [x] 失败后按指数退避 + 抖动设置 `available_at`，不再立即重试。（`_dispatch_backoff_seconds`：1/2/4/8/16/30s 上限，抖动 `[0, 1]s`；`test_dispatch_backoff_grows_and_caps`、`test_release_claim_backoff_and_superseded` 实测延迟约 1s）
+- [x] 大 attempt_count 不因指数运算溢出，结果始终有限且处于配置区间。（`test_dispatch_backoff_large_attempt_counts_stay_finite`：1025、10000、10^9 次；jitter=0 时恰为 30s，jitter=1 时 `[30,31]`；base/max 改为 2s/10s 时仍封顶 10s）
 - [x] 并发双 Dispatcher 下，A 的失败不覆盖 B 的有效 claim；B 释放后计数与错误正确。（`test_failed_dispatch_does_not_clear_new_claim`：threading Event + 6/10s 超时；`claim_seconds=0` 使 B 可在 A 失败前重新领取；最终 `attempt_count=2`、`last_error=b-down`）
 - [x] 失败后重试成功与已发布事件不重复投递。（`test_dispatch_publish_failure_retry_and_success`）
 
@@ -287,8 +288,8 @@
 ### 修订交付
 
 - [x] 新增回归均包含明确同步点与超时。（锁后/锁前钩子、threading Event、`asyncio.wait_for`、`lock_timeout=200ms`；无固定 sleep 轮询）
-- [x] 后端全量、真实沙箱与前端门禁复跑通过。（后端 **220 passed / 26 skipped**；真实沙箱 **25 passed**；ruff/format/mypy；前端 `gen:api` 无 diff、**11 passed**、type-check、build）
-- [x] 契约、配置示例与实施状态同步，修订提交可回退。（`API_CONTRACT.md`、`.env.example`、`IMPLEMENTATION_STATUS.md`；提交见交付说明，父提交 `6cff64a`）
+- [x] 后端全量、真实沙箱与前端门禁复跑通过。（后端 **221 passed / 26 skipped**；真实沙箱 **25 passed**；ruff/format/mypy；前端 `gen:api` 无 diff、**11 passed**、type-check、build）
+- [x] 契约、配置示例与实施状态同步，修订提交可回退。（`API_CONTRACT.md`、`.env.example`、`IMPLEMENTATION_STATUS.md`；`022efeb` 后补修退避溢出，提交见交付说明）
 
 ## A5 刷题体验与练习榜
 
