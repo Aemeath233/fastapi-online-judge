@@ -194,3 +194,61 @@ describe('SubmissionDetailView 路由切换', () => {
     expect(view.find('pre.source').text()).toBe('source-2')
   })
 })
+
+describe('SubmissionDetailView 卸载边界', () => {
+  it('初始详情挂起时卸载，迟到 RUNNING 不启动新轮询', async () => {
+    const first = deferred<ReturnType<typeof detail>>()
+    mocks.getSubmission.mockReturnValue(first.promise)
+
+    const view = mountView()
+    await flushPromises()
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+
+    view.unmount()
+    wrapper = null
+    first.resolve(detail('1', 'RUNNING'))
+    await flushPromises()
+
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+    expect(mocks.getSubmissionSource).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+  })
+
+  it('初始详情挂起时卸载，迟到错误不重试也不启动轮询', async () => {
+    const first = deferred<ReturnType<typeof detail>>()
+    mocks.getSubmission.mockReturnValue(first.promise)
+
+    const view = mountView()
+    await flushPromises()
+
+    view.unmount()
+    wrapper = null
+    first.reject(new Error('late failure'))
+    await flushPromises()
+
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+    expect(mocks.getSubmissionSource).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+  })
+
+  it('源码请求挂起时卸载，迟到源码不产生新请求', async () => {
+    const source = deferred<{ source_code: string }>()
+    mocks.getSubmission.mockResolvedValue(detail('1', 'FINISHED', 'AC'))
+    mocks.getSubmissionSource.mockReturnValue(source.promise)
+
+    const view = mountView()
+    await flushPromises()
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+    expect(mocks.getSubmissionSource).toHaveBeenCalledTimes(1)
+
+    view.unmount()
+    wrapper = null
+    source.resolve({ source_code: 'source-late' })
+    await flushPromises()
+
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(1)
+    expect(mocks.getSubmissionSource).toHaveBeenCalledTimes(1)
+  })
+})

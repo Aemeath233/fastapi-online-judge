@@ -311,7 +311,7 @@
 
 ## A5R P4 审阅修订验收
 
-验收日期 2026-11-07。修订基线 `839f60c`，父提交 `282b3c5`。证据分类：**自动化实测**（后端 237 passed / 26 skipped；真实沙箱 25 passed；前端 44 passed）；**反向验证**（临时回退修复点 → 新增回归失败 → 恢复 → 通过）；**浏览器实测**（Playwright Chromium，30/30 检查通过，14 张截图）。
+验收日期 2026-11-07。修订基线 `839f60c`，父提交 `282b3c5`；补修基线 `aaf913b`。证据分类：**自动化实测**（后端 237 passed / 26 skipped；真实沙箱 25 passed；前端 47 passed）；**反向验证**（临时回退修复点 → 新增回归失败 → 恢复 → 通过）；**浏览器实测**（Playwright Chromium，30/30 检查通过，14 张截图）。
 
 ### A5R.1 P4-R1 草稿切换保存
 
@@ -336,8 +336,9 @@
 - [x] FINISHED、主动停止、卸载、当前代 401 各自收敛；401 由详情调用方停止并提示。（`runPolling.spec.ts`「终态后停止且不再请求」「主动停止后清理定时器与监听器」；`SubmissionDetailView` 对 `AUTH_REQUIRED/SESSION_EXPIRED` 调用 `stopPoll`）
 - [x] 60 秒后降频为 5 秒（原 30 秒实现与文档同步改为 60 秒）。（`runPolling.spec.ts`「60 秒后降频为 5 秒」；`slowAfterMs` 默认 60000，`API_CONTRACT` §5）
 - [x] 幂等提交流程保持：网络重试复用同一次受理键，内容变化换新键。（`submission.spec.ts` 4 项，未改动）
+- [x] 卸载边界：初始详情挂起 → 卸载 → 迟到 RUNNING 不更新状态、不发起源码请求、不重新 `startPoll`；迟到错误与迟到源码同样不产生新请求。（`SubmissionDetailView.spec.ts` 卸载边界 3 项：迟到 RUNNING、迟到错误、挂起源码；`disposed` + `loadGeneration += 1` 在 `onBeforeUnmount` 撤销详情/源码/轮询资格）
 - [x] 浏览器可见性实测：RUNNING 详情轮询 3 次 → 隐藏 3 秒无新增 → 可见恢复 +2 次 → 卸载无新增 → 真实 FINISHED 后无新增（浏览器 9a–9d；反向返回以自动化确定性时序为主要证据）
-- [x] 反向验证：临时移除成功路径 `myGeneration !== generation` 判断 → 「旧代 FINISHED 不污染新代」失败（新轮询被停止）；恢复后 9 passed。
+- [x] 反向验证：临时移除成功路径 `myGeneration !== generation` 判断 → 「旧代 FINISHED 不污染新代」失败（新轮询被停止）；恢复后 9 passed。补修前在 `aaf913b` 上运行卸载新用例 → 迟到 RUNNING 触发第二次详情请求（2 次），修复后为 1 次。
 
 ### A5R.3 P4-R3 公开账号资格
 
@@ -377,7 +378,7 @@ $env:OJ_REAL_JUDGE='1'; uv run --frozen python -u -m pytest -q tests/test_judge_
 
 cd frontend
 pnpm gen:api                                     # 重新生成 schema.d.ts，无 diff
-pnpm test                                        # 8 files / 44 tests passed
+pnpm test                                        # 8 files / 47 tests passed
 pnpm type-check                                  # 通过
 pnpm build                                       # 通过（Monaco chunk 2.29MB 体积告警）
 ```
@@ -391,7 +392,7 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 - [x] 手机 390×844：题面/编辑器无横向溢出、提交详情与榜单可读（`8-mobile-*`）；修复 `.app-main` `box-sizing: border-box` 与题面/编辑器 `min-width: 0`。
 - [x] 契约、生成类型与锁文件：`API_CONTRACT.md` §3.1/§8/§11.1 更新；`docs/openapi.json` 与 `schema.d.ts` 无变更；前端仅新增 `@vue/test-utils@2.4.6` 并更新 `pnpm-lock.yaml`，后端 `uv.lock` 不变。
 - [x] 临时文件清理：测试使用 `tests/conftest.py` 的每轮临时目录；浏览器截图与脚本仅在系统 `%TEMP%`；工作区无测试产物。
-- [x] 状态与提交：`IMPLEMENTATION_STATUS.md` 记录 P4-R 完成、实际命令/数量、可逆决策与边界；保留规划文档改动，新增 P4-R 可回退提交（提交号见交付摘要）。
+- [x] 状态与提交：`IMPLEMENTATION_STATUS.md` 记录 P4-R 完成、R2 卸载边界补修、实际命令/数量、可逆决策与边界；保留规划文档改动，新增 P4-R 可回退提交及 R2 卸载边界补修提交（提交号见交付摘要）。
 
 ## A6 比赛
 

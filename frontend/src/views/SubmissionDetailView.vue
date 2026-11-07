@@ -23,6 +23,7 @@ const detail = ref<SubmissionDetail | null>(null)
 const summary = ref<SubmissionSummary | null>(null)
 const source = ref<string | null>(null)
 let loadGeneration = 0
+let disposed = false
 
 function isDetail(value: SubmissionDetail | SubmissionSummary): value is SubmissionDetail {
   return 'current_run' in value
@@ -33,7 +34,7 @@ function isTerminal(value: SubmissionDetail | SubmissionSummary): boolean {
 }
 
 function isCurrentRoute(id: string, generation: number): boolean {
-  return generation === loadGeneration && String(route.params.id) === id
+  return !disposed && generation === loadGeneration && String(route.params.id) === id
 }
 
 const {
@@ -146,7 +147,12 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(() => disposePoll())
+onBeforeUnmount(() => {
+  // 卸载后初始详情、源码与轮询的迟到响应全部失去写入资格
+  disposed = true
+  loadGeneration += 1
+  disposePoll()
+})
 </script>
 
 <template>

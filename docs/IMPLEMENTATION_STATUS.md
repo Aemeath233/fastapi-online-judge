@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-07（P4-R1–R4 修订完成并通过 A5R，当前为 P4-R 等待复核；修订基线 `839f60c`，后端 237 passed / 26 skipped、真实沙箱 25 passed、前端 44 passed；P5 待开始）。
+最后更新：2026-11-07（P4-R1–R4 修订完成并通过 A5R，另完成 R2 卸载边界补修，当前为 P4-R 等待复核；修订基线 `839f60c`，补修基线 `aaf913b`，后端 237 passed / 26 skipped、真实沙箱 25 passed、前端 47 passed；P5 待开始）。
 
 ## 当前进度
 
@@ -810,12 +810,19 @@ $env:OJ_REAL_JUDGE='1'; uv run --frozen python -u -m pytest -q tests/test_judge_
 
 cd frontend
 pnpm gen:api                                     # 重新生成 schema.d.ts，无 diff
-pnpm test                                        # 8 files / 44 tests passed
+pnpm test                                        # 8 files / 47 tests passed
 pnpm type-check                                  # 通过
 pnpm build                                       # 通过（Monaco chunk 2.29MB 告警）
 ```
 
 反向验证（临时回退 → 新增回归失败 → 恢复 → 通过）：R1 移除切换语言前保存 → 2 failed；R2 移除成功路径代次判断 → 旧代 FINISHED 用例失败；R3 移除 `role != user` → 管理员公共页 200 导致失败；R4 改回“只删当前键” → 旧快照回填 `solved=1` 失败。
+
+### R2 卸载边界补修（基线 `aaf913b`）
+
+- 问题：`SubmissionDetailView` 卸载只调用 `disposePoll()`；初始详情或源码请求仍挂起时，迟到成功仍会写入状态并在 RUNNING 时重新 `startPoll`，触发卸载后的新请求。
+- 修复：新增组件级 `disposed`，`isCurrentRoute` 同时校验 `!disposed`；`onBeforeUnmount` 置 `disposed=true`、`loadGeneration += 1` 并 `disposePoll()`，使初始详情、源码与轮询的迟到成功/错误/finally 全部失去资格。
+- 回归：`SubmissionDetailView.spec.ts` 卸载边界 3 项——初始详情挂起后卸载、迟到 RUNNING 不再请求（补修前实测 2 次，修复后 1 次）；迟到错误不重试；挂起源码迟到不产生新请求。
+- 结果：该文件 6 passed；前端全量 8 files / 47 passed；type-check、build 通过；后端未改动，仍为 237 passed / 26 skipped、真实沙箱 25 passed。
 
 ### 关键决策（可逆）
 
@@ -847,7 +854,7 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 - WSL2 Docker 已重启并运行 dev/test 两套 PostgreSQL/Redis 与真实 go-judge；本轮额外启动了 API、Dispatcher、Celery、Vite 进程。
 - 复核需保持 WSL2 Docker Engine 与上述进程可用；真实沙箱仍需 `OJ_REAL_JUDGE=1`。
-- P4-R 提交可回退到 `839f60c`；工作区规划文档改动保留。
+- P4-R 提交 `aaf913b` 可回退到 `839f60c`；R2 卸载边界补修提交见交付摘要（父提交 `aaf913b`）；工作区规划文档改动保留。
 
 ### 下一步
 
