@@ -15,7 +15,7 @@ from app.models.user import User
 from app.schemas.auth import AdminResetCredentialsResponse, AdminUserActionResponse
 from app.schemas.common import Page
 from app.schemas.user import User as UserDTO
-from app.services import auth_service, rankings
+from app.services import auth_service, contest_standings, rankings
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -64,6 +64,7 @@ async def disable_user(user_id: str, db: DbSession, _: AdminUser) -> AdminUserAc
     await auth_service.revoke_all_sessions(db, user.id)
     await db.commit()
     await rankings.invalidate_practice_cache()
+    await contest_standings.invalidate_for_user(user.id)
     return AdminUserActionResponse(user_id=str(user.id), status="disabled")
 
 
@@ -73,6 +74,7 @@ async def enable_user(user_id: str, db: DbSession, _: AdminUser) -> AdminUserAct
     user.status = "active"
     await db.commit()
     await rankings.invalidate_practice_cache()
+    await contest_standings.invalidate_for_user(user.id)
     return AdminUserActionResponse(user_id=str(user.id), status="active")
 
 

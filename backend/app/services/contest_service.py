@@ -50,7 +50,7 @@ from app.schemas.problem import (
     VersionRef,
 )
 from app.schemas.submission import SubmissionAccepted
-from app.services import audit, problem_service
+from app.services import audit, contest_standings, problem_service
 from app.services.submission_service import (
     _field_error,
     _find_record,
@@ -665,6 +665,44 @@ async def contest_problem_detail(
     )
 
 
+async def _authorize_replay(db: AsyncSession, user: User, contest: Contest, record: Any) -> None:
+    """幂等重放与正常受理共用的当前授权判定（§1.7 / §7.3）。
+
+    身份、会话撤销、账号禁用与 CSRF 由路由依赖先行判定；这里检查当前比赛状态、
+    账号资格与历史提交的可读性，确保失去资格者无法从幂等记录读回原受理信息。
+    """
+    # 回滚分支可能持有锁前对象；以数据库当前行判定比赛状态。
+    await db.refresh(contest)
+    if user.status != "active" or user.role not in ("user", "admin"):
+        raise AppError("FORBIDDEN", "当前账号无权访问该提交", 403)
+    if contest.status == "draft":
+        raise AppError("NOT_FOUND", "比赛不存在", 404)
+    if contest.status == "cancelled":
+        raise _conflict("CONTEST_CANCELLED", "比赛已取消")
+    submission_id = record.response.get("submission_id")
+    try:
+        sid = int(submission_id)
+    except (TypeError, ValueError):
+        raise AppError("NOT_FOUND", "提交不存在", 404) from None
+    submission = await db.get(Submission, sid)
+    if (
+        submission is None
+        or submission.user_id != user.id
+        or submission.contest_id != contest.id
+        or submission.context != "contest"
+    ):
+        raise AppError("NOT_FOUND", "提交不存在", 404)
+    if user.role == "admin":
+        return
+    now = await _now(db)
+    if now < contest.start_at:
+        raise AppError("CONTEST_NOT_STARTED", "比赛尚未开始", 403)
+    if now < contest.end_at:
+        reg = await _registration(db, contest.id, user.id)
+        if reg is None or reg.status != "active":
+            raise AppError("CONTEST_NOT_REGISTERED", "未报名该比赛", 403)
+
+
 def contest_request_hash(contest_id: int, label: str, language_key: str, source_code: str) -> str:
     digest = hashlib.sha256(source_code.encode("utf-8")).hexdigest()
     canonical = "|".join(
@@ -693,12 +731,15 @@ async def accept_contest_submission(
     request_hash = contest_request_hash(contest.id, problem_label, language_key, source_code)
     replay = await _find_record(db, user.id, SCOPE_SUBMIT_CONTEST, idempotency_key)
     if replay is not None:
+        await _authorize_replay(db, user, contest, replay)
         _record_conflict(replay, request_hash)
         return SubmissionAccepted.model_validate(replay.response)
 
     await _lock_user(db, user.id, SCOPE_SUBMIT_CONTEST)
+    # 取得并发保护后复查：所有命中原记录的路径共用同一授权判定。
     replay = await _find_record(db, user.id, SCOPE_SUBMIT_CONTEST, idempotency_key)
     if replay is not None:
+        await _authorize_replay(db, user, contest, replay)
         _record_conflict(replay, request_hash)
         return SubmissionAccepted.model_validate(replay.response)
 
@@ -810,9 +851,12 @@ async def accept_contest_submission(
         await db.rollback()
         existing = await _find_record(db, user.id, SCOPE_SUBMIT_CONTEST, idempotency_key)
         if existing is not None:
+            await _authorize_replay(db, user, contest, existing)
             _record_conflict(existing, request_hash)
             return SubmissionAccepted.model_validate(existing.response)
         raise exc
+    # 数据库事实已提交：推进受影响比赛的缓存代次，失败不影响 202 结果。
+    await contest_standings.invalidate_contest_standings(contest.id)
     return SubmissionAccepted.model_validate(payload)
 
 

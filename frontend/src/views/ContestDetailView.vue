@@ -85,6 +85,7 @@ async function loadProblems(detail: ContestDetail, generation: number): Promise<
 async function load(id: string): Promise<void> {
   const generation = ++loadGeneration
   loading.value = true
+  actionLoading.value = false
   errorMessage.value = ''
   actionError.value = ''
   contest.value = null
@@ -109,23 +110,34 @@ async function toLogin(): Promise<void> {
 }
 
 async function onRegister(): Promise<void> {
-  if (!contest.value) return
+  if (!contest.value || actionLoading.value) return
   if (!store.isAuthenticated) {
     await toLogin()
     return
   }
+  // 捕获发起时的路由/页面代次与身份，迟到响应不得改写当前页面。
+  const id = contest.value.id
+  const generation = loadGeneration
+  const authenticated = store.isAuthenticated
   actionLoading.value = true
   actionError.value = ''
-  const id = contest.value.id
   try {
     const detail = await store.write((csrf) => registerContest(id, csrf))
-    if (!isCurrent(id, loadGeneration)) return
+    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
     contest.value = detail
+    // 报名成功后在当前页面重取题目，清除此前的未报名提示；无需刷新。
+    await loadProblems(detail, generation)
   } catch (error) {
+    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
     actionError.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    actionLoading.value = false
+    if (isCurrent(id, generation)) actionLoading.value = false
   }
+}
+
+async function retryProblems(): Promise<void> {
+  if (!contest.value || disposed) return
+  await loadProblems(contest.value, loadGeneration)
 }
 
 async function onUnregister(): Promise<void> {
@@ -282,8 +294,16 @@ onBeforeUnmount(() => {
             :title="problemError"
             class="state"
           >
+            <el-button
+              v-if="store.isAuthenticated"
+              size="small"
+              :disabled="actionLoading"
+              @click="retryProblems"
+            >
+              重试加载题目
+            </el-button>
             <router-link
-              v-if="!store.isAuthenticated"
+              v-else
               :to="{ name: 'login', query: { next: route.fullPath } }"
             >
               <el-button size="small">登录</el-button>

@@ -32,7 +32,7 @@ from app.core.errors import AppError
 from app.core.security import PASSWORD_MIN_LENGTH
 from app.models.problem import Problem, ProblemVersion, TestCase, TestSuite
 from app.models.user import User
-from app.services import auth_service, problem_service, rankings
+from app.services import auth_service, contest_standings, problem_service, rankings
 from app.services.test_package import validate_package
 
 DEMO_SLUG = "a-plus-b"
@@ -282,6 +282,7 @@ async def set_status(username: str, status: str) -> int:
         if status == "disabled":
             await auth_service.revoke_all_sessions(db, user.id)
         print(f"{user.username} -> {status}" + ("（会话已撤销）" if status == "disabled" else ""))
+    await contest_standings.invalidate_for_user(user.id)
     return 0
 
 

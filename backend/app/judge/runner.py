@@ -633,6 +633,12 @@ async def _requeue_or_se(run_id: int, token: str, error: InfrastructureError) ->
         return "requeued"
 
 
+async def _invalidate_after_commit(run_id: int) -> None:
+    """仅在实际写入终态后推进榜单代次；Redis 故障不影响已落库事实。"""
+    await rankings.invalidate_practice_cache()
+    await contest_standings.invalidate_for_run(run_id)
+
+
 async def execute_run(run_id: int) -> str:
     """Celery 任务入口：返回 published / skipped / requeued / se / lost。"""
     claimed = await claim_run(run_id)
@@ -646,29 +652,40 @@ async def execute_run(run_id: int) -> str:
     try:
         outcome = await _execute_attempt(run_id, token, lost, started)
         if outcome == "published":
-            # 统计口径依赖 effective_run_id；发布提交后使榜单缓存失效（失败不影响结果）
-            await rankings.invalidate_practice_cache()
-            await contest_standings.invalidate_for_run(run_id)
+            await _invalidate_after_commit(run_id)
         return outcome
     except InfrastructureError as exc:
         if lost.is_set():
             return "lost"
         outcome = await _requeue_or_se(run_id, token, exc)
+        if outcome == "se":
+            await _invalidate_after_commit(run_id)
         return outcome
     except (JudgeUnavailable, JudgeProtocolError) as exc:
         if lost.is_set():
             return "lost"
-        return await _requeue_or_se(
+        outcome = await _requeue_or_se(
             run_id, token, InfrastructureError("JUDGE_UNAVAILABLE", str(exc))
         )
+        if outcome == "se":
+            await _invalidate_after_commit(run_id)
+        return outcome
     except DeterministicError as exc:
-        await _finish(run_id, token, "SE", internal_error_code=exc.code, compile_log=None)
-        return "se"
+        published = await _finish(
+            run_id, token, "SE", internal_error_code=exc.code, compile_log=None
+        )
+        if published:
+            await _invalidate_after_commit(run_id)
+            return "se"
+        return "lost"
     except Exception as exc:  # 未预期错误按基础设施有限重试处理
         logger.exception("judge_unexpected_error", run_id=run_id)
         if lost.is_set():
             return "lost"
-        return await _requeue_or_se(run_id, token, InfrastructureError("UNEXPECTED", str(exc)))
+        outcome = await _requeue_or_se(run_id, token, InfrastructureError("UNEXPECTED", str(exc)))
+        if outcome == "se":
+            await _invalidate_after_commit(run_id)
+        return outcome
     finally:
         stop.set()
         await heartbeat
@@ -687,14 +704,15 @@ async def _execute_attempt(run_id: int, token: str, lost: asyncio.Event, started
             if not outcome.ok:
                 if lost.is_set():
                     return "lost"
-                await _finish(
+                published = await _finish(
                     run_id,
                     token,
                     "CE",
                     compile_log=outcome.log,
                     compile_log_truncated=outcome.truncated,
                 )
-                return "published"
+                # 已失去发布资格的旧 run 不记为本次成功落库，也不触发失效。
+                return "published" if published else "lost"
 
             final_verdict = "AC"
             for index, case in enumerate(ctx.cases):

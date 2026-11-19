@@ -131,7 +131,7 @@
 - **作用域与哈希 [定稿]**：唯一键为 `(user_id, scope, idempotency_key)`，其中 `scope ∈ {submit.practice, submit.contest, rejudge}`，同一用户在不同 scope 下可复用相同键而互不冲突。
   - `request_hash = SHA-256(canonical_request)`；`canonical_request` 为按固定字段顺序拼接的规范序列：`scope`、路由模板标识（比赛提交含 `contest_id`，重判含 `submission_id`）、请求体全部字段（字符串值按原字节，源码先单独取 `SHA-256(source_code 原始 UTF-8 字节)` 再参与拼接），字段缺失记为空串。`reason` 等请求体字段全部参与哈希，任何内容差异都视为不同请求。
   - 练习与比赛提交即使源码相同，也因 `scope` 不同而互不冲突；重判哈希由 `submission_id` 与 `reason` 决定。
-- 相同 `scope` 下相同键 + 相同 `request_hash`：返回**原受理结果**，状态码同为 202，响应体与首次一致（同一 `submission_id`、原 `submitted_at`）。幂等重放**不重新校验比赛窗口**，但重新执行身份与访问权限检查 [定稿，回应方案 §7.1 的 202/200 二选一]。
+- 相同 `scope` 下相同键 + 相同 `request_hash`：返回**原受理结果**，状态码同为 202，响应体与首次一致（同一 `submission_id`、原 `submitted_at`）。幂等重放**不重新校验比赛窗口、配额或语言当前状态**，但重新执行身份、会话、CSRF 与当前访问权限检查 [定稿，回应方案 §7.1 的 202/200 二选一]。初查、取得并发保护后的复查与写入冲突回滚后的处理共用同一授权判定；比赛取消时重放返回 409 `CONTEST_CANCELLED`，权限不足时不泄露原受理信息。
 - 相同 `scope` 下相同键 + 不同内容：409 `IDEMPOTENCY_KEY_CONFLICT`。
 - 缺少键：422 `IDEMPOTENCY_KEY_REQUIRED`。
 - 提交按钮网络重试必须复用同一键（前端约定，A5 验收）。
@@ -546,8 +546,8 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 
 校验顺序：
 
-1. 幂等命中（同键同 hash）→ 直接 202 返回原受理结果，**不校验比赛窗口**，仅校验身份与访问权限。
-2. 比赛存在且 `published`（否则 404/409 `CONTEST_CANCELLED`）。
+1. 当前授权判定：身份/会话/CSRF（路由依赖）→ 比赛存在且非 draft/cancelled → 账号资格与历史提交可读性。任一步失败按契约拒绝，不返回原受理信息；命中已有记录时，不论初查、取得并发保护后的复查还是写入冲突回滚后的处理，都走这一判定。
+2. 幂等命中（同键同 hash）→ 直接 202 返回原受理结果，**不校验比赛窗口、配额或语言当前状态**，也不写新的 submission/run/outbox/缓存代次。比赛取消时重放同样按 409 `CONTEST_CANCELLED` 拒绝；比赛草稿或历史提交不可读时按私有资源统一 404。
 3. 资格：普通账号、`registration.status=active`（管理员测试提交可不报名，`is_official=false`）、题目属于该比赛、语言同时满足题目与比赛白名单。
 4. 取得比赛配置所需锁 → 读取数据库 `clock_timestamp()` → 校验 `start_at <= submitted_at < end_at`，失败 409 `CONTEST_ENDED`。
 5. 单事务写入 submission（`context=contest`、`is_official`、`submitted_at`）+ judge_run(gen=1) + outbox → 202。

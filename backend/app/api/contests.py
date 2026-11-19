@@ -71,6 +71,7 @@ async def register_contest(
     contest = await _load_contest(db, contest_id)
     contest = await contest_service.register_contest(db, contest=contest, user=user)
     await db.commit()
+    await contest_standings.invalidate_contest_standings(contest.id)
     return await contest_service.contest_detail(db, contest, user, await _db_now(db))
 
 
@@ -79,6 +80,7 @@ async def unregister_contest(contest_id: str, db: DbSession, user: CurrentUser) 
     contest = await _load_contest(db, contest_id)
     await contest_service.unregister_contest(db, contest=contest, user=user)
     await db.commit()
+    await contest_standings.invalidate_contest_standings(contest.id)
 
 
 @router.get("/{contest_id}/problems", response_model=ContestProblemListResponse)

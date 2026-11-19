@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新：2026-11-07（P5 个人 ACM 比赛闭环完成，当前为 P5 等待复核；基线 `1d44e71`，后端 254 passed / 26 skipped、真实沙箱 25 passed、前端 50 passed；浏览器 3 账号 + 管理员 + 3 题演练通过；P6 待开始）。
+最后更新为 2026-11-19。P5 交付提交 `b625864` 已独立复核，P5-R 补修实现完成并交付，等待独立复核。P6 待开始。
 
 ## 当前进度
 
@@ -13,11 +13,11 @@
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
-| P5 比赛 | P5 交付完成（2026-11-07），等待复核 | A6（已逐项回填） |
+| P5 比赛 | P5-R 补修已实现并交付，等待独立复核 | A6（原交付证据）、A6R（逐项证据见验收清单，复核环境复跑） |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P5 等待复核**。P5 个人 ACM 比赛闭环与 A6 已完成；复核通过后按 `AI_EXECUTION_PROMPTS.md` 第 8 节进入 P6 运维管理（A7）。
+当前阶段为 **P5-R 已交付、等待独立复核**。执行入口见 [P5 补修方案第 8 节](P5_REMEDIATION_PLAN.md#8-可直接转发给执行-ai-的-prompt)。完成 A6R 并通过独立复核后，按 `AI_EXECUTION_PROMPTS.md` 第 8 节进入 P6 运维管理（A7）。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P5 阶段均已保留可回退提交。
 
@@ -932,3 +932,49 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 ### 下一步
 
 复核通过后进入 P6 运维管理（A7）：管理概览、重判与审计、缓存/临时文件清理、备份恢复与故障诊断。
+
+## P5 独立复核与补修入口（2026-11-19）
+
+复核基线 `b625864`，父提交 `1d44e71`。后端 254 通过、26 跳过，Ruff、格式检查和 mypy 通过。前端 50 通过，类型检查和构建通过。真实沙箱定向运行 21 项后全部通过，另外 4 项未选中。固定 `end_at` 的 PostgreSQL 行锁回归通过，取锁后按数据库当前时间拒绝过期受理。
+
+独立复核复现了新受理和终态 SE 未刷新热榜、连续 Worker 任务循环中的 Redis 连接失效、重建回填旧快照、首次 AC 后漏计、赛中报名未刷新题目六个问题。普通截止后同账号重放通过，当前身份与比赛访问授权的覆盖仍待补齐。
+
+补修与验收依据见 [P5_REMEDIATION_PLAN.md](P5_REMEDIATION_PLAN.md) 和 A6R。原始浏览器证据见 A6。
+
+## P5-R 补修实现与验证（2026-11-19）
+
+修订基线 `b625864`，父提交 `1d44e71`。以下按方案第 2–7 节记录了五项修订、实际命令和结果。
+
+### 已完成改动
+
+| 组 | 位置 | 说明 |
+| --- | --- | --- |
+| R1 榜单失效 | `app/services/contest_service.py`、`app/judge/runner.py`、`app/api/contests.py`、`app/api/admin.py`、`app/cli.py` | 受理提交、报名/取消报名、账号禁用/启用提交后推进代次；CE/终态 SE/重试耗尽 SE 均在实际写入后失效，旧 run 失权返回 lost 不失效；普通重试不增量变化。 |
+| R1 Worker 连接 | `app/core/redis_client.py`、`app/tasks/judge.py` | Redis 客户端按事件循环归属；`run_in_owned_loop` 每任务自有循环，退出前归还 Redis 与数据库池连接。`cache_invalidate_probe` 复用同一入口用于真实 Worker 验证。资源按任务拥有的方案要求当前部署的 `--pool=solo`、`worker_prefetch_multiplier=1`（与现有配置一致）；若改为线程/协程池需改为每子进程长循环方案。 |
+| R2 一致快照 | `app/services/contest_standings.py` | 先取代次，再用 REPEATABLE READ 独立只读事务重读比赛与事实；写入前复核代次；GET 与 CLI 共用 `fact_snapshot`。 |
+| R3 状态计数 | `app/services/contest_standings.py` | 首个 effective AC 决定计分与罚时；状态计数扫完整组提交；pending 按提交、CE 按有效 CE、SE 按 current SE；确认后仍保留 SE 计数。 |
+| R4 赛中报名 | `frontend/src/views/ContestDetailView.vue` | 报名成功后校验路由/代次/身份，更新状态并重取题目；清除旧提示；失败保留已报名并给出重试；连点、切路由、卸载均由代次隔离。 |
+| R5 截止与重放 | `app/services/contest_service.py`、`docs/API_CONTRACT.md` §1.7/§7.3 | 所有幂等命中路径共用 `_authorize_replay`（当前比赛状态、账号资格、历史提交可读性）；取消返回 409、草稿/不可读 404；正常重放只推进缓存代次，不写新行。 |
+
+契约变更属于行为说明补充（幂等重放授权顺序、取消口径），OpenAPI 结构未变，前端生成类型无需更新。
+
+### 实际验证记录
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端静态 | `uv run --frozen ruff check .` → All checks passed；`ruff format --check .` → 88 files already formatted；`mypy app` → Success: no issues found in 63 source files。 |
+| 前端 | `pnpm test` → 10 files / 56 tests passed（新增 `ContestDetailView.spec.ts` 6 项）；`pnpm type-check` → 通过；`pnpm exec vite build --outDir dist-p5r` → ✓ built in 2.04s（Monaco 体积告警仍在）。原 `pnpm build` 因沙箱安全策略阻止清空既有 `dist/assets`（143 文件）而未执行，改用全新输出目录验证产物，构建产物移出仓库。 |
+| 后端全量（非目标栈） | 临时回退栈执行 `python -m pytest -q` → 244 passed、26 skipped、27 failed。失败集中在临时 Redis 5 不支持 redis-py 8 的 `HELLO 3`（限流、缓存、Celery、榜单相关），以及新增 DB 回归用例；不能作为 A6R 通过证据。 |
+| 实跑通过的新增用例 | `test_board_refreshes_after_accept`、`test_terminal_se_invalidates_contest_board`、`test_stale_run_does_not_advance_generation`。 |
+| 修订前证据 | 复核方临时用例 `test_p5_review_probe.py`/`ContestDetailReviewProbe.spec.ts` 记录的六项故障现象；本轮按同一输入与断言重建到仓库测试（`tests/test_p5_remediation.py`、`frontend/src/views/ContestDetailView.spec.ts`）。 |
+
+### 环境限制与待复核项
+
+- 当前会话的 WSL/Docker 命令被安全策略拦截，无法启动方案指定的 `compose.test.yml` 隔离 PostgreSQL 17 / Redis 7 与真实 go-judge 栈；也没有可用的浏览器服务栈。
+- 曾尝试在临时目录用嵌入式 PostgreSQL 16.2 + Windows Redis 5 建立回退栈：Redis 5 与 redis-py 8.1.0 的 RESP3 握手不兼容，导致限流与缓存失败；该回退栈已按用户指示停止，不再重启。
+- 因此真实 Worker 连续任务、真实沙箱、浏览器赛中报名走查、后端全量在目标栈的结果均待独立复核；A6R 与 A4 对应条目按实际状态记录，未勾选为通过。
+- 工作区规划文档（A6R 章节、P5 补修方案、实施入口）在修订基线前已存在，均保留并继续更新；未删除用户改动。
+
+### 下一步
+
+交付 P5-R 等待独立复核。复核环境按 `P5_REMEDIATION_PLAN.md` 第 7 节启动隔离栈后，优先复跑 `tests/test_p5_remediation.py`、`tests/test_p5_worker.py`、真实沙箱与浏览器中报名走查，并回填 A4/A6R；通过后进入 P6。
