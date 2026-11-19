@@ -64,8 +64,9 @@ target-version = "py312"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.per-file-ignores]
-# 本文件从 test_contests 复用 admin/users fixture：同名导入会被 F401/F811 误报。
+# 从 test_contests 复用 admin/users fixture：同名导入会被 F401/F811 误报。
 "tests/test_p5_remediation.py" = ["F401", "F811"]
+"tests/test_p5_worker.py" = ["F811"]
 
 [tool.mypy]
 python_version = "3.12"

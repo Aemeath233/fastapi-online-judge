@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-19。P5 交付提交 `b625864` 已独立复核，P5-R 补修实现完成并交付，等待独立复核。P6 待开始。
+最后更新为 2026-11-19。P5-R 收尾补修已实现并交付，等待独立复核。P6 待开始。
 
 ## 当前进度
 
@@ -13,11 +13,11 @@
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
-| P5 比赛 | P5-R 补修已实现并交付，等待独立复核 | A6（原交付证据）、A6R（逐项证据见验收清单，复核环境复跑） |
+| P5 比赛 | P5-R 收尾补修已交付，等待独立复核 | A6（原交付证据）、A6R（部分通过，收尾见 A6R.7） |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P5-R 已交付、等待独立复核**。执行入口见 [P5 补修方案第 8 节](P5_REMEDIATION_PLAN.md#8-可直接转发给执行-ai-的-prompt)。完成 A6R 并通过独立复核后，按 `AI_EXECUTION_PROMPTS.md` 第 8 节进入 P6 运维管理（A7）。
+当前阶段为 **P5-R 收尾补修已交付、等待独立复核**。执行入口见 [收尾补修方案第 7 节](P5_REMEDIATION_FOLLOWUP.md#7-可直接转发给执行-ai-的-prompt)。完成 A6R 并通过独立复核后，按 `AI_EXECUTION_PROMPTS.md` 第 8 节进入 P6 运维管理（A7）。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P5 阶段均已保留可回退提交。
 
@@ -954,7 +954,7 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 | R2 一致快照 | `app/services/contest_standings.py` | 先取代次，再用 REPEATABLE READ 独立只读事务重读比赛与事实；写入前复核代次；GET 与 CLI 共用 `fact_snapshot`。 |
 | R3 状态计数 | `app/services/contest_standings.py` | 首个 effective AC 决定计分与罚时；状态计数扫完整组提交；pending 按提交、CE 按有效 CE、SE 按 current SE；确认后仍保留 SE 计数。 |
 | R4 赛中报名 | `frontend/src/views/ContestDetailView.vue` | 报名成功后校验路由/代次/身份，更新状态并重取题目；清除旧提示；失败保留已报名并给出重试；连点、切路由、卸载均由代次隔离。 |
-| R5 截止与重放 | `app/services/contest_service.py`、`docs/API_CONTRACT.md` §1.7/§7.3 | 所有幂等命中路径共用 `_authorize_replay`（当前比赛状态、账号资格、历史提交可读性）；取消返回 409、草稿/不可读 404；正常重放只推进缓存代次，不写新行。 |
+| R5 截止与重放 | `app/services/contest_service.py`、`docs/API_CONTRACT.md` §1.7/§7.3 | 所有幂等命中路径共用 `_authorize_replay`（当前比赛状态、账号资格、历史提交可读性）。取消返回 409，草稿或不可读返回 404。正常重放沿用原受理记录和该比赛当前缓存代次。跨比赛冲突待收尾补修。 |
 
 契约变更属于行为说明补充（幂等重放授权顺序、取消口径），OpenAPI 结构未变，前端生成类型无需更新。
 
@@ -978,3 +978,50 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 ### 下一步
 
 交付 P5-R 等待独立复核。复核环境按 `P5_REMEDIATION_PLAN.md` 第 7 节启动隔离栈后，优先复跑 `tests/test_p5_remediation.py`、`tests/test_p5_worker.py`、真实沙箱与浏览器中报名走查，并回填 A4/A6R；通过后进入 P6。
+
+## P5-R 独立复核与收尾入口（2026-11-19）
+
+复核基线为 `adae713`，父提交 `b625864`。复跑前端 56 项、类型检查、临时输出目录构建、后端 Ruff／格式检查／mypy 均通过。在内存中导出的 OpenAPI 与仓库文件一致。
+
+定向验证确认同题两条待判时个人计数仍为 1，同账号跨比赛复用幂等键时返回 404，测试助手 `_counts()` 运行时抛出 `TypeError`。源码复核确认 Dispatcher 落库 `LEASE_EXHAUSTED` 后未推进竞赛榜缓存，重试耗尽和取消后重放的夹具未命中各自待测路径。
+
+本轮尝试启动目标 WSL2 栈，创建 VM 时返回 `ERROR_NO_SYSTEM_RESOURCES`，因此目标 PostgreSQL／Redis 后端全量、实际判题 Worker 连续任务、真实沙箱和浏览器报名仍待验。上一轮停止的临时回退栈保持关闭。
+
+收尾方案与完整执行 Prompt 见 [P5_REMEDIATION_FOLLOWUP.md](P5_REMEDIATION_FOLLOWUP.md)，新增 A6R.7 记录本轮补修要求。
+
+## P5-R 收尾补修实现与验证（2026-11-19）
+
+基线 `adae713`，父提交 `b625864`。按 A6R.7 与仍待验的 A6R 条目完成以下收尾。
+
+### 已完成改动
+
+| 项 | 位置 | 说明 |
+| --- | --- | --- |
+| 个人待判 | `app/services/contest_standings.py` | 抽出纯计分 `score_entries`；每条未终态正式提交累加个人 `pending_count`，题目状态仍按题维护；全榜口径不变。 |
+| Dispatcher 租约耗尽 | `app/judge/dispatcher.py` | `recover_once` 在锁后写 `FINISHED/SE/LEASE_EXHAUSTED` 时收集受影响比赛，事务提交后去重推进代次；普通回队与重复扫描不推进。 |
+| 跨比赛幂等冲突 | `app/services/contest_service.py`、`docs/API_CONTRACT.md` §7.3 | `_handle_replay` 统一三个命中入口：先目标比赛授权，异哈希 409 冲突（不读旧记录），同哈希才校验归属并返回 202；回滚分支用标量 `contest_id` 重读。 |
+| 回归夹具 | `tests/test_p5_remediation.py`、`tests/test_p5_worker.py` | `_counts()` 改显式查询；重试耗尽从 `judge_max_attempts - 1` 开始；取消后重放用原受理账号；报名/取消/禁用/启用逐动作比较代次并核对榜单效果；新增 Dispatcher、跨比赛冲突、CSRF、账号禁用等用例。 |
+| 真实 Worker | `tests/test_p5_worker.py` | 新增 `test_same_worker_processes_two_real_judge_runs`：API → Dispatcher → 隔离队列 → 同一 solo Worker → go-judge → 两次终态/代次/分数；保留 Redis 探针。 |
+| 纯函数单测 | `tests_unit/test_contest_scoring.py` | 不依赖 PostgreSQL，覆盖 A6R.7 计分固定输入。 |
+
+### 实际验证记录
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端静态 | `ruff check .` → All checks passed；`ruff format --check .` → 91 files already formatted；`mypy app` → Success: no issues found in 63 source files。 |
+| 纯计分单测 | `python -m pytest -q tests_unit` → **7 passed**（首 AC 后 CE/SE/两条待判、未通过题、重判旧 effective AC、确认 SE、同刻排序、非正式过滤）。 |
+| 测试收集 | `pytest --collect-only -q tests/test_p5_remediation.py tests/test_p5_worker.py` → 24 项，无导入/夹具错误。 |
+| 前端 | `pnpm test` → 10 files / 56 tests passed；`pnpm type-check` → 通过；`pnpm exec vite build --outDir <temp>` → ✓ built in 1.75s（Monaco 体积告警仍在）。OpenAPI 导出与 `pnpm gen:api` 无差异。 |
+| 目标栈可用性 | `127.0.0.1:15432`/`16379` 均未监听；WSL/Docker 仍被安全策略拦截。按指示未启动 PostgreSQL 16/Redis 5 回退栈。 |
+
+### 待验项
+
+- 后端定向与全量（`test_p5_remediation.py`、`test_contests.py`、`test_submissions.py`、`test_judge_units.py`）未在目标隔离栈执行。
+- Dispatcher 租约耗尽、跨比赛冲突、重放拒绝、固定截止行锁等数据库用例仅完成静态与收集检查。
+- `test_same_worker_processes_two_real_judge_runs` 与 `test_judge_real.py` 需 `OJ_REAL_JUDGE=1` + 真实 go-judge + 隔离 Redis/Celery 队列，未执行。
+- 赛中报名浏览器走查未执行。
+- 已停止的临时回退栈保持关闭；未改动宿主全局配置。
+
+### 下一步
+
+交付收尾补修提交，等待独立复核。复核环境启动目标栈后按 `P5_REMEDIATION_FOLLOWUP.md` §6 依次跑定向、全量、真实沙箱/Worker 与浏览器走查，回填 A4/A6R.7；通过后进入 P6。

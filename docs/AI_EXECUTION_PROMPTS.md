@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-当前入口为 [P5 审阅后补修方案第 8 节](P5_REMEDIATION_PLAN.md#8-可直接转发给执行-ai-的-prompt)，基线为 `b625864`。按 A6R 验收，并补齐 A4 截止后重放的权限证据。P5-R 通过独立复核后进入第 8 节 P6。此前修订记录见 `P1_REMEDIATION_PLAN.md`、`P2_REMEDIATION_PLAN.md`、`P4_REMEDIATION_PROMPT.md` 和 `IMPLEMENTATION_STATUS.md`。
+当前入口为 [P5-R 收尾补修方案第 7 节](P5_REMEDIATION_FOLLOWUP.md#7-可直接转发给执行-ai-的-prompt)，基线为 `adae713`。按 A6R.7 和仍待验的 A6R 条目验收，并补齐 A4 截止后重放的权限证据。P5-R 通过独立复核后进入第 8 节 P6。此前修订见 `P1_REMEDIATION_PLAN.md`、`P2_REMEDIATION_PLAN.md`、`P4_REMEDIATION_PROMPT.md`、`P5_REMEDIATION_PLAN.md` 和 `IMPLEMENTATION_STATUS.md`。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
@@ -246,7 +246,7 @@
 更新实施状态，验收依据为 A6。
 ```
 
-P5 已交付的版本见 `b625864`。执行审阅后补修时，使用 [P5 补修的完整 Prompt](P5_REMEDIATION_PLAN.md#8-可直接转发给执行-ai-的-prompt)，验收依据为 A6R。
+P5 业务交付版本为 `b625864`，第一轮补修提交为 `adae713`。当前使用 [P5-R 收尾补修 Prompt](P5_REMEDIATION_FOLLOWUP.md#7-可直接转发给执行-ai-的-prompt)，验收依据为 A6R。
 
 ## 8. P6 运维管理 Prompt
 

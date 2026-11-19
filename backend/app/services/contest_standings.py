@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -166,6 +166,130 @@ def _serialize_problem(
     }
 
 
+def score_entries(
+    *,
+    contest: Any,
+    problems: Sequence[Any],
+    submissions: Sequence[Mapping[Any, Any]],
+    users: Sequence[Any],
+) -> dict[str, Any]:
+    """纯计分：输入同一快照中的比赛、题目、正式提交与合格账号。"""
+    by_user: dict[int, dict[int | None, list[dict[str, Any]]]] = {}
+    pending_total = 0
+    unresolved_se = 0
+    for row in submissions:
+        if not row["is_official"]:
+            continue
+        item: dict[str, Any] = dict(row)
+        by_user.setdefault(item["user_id"], {}).setdefault(item["contest_problem_id"], []).append(
+            item
+        )
+        if item["current_state"] != "FINISHED":
+            pending_total += 1
+        if item["current_verdict"] == "SE" and item["se_acknowledged_at"] is None:
+            unresolved_se += 1
+
+    entries: list[dict[str, Any]] = []
+    for user in users:
+        user_rows = by_user.get(user.id, {})
+        solved = 0
+        penalty = 0
+        last_ac: datetime | None = None
+        pending_entry = 0
+        wrong_entry = 0
+        ce_entry = 0
+        se_entry = 0
+        problem_items: list[dict[str, Any]] = []
+        for problem in problems:
+            rows = sorted(
+                user_rows.get(problem.id, []),
+                key=lambda r: (r["submitted_at"], r["id"]),
+            )
+            attempts = 0
+            first_ac: datetime | None = None
+            pending = False
+            # 状态计数扫完整组正式提交；计分只看首次有效 AC 之前的错误。
+            for sub in rows:
+                state = sub["current_state"]
+                current_verdict = sub["current_verdict"]
+                effective_verdict = sub["effective_verdict"]
+                # 有效 verdict：已发布结果优先；尚未发布但已终态时取 current。
+                scored_verdict = effective_verdict or (
+                    current_verdict if state == "FINISHED" else None
+                )
+                if state != "FINISHED":
+                    pending = True
+                    # 个人待判按未终态 current run 对应的正式提交逐条计数。
+                    pending_entry += 1
+                if scored_verdict == "CE":
+                    ce_entry += 1
+                if current_verdict == "SE":
+                    # 确认后仍保留 SE 计数，仅从全榜未确认数移除。
+                    se_entry += 1
+                if first_ac is not None:
+                    continue
+                if effective_verdict == "AC":
+                    first_ac = sub["submitted_at"]
+                    continue
+                if scored_verdict in PENALTY_VERDICTS:
+                    attempts += 1
+            if first_ac is not None:
+                solved += 1
+                problem_penalty = int((first_ac - contest.start_at).total_seconds())
+                problem_penalty += attempts * contest.penalty_seconds
+                penalty += problem_penalty
+                if last_ac is None or first_ac > last_ac:
+                    last_ac = first_ac
+                status = "solved"
+                problem_items.append(
+                    _serialize_problem(problem.label, status, attempts, problem_penalty, first_ac)
+                )
+            else:
+                wrong_entry += attempts
+                status = "pending" if pending else ("failed" if rows else "untouched")
+                problem_items.append(_serialize_problem(problem.label, status, attempts, 0, None))
+        entries.append(
+            {
+                "user": {"id": str(user.id), "username": user.username, "nickname": user.nickname},
+                "solved": solved,
+                "penalty_seconds": penalty,
+                "last_ac_at": to_rfc3339_ms(last_ac) if last_ac else None,
+                "pending_count": pending_entry,
+                "wrong_count": wrong_entry,
+                "ce_count": ce_entry,
+                "se_count": se_entry,
+                "problems": problem_items,
+                "status": "active",
+            }
+        )
+
+    entries.sort(
+        key=lambda e: (
+            -e["solved"],
+            e["penalty_seconds"],
+            e["last_ac_at"] is None,
+            e["last_ac_at"] or "",
+            int(e["user"]["id"]),
+        )
+    )
+    previous: tuple[int, int, str | None] | None = None
+    rank = 0
+    for index, entry in enumerate(entries, start=1):
+        key = (entry["solved"], entry["penalty_seconds"], entry["last_ac_at"])
+        if key != previous:
+            rank = index
+            previous = key
+        entry["rank"] = rank
+
+    return {
+        "generated_at": to_rfc3339_ms(datetime.now(UTC)),
+        "entries": entries,
+        "provisional": pending_total > 0 or unresolved_se > 0,
+        "pending_count": pending_total,
+        "unresolved_system_errors": unresolved_se,
+    }
+
+
 async def compute_entries(db: AsyncSession, contest: Contest) -> dict[str, Any]:
     current_run = aliased(JudgeRun)
     effective_run = aliased(JudgeRun)
@@ -231,120 +355,12 @@ async def compute_entries(db: AsyncSession, contest: Contest) -> dict[str, Any]:
         .all()
     )
 
-    by_user: dict[int, dict[int | None, list[dict[str, Any]]]] = {}
-    pending_total = 0
-    unresolved_se = 0
-    for row in submissions:
-        if not row.is_official:
-            continue
-        item: dict[str, Any] = dict(row)
-        by_user.setdefault(item["user_id"], {}).setdefault(item["contest_problem_id"], []).append(
-            item
-        )
-        if item["current_state"] != "FINISHED":
-            pending_total += 1
-        if item["current_verdict"] == "SE" and item["se_acknowledged_at"] is None:
-            unresolved_se += 1
-
-    entries: list[dict[str, Any]] = []
-    for user in users:
-        user_rows = by_user.get(user.id, {})
-        solved = 0
-        penalty = 0
-        last_ac: datetime | None = None
-        pending_entry = 0
-        wrong_entry = 0
-        ce_entry = 0
-        se_entry = 0
-        problem_items: list[dict[str, Any]] = []
-        for problem in problems:
-            rows = sorted(
-                user_rows.get(problem.id, []),
-                key=lambda r: (r["submitted_at"], r["id"]),
-            )
-            attempts = 0
-            first_ac: datetime | None = None
-            pending = False
-            # 状态计数扫完整组正式提交；计分只看首次有效 AC 之前的错误。
-            for sub in rows:
-                state = sub["current_state"]
-                current_verdict = sub["current_verdict"]
-                effective_verdict = sub["effective_verdict"]
-                # 有效 verdict：已发布结果优先；尚未发布但已终态时取 current。
-                scored_verdict = effective_verdict or (
-                    current_verdict if state == "FINISHED" else None
-                )
-                if state != "FINISHED":
-                    pending = True
-                if scored_verdict == "CE":
-                    ce_entry += 1
-                if current_verdict == "SE":
-                    # 确认后仍保留 SE 计数，仅从全榜未确认数移除。
-                    se_entry += 1
-                if first_ac is not None:
-                    continue
-                if effective_verdict == "AC":
-                    first_ac = sub["submitted_at"]
-                    continue
-                if scored_verdict in PENALTY_VERDICTS:
-                    attempts += 1
-            if pending:
-                pending_entry += 1
-            if first_ac is not None:
-                solved += 1
-                problem_penalty = int((first_ac - contest.start_at).total_seconds())
-                problem_penalty += attempts * contest.penalty_seconds
-                penalty += problem_penalty
-                if last_ac is None or first_ac > last_ac:
-                    last_ac = first_ac
-                status = "solved"
-                problem_items.append(
-                    _serialize_problem(problem.label, status, attempts, problem_penalty, first_ac)
-                )
-            else:
-                wrong_entry += attempts
-                status = "pending" if pending else ("failed" if rows else "untouched")
-                problem_items.append(_serialize_problem(problem.label, status, attempts, 0, None))
-        entries.append(
-            {
-                "user": {"id": str(user.id), "username": user.username, "nickname": user.nickname},
-                "solved": solved,
-                "penalty_seconds": penalty,
-                "last_ac_at": to_rfc3339_ms(last_ac) if last_ac else None,
-                "pending_count": pending_entry,
-                "wrong_count": wrong_entry,
-                "ce_count": ce_entry,
-                "se_count": se_entry,
-                "problems": problem_items,
-                "status": "active",
-            }
-        )
-
-    entries.sort(
-        key=lambda e: (
-            -e["solved"],
-            e["penalty_seconds"],
-            e["last_ac_at"] is None,
-            e["last_ac_at"] or "",
-            int(e["user"]["id"]),
-        )
+    return score_entries(
+        contest=contest,
+        problems=problems,
+        submissions=submissions,
+        users=users,
     )
-    previous: tuple[int, int, str | None] | None = None
-    rank = 0
-    for index, entry in enumerate(entries, start=1):
-        key = (entry["solved"], entry["penalty_seconds"], entry["last_ac_at"])
-        if key != previous:
-            rank = index
-            previous = key
-        entry["rank"] = rank
-
-    return {
-        "generated_at": to_rfc3339_ms(datetime.now(UTC)),
-        "entries": entries,
-        "provisional": pending_total > 0 or unresolved_se > 0,
-        "pending_count": pending_total,
-        "unresolved_system_errors": unresolved_se,
-    }
 
 
 async def _read_cache(contest_id: int, generation: str) -> dict[str, Any] | None:
@@ -446,4 +462,5 @@ __all__ = [
     "invalidate_for_user",
     "read_generation",
     "rebuild_contest_standings",
+    "score_entries",
 ]

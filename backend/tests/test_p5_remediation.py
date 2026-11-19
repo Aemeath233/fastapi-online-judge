@@ -18,7 +18,7 @@ from sqlalchemy import func, select, text
 from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.redis_client import get_redis
-from app.judge import runner
+from app.judge import dispatcher, runner
 from app.models import Contest, ContestRegistration, JudgeRun, OutboxEvent, Submission, User
 from app.services import contest_service, contest_standings, submission_service
 from tests.conftest import get_csrf, write
@@ -46,11 +46,12 @@ def relax_limits(monkeypatch):
 
 
 async def _counts() -> tuple[int, int, int]:
+    """显式逐项查询，避免 async generator 无法被 tuple() 消费。"""
     async with session_scope() as db:
-        return tuple(
-            (await db.execute(select(func.count()).select_from(model))).scalar_one()
-            for model in (Submission, JudgeRun, OutboxEvent)
-        )  # type: ignore[return-value]
+        submissions = (await db.execute(select(func.count()).select_from(Submission))).scalar_one()
+        runs = (await db.execute(select(func.count()).select_from(JudgeRun))).scalar_one()
+        outbox = (await db.execute(select(func.count()).select_from(OutboxEvent))).scalar_one()
+    return int(submissions), int(runs), int(outbox)
 
 
 async def _generation(contest_id: int) -> str | None:
@@ -103,10 +104,11 @@ async def test_retry_exhausted_se_invalidates_contest_board(admin, users, monkey
     _, run_id = await seed_contest_submission(
         contest=contest, label="A", username="alice", verdict=None, minute=1, state="QUEUED"
     )
+    # 从上限前一次开始，让真实 claim_run 把 attempt_count 增加到上限。
     async with session_scope() as db:
         run = await db.get(JudgeRun, run_id)
         assert run is not None
-        run.attempt_count = runner.settings.judge_max_attempts
+        run.attempt_count = runner.settings.judge_max_attempts - 1
     assert (await standings(users["alice"], contest["id"]))["pending_count"] == 1
 
     async def fail_attempt(*_args):
@@ -114,6 +116,12 @@ async def test_retry_exhausted_se_invalidates_contest_board(admin, users, monkey
 
     monkeypatch.setattr(runner, "_execute_attempt", fail_attempt)
     assert await runner.execute_run(run_id) == "se"
+    async with session_scope() as db:
+        run = await db.get(JudgeRun, run_id)
+        assert run is not None
+        assert (run.state, run.verdict) == ("FINISHED", "SE")
+        assert run.attempt_count == runner.settings.judge_max_attempts
+        assert run.internal_error_code == "REVIEW_UNAVAILABLE"
     current = await standings(users["alice"], contest["id"])
     assert (current["pending_count"], current["unresolved_system_errors"]) == (0, 1), current
 
@@ -146,21 +154,57 @@ async def test_stale_run_does_not_advance_generation(admin, users, monkeypatch):
 
 async def test_registration_and_account_status_invalidate(admin, users):
     problem = await publish_flow(admin, slug="r1-reg-invalidate")
-    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=5))
-    before = await _generation(int(contest["id"]))
-    r = await write(users["alice"], "POST", f"/api/v1/contests/{contest['id']}/registration")
-    assert r.status_code == 201, r.text()
-    after_register = await _generation(int(contest["id"]))
-    assert after_register not in (None, before)
+    upcoming = await make_contest(admin, [problem], start_delta=timedelta(minutes=5))
+    upcoming_id = int(upcoming["id"])
 
-    r = await write(users["alice"], "DELETE", f"/api/v1/contests/{contest['id']}/registration")
-    assert r.status_code == 204, r.text()
-    assert await _generation(int(contest["id"])) not in (None, after_register)
+    async def act_and_check(contest_id: int, call, label: str, expected: int) -> str | None:
+        before = await _generation(contest_id)
+        response = await call()
+        assert response.status_code == expected, (label, response.text())
+        after = await _generation(contest_id)
+        assert after not in (None, before), (label, before, after)
+        return after
 
+    await act_and_check(
+        upcoming_id,
+        lambda: write(users["alice"], "POST", f"/api/v1/contests/{upcoming['id']}/registration"),
+        "register",
+        201,
+    )
+    await act_and_check(
+        upcoming_id,
+        lambda: write(users["alice"], "DELETE", f"/api/v1/contests/{upcoming['id']}/registration"),
+        "unregister",
+        204,
+    )
+
+    # 账号状态变化用进行中的比赛与已预热榜单，同时核对实际过滤效果。
+    running = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    running_id = int(running["id"])
+    await register_all(running["id"], ["alice"])
+    await seed_contest_submission(
+        contest=running, label="A", username="alice", verdict="AC", minute=1
+    )
+    before = await standings(admin, running["id"])
+    assert [row["user"]["username"] for row in before["items"]] == ["alice"]
     alice_id = await _user_id("alice")
-    r = await write(admin, "POST", f"/api/v1/admin/users/{alice_id}/disable")
-    assert r.status_code == 200, r.text()
-    assert await _generation(int(contest["id"])) not in (None, after_register)
+
+    await act_and_check(
+        running_id,
+        lambda: write(admin, "POST", f"/api/v1/admin/users/{alice_id}/disable"),
+        "disable",
+        200,
+    )
+    disabled = await standings(admin, running["id"])
+    assert disabled["items"] == []
+    await act_and_check(
+        running_id,
+        lambda: write(admin, "POST", f"/api/v1/admin/users/{alice_id}/enable"),
+        "enable",
+        200,
+    )
+    enabled = await standings(admin, running["id"])
+    assert [row["user"]["username"] for row in enabled["items"]] == ["alice"]
 
 
 async def test_worker_redis_survives_sequential_task_loops():
@@ -345,6 +389,73 @@ async def test_unsolved_wrong_count_and_pending(admin, users):
     assert (row["wrong_count"], row["pending_count"]) == (1, 2), row
 
 
+async def test_dispatcher_lease_exhaustion_refreshes_and_keeps_effective(admin, users):
+    problem = await publish_flow(admin, slug="r1-lease-exhausted")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-10))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    submission_id, first_run_id = await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="AC", minute=1
+    )
+    warmed = await standings(users["alice"], contest["id"])
+    assert warmed["items"][0]["solved"] == 1
+    penalty = warmed["items"][0]["penalty_seconds"]
+
+    # 第二代重判仍为当前目标，最后一次尝试的租约已过期。
+    async with session_scope() as db:
+        first_run = await db.get(JudgeRun, first_run_id)
+        assert first_run is not None
+        now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+        second = JudgeRun(
+            submission_id=submission_id,
+            generation=2,
+            problem_version_id=first_run.problem_version_id,
+            language_profile_id=first_run.language_profile_id,
+            state="RUNNING",
+            attempt_count=runner.settings.judge_max_attempts,
+            attempt_token="expired-token",
+            queued_at=now - timedelta(minutes=5),
+            started_at=now - timedelta(minutes=4),
+            lease_expires_at=now - timedelta(seconds=1),
+        )
+        db.add(second)
+        await db.flush()
+        submission = await db.get(Submission, submission_id)
+        assert submission is not None
+        submission.current_run_id = second.id
+        second_id = second.id
+
+    during = await standings(users["alice"], contest["id"])
+    assert (during["pending_count"], during["unresolved_system_errors"]) == (1, 0), during
+    assert during["items"][0]["solved"] == 1
+
+    generation_before = await _generation(contest_id)
+    result = await dispatcher.recover_once()
+    assert result["exhausted"] == 1
+    generation_after = await _generation(contest_id)
+    assert generation_after not in (None, generation_before)
+
+    async with session_scope() as db:
+        run = await db.get(JudgeRun, second_id)
+        assert run is not None
+        assert (run.state, run.verdict) == ("FINISHED", "SE")
+        assert run.internal_error_code == "LEASE_EXHAUSTED"
+        submission = await db.get(Submission, submission_id)
+        assert submission is not None
+        assert submission.effective_run_id == first_run_id
+
+    current = await standings(users["alice"], contest["id"])
+    assert (current["pending_count"], current["unresolved_system_errors"]) == (0, 1), current
+    assert current["items"][0]["solved"] == 1
+    assert current["items"][0]["penalty_seconds"] == penalty
+
+    # 重复扫描无新写入，不推进代次。
+    stable_generation = await _generation(contest_id)
+    again = await dispatcher.recover_once()
+    assert again["exhausted"] == 0
+    assert await _generation(contest_id) == stable_generation
+
+
 # ---------- A6R.5 时间窗与重放授权 ----------
 
 
@@ -409,30 +520,40 @@ async def test_submission_lock_wait_crosses_fixed_database_deadline(admin, users
     assert await _counts() == before
 
 
-async def test_replay_authorization_and_cancelled_contest(admin, users):
-    problem = await publish_flow(admin, slug="r5-replay-auth")
+async def _assert_rejected_without_original(
+    response, contest_id: int, counts: tuple[int, int, int], generation: str | None
+) -> None:
+    assert "submission_id" not in response.text
+    assert await _counts() == counts
+    assert await _generation(contest_id) == generation
+
+
+async def test_replay_after_normal_end_returns_same_response(admin, users):
+    problem = await publish_flow(admin, slug="r5-replay-end")
     contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
     contest_id = int(contest["id"])
     await register_all(contest["id"], ["alice"])
-    accepted = await contest_submit(users["alice"], contest_id, "A", key="replay-auth-key")
+    accepted = await contest_submit(users["alice"], contest_id, "A", key="replay-end-key")
     assert accepted.status_code == 202, accepted.text
-
-    # 普通截止后仍可重放，响应与行数不变。
     await set_times(
         contest_id, datetime.now(UTC) - timedelta(hours=2), datetime.now(UTC) - timedelta(hours=1)
     )
-    before = await _counts()
-    replay = await contest_submit(users["alice"], contest_id, "A", key="replay-auth-key")
+    counts = await _counts()
+    generation = await _generation(contest_id)
+    replay = await contest_submit(users["alice"], contest_id, "A", key="replay-end-key")
     assert replay.status_code == 202
     assert replay.json() == accepted.json()
-    assert await _counts() == before
+    assert await _counts() == counts
+    assert await _generation(contest_id) == generation
 
-    # 比赛中失去报名资格：拒绝且不返回原受理信息。
-    await set_times(
-        contest_id,
-        datetime.now(UTC) - timedelta(minutes=5),
-        datetime.now(UTC) + timedelta(minutes=30),
-    )
+
+async def test_replay_denied_when_registration_lost(admin, users):
+    problem = await publish_flow(admin, slug="r5-replay-reg")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    accepted = await contest_submit(users["alice"], contest_id, "A", key="replay-reg-key")
+    assert accepted.status_code == 202, accepted.text
     alice_id = await _user_id("alice")
     async with session_scope() as db:
         reg = (
@@ -444,25 +565,111 @@ async def test_replay_authorization_and_cancelled_contest(admin, users):
             )
         ).scalar_one()
         reg.status = "cancelled"
-    denied = await contest_submit(users["alice"], contest_id, "A", key="replay-auth-key")
+    counts, generation = await _counts(), await _generation(contest_id)
+    denied = await contest_submit(users["alice"], contest_id, "A", key="replay-reg-key")
     assert denied.status_code == 403 and denied.json()["code"] == "CONTEST_NOT_REGISTERED"
-    assert "submission_id" not in denied.text
-    assert await _counts() == before
+    await _assert_rejected_without_original(denied, contest_id, counts, generation)
 
-    # 账号禁用：会话解析失败，返回 401 且不泄露原受理信息。
-    r = await write(admin, "POST", f"/api/v1/admin/users/{alice_id}/disable")
-    assert r.status_code == 200, r.text()
-    denied = await contest_submit(users["alice"], contest_id, "A", key="replay-auth-key")
-    assert denied.status_code == 401
-    assert "submission_id" not in denied.text
-    assert await _counts() == before
 
-    # 比赛取消：POST 与重放均为 409 CONTEST_CANCELLED。
+async def test_replay_after_contest_cancelled_by_admin(admin, users):
+    problem = await publish_flow(admin, slug="r5-replay-cancel")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    accepted = await contest_submit(users["alice"], contest_id, "A", key="replay-cancel-key")
+    assert accepted.status_code == 202, accepted.text
     r = await write(admin, "POST", f"/api/v1/admin/contests/{contest_id}/cancel")
     assert r.status_code == 200, r.text()
-    denied = await contest_submit(users["bob"], contest_id, "A", key="replay-auth-key")
+    counts, generation = await _counts(), await _generation(contest_id)
+
+    # 原受理账号保持有效会话，重放按目标比赛状态拒绝。
+    denied = await contest_submit(users["alice"], contest_id, "A", key="replay-cancel-key")
     assert denied.status_code == 409 and denied.json()["code"] == "CONTEST_CANCELLED"
-    assert await _counts() == before
+    await _assert_rejected_without_original(denied, contest_id, counts, generation)
+
+    # 历史读取沿用比赛 GET 权限：原账号仍可读自己的提交，但不能发新提交。
+    detail = await users["alice"].get(
+        f"/api/v1/contests/{contest_id}/submissions/{accepted.json()['submission_id']}"
+    )
+    assert detail.status_code == 200, detail.text
+
+
+async def test_replay_denied_after_account_disabled(admin, users):
+    problem = await publish_flow(admin, slug="r5-replay-disabled")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    accepted = await contest_submit(users["alice"], contest_id, "A", key="replay-disabled-key")
+    assert accepted.status_code == 202, accepted.text
+    alice_id = await _user_id("alice")
+    r = await write(admin, "POST", f"/api/v1/admin/users/{alice_id}/disable")
+    assert r.status_code == 200, r.text()
+    counts, generation = await _counts(), await _generation(contest_id)
+    denied = await contest_submit(users["alice"], contest_id, "A", key="replay-disabled-key")
+    # 当前守卫顺序：/auth/csrf 换发预会话后，写请求在 CurrentUser 处返回 401。
+    assert denied.status_code == 401
+    await _assert_rejected_without_original(denied, contest_id, counts, generation)
+
+
+async def test_replay_denied_on_csrf_failure(admin, users):
+    problem = await publish_flow(admin, slug="r5-replay-csrf")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    accepted = await contest_submit(users["alice"], contest_id, "A", key="replay-csrf-key")
+    assert accepted.status_code == 202, accepted.text
+    counts, generation = await _counts(), await _generation(contest_id)
+    headers = await get_csrf(users["alice"])
+    headers["X-CSRF-Token"] = "invalid-token"
+    headers["Idempotency-Key"] = "replay-csrf-key"
+    denied = await users["alice"].post(
+        f"/api/v1/contests/{contest_id}/submissions",
+        headers=headers,
+        json={"problem_label": "A", "language_key": "cpp17", "source_code": "int main(){}"},
+    )
+    assert denied.status_code == 403 and denied.json()["code"] == "CSRF_TOKEN_INVALID"
+    await _assert_rejected_without_original(denied, contest_id, counts, generation)
+
+
+async def test_cross_contest_same_key_conflicts(admin, users):
+    problem = await publish_flow(admin, slug="r5-cross")
+    first = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    second = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    await register_all(first["id"], ["alice"])
+    await register_all(second["id"], ["alice"])
+    accepted = await contest_submit(users["alice"], first["id"], "A", key="cross-key")
+    assert accepted.status_code == 202, accepted.text
+    counts = await _counts()
+    first_generation = await _generation(int(first["id"]))
+    second_generation = await _generation(int(second["id"]))
+
+    conflict = await contest_submit(users["alice"], second["id"], "A", key="cross-key")
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+    assert "submission_id" not in conflict.text
+    assert await _counts() == counts
+    assert await _generation(int(first["id"])) == first_generation
+    assert await _generation(int(second["id"])) == second_generation
+
+
+async def test_same_contest_different_content_conflicts(admin, users):
+    problem = await publish_flow(admin, slug="r5-conflict")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    await register_all(contest["id"], ["alice"])
+    accepted = await contest_submit(users["alice"], contest["id"], "A", key="conflict-key")
+    assert accepted.status_code == 202
+    counts, generation = await _counts(), await _generation(int(contest["id"]))
+    headers = await get_csrf(users["alice"])
+    headers["Idempotency-Key"] = "conflict-key"
+    response = await users["alice"].post(
+        f"/api/v1/contests/{contest['id']}/submissions",
+        headers=headers,
+        json={"problem_label": "A", "language_key": "python3", "source_code": "print(1)"},
+    )
+    assert response.status_code == 409 and response.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+    assert "submission_id" not in response.text
+    assert await _counts() == counts
+    assert await _generation(int(contest["id"])) == generation
 
 
 async def test_same_key_other_user_is_independent(admin, users):
@@ -477,22 +684,5 @@ async def test_same_key_other_user_is_independent(admin, users):
     assert second.json()["submission_id"] != first.json()["submission_id"]
     after = await _counts()
     assert after[0] == before[0] + 1
-
-
-async def test_conflicting_hash_keeps_history(admin, users):
-    problem = await publish_flow(admin, slug="r5-conflict")
-    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
-    await register_all(contest["id"], ["alice"])
-    accepted = await contest_submit(users["alice"], contest["id"], "A", key="conflict-key")
-    assert accepted.status_code == 202
-    before = await _counts()
-    headers = await get_csrf(users["alice"])
-    headers["Idempotency-Key"] = "conflict-key"
-    response = await users["alice"].post(
-        f"/api/v1/contests/{contest['id']}/submissions",
-        headers=headers,
-        json={"problem_label": "A", "language_key": "python3", "source_code": "print(1)"},
-    )
-    assert response.status_code == 409 and response.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
-    assert "submission_id" not in response.text
-    assert await _counts() == before
+    assert after[1] == before[1] + 1
+    assert after[2] == before[2] + 1

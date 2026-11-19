@@ -22,6 +22,7 @@ from app.core.db import session_scope
 from app.core.logging import get_logger
 from app.judge.locks import db_now, lock_run, lock_submission
 from app.models import JudgeCaseResult, JudgeRun, OutboxEvent, Submission
+from app.services import contest_standings
 
 logger = get_logger("app.judge.dispatcher")
 settings = get_settings()
@@ -146,6 +147,7 @@ async def recover_once() -> dict[str, int]:
     requeued = 0
     exhausted = 0
     redelivered = 0
+    affected_contests: set[int] = set()
 
     async with session_scope() as db:
         initial_now = await db_now(db)
@@ -185,6 +187,8 @@ async def recover_once() -> dict[str, int]:
                 run.lease_expires_at = None
                 run.internal_error_code = "LEASE_EXHAUSTED"
                 exhausted += 1
+                if submission.contest_id is not None:
+                    affected_contests.add(int(submission.contest_id))
                 logger.error("judge_lease_exhausted", run_id=run.id)
                 continue
             backoff = min(5 * run.attempt_count, 30)
@@ -204,6 +208,12 @@ async def recover_once() -> dict[str, int]:
             db.add(OutboxEvent(run_id=run.id, dispatch_seq=seq, available_at=next_at))
             requeued += 1
             logger.info("judge_lease_reclaimed", run_id=run.id, attempt=run.attempt_count)
+
+    # 仅在终态 SE 的事务提交成功后失效；普通回队不改变待判/SE 统计。
+    for contest_id in sorted(affected_contests):
+        await contest_standings.invalidate_contest_standings(contest_id)
+    if affected_contests:
+        logger.info("judge_lease_exhausted_invalidated", contests=sorted(affected_contests))
 
     # 长期 QUEUED 且没有待投递事件（模拟消息丢失/Redis 丢失）→ 低频追加事件
     async with session_scope() as db:

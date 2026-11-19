@@ -546,11 +546,12 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 
 校验顺序：
 
-1. 当前授权判定：身份/会话/CSRF（路由依赖）→ 比赛存在且非 draft/cancelled → 账号资格与历史提交可读性。任一步失败按契约拒绝，不返回原受理信息；命中已有记录时，不论初查、取得并发保护后的复查还是写入冲突回滚后的处理，都走这一判定。
-2. 幂等命中（同键同 hash）→ 直接 202 返回原受理结果，**不校验比赛窗口、配额或语言当前状态**，也不写新的 submission/run/outbox/缓存代次。比赛取消时重放同样按 409 `CONTEST_CANCELLED` 拒绝；比赛草稿或历史提交不可读时按私有资源统一 404。
-3. 资格：普通账号、`registration.status=active`（管理员测试提交可不报名，`is_official=false`）、题目属于该比赛、语言同时满足题目与比赛白名单。
-4. 取得比赛配置所需锁 → 读取数据库 `clock_timestamp()` → 校验 `start_at <= submitted_at < end_at`，失败 409 `CONTEST_ENDED`。
-5. 单事务写入 submission（`context=contest`、`is_official`、`submitted_at`）+ judge_run(gen=1) + outbox → 202。
+1. 当前目标比赛授权：身份/会话/CSRF（路由依赖）→ 比赛存在且非 draft/cancelled → 账号资格（赛中需有效报名，赛后登录即可）。任一步失败按契约拒绝，不返回原受理信息；命中已有记录时，不论初查、取得并发保护后的复查还是写入冲突回滚后的处理，都先走这一判定。
+2. 幂等命中且 `request_hash` 不同 → 409 `IDEMPOTENCY_KEY_CONFLICT`，在读取原提交之前结束，响应只含冲突信息。`submit.contest` 作用域内同键跨比赛属于不同哈希，同样返回该冲突。
+3. 幂等命中且 `request_hash` 相同 → 再校验历史提交归属与比赛关联，返回 202 原受理结果，**不校验比赛窗口、配额或语言当前状态**，也不写新的 submission/run/outbox/缓存代次。比赛取消时重放按 409 `CONTEST_CANCELLED` 拒绝；比赛草稿或历史提交不可读时按私有资源统一 404。
+4. 资格：普通账号、`registration.status=active`（管理员测试提交可不报名，`is_official=false`）、题目属于该比赛、语言同时满足题目与比赛白名单。
+5. 取得比赛配置所需锁 → 读取数据库 `clock_timestamp()` → 校验 `start_at <= submitted_at < end_at`，失败 409 `CONTEST_ENDED`。
+6. 单事务写入 submission（`context=contest`、`is_official`、`submitted_at`）+ judge_run(gen=1) + outbox → 202。
 
 `is_official`：普通账号正式提交 = true；管理员提交 = false（受理时写入并固定）。禁用账号不改变已有提交的 `is_official`，榜单按账号资格过滤。
 
