@@ -724,6 +724,32 @@ async def _handle_replay(
     return SubmissionAccepted.model_validate(record.response)
 
 
+async def _replay_after_commit_conflict(
+    db: AsyncSession,
+    exc: IntegrityError,
+    *,
+    user_id: int,
+    contest_id: int,
+    idempotency_key: str,
+    request_hash: str,
+) -> SubmissionAccepted:
+    """commit 冲突回滚后的统一处理：命中记录则重放，否则保留原异常。
+
+    回滚已使原 ORM 对象过期，这里只用标量 ID 查询，并显式异步重读账号。
+    """
+    existing = await _find_record(db, user_id, SCOPE_SUBMIT_CONTEST, idempotency_key)
+    if existing is None:
+        raise exc
+    current_user = (
+        await db.execute(
+            select(User).where(User.id == user_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if current_user is None:
+        raise AppError("AUTH_REQUIRED", "当前账号不可用，请重新登录", 401) from None
+    return await _handle_replay(db, current_user, contest_id, existing, request_hash)
+
+
 def contest_request_hash(contest_id: int, label: str, language_key: str, source_code: str) -> str:
     digest = hashlib.sha256(source_code.encode("utf-8")).hexdigest()
     canonical = "|".join(
@@ -749,15 +775,17 @@ async def accept_contest_submission(
     source_code: str,
     idempotency_key: str,
 ) -> SubmissionAccepted:
+    # 事务失败前保存稳定标量 ID；回滚会使 ORM 对象过期，后续不得再依赖其属性。
+    user_id = user.id
     contest_id = contest.id
     request_hash = contest_request_hash(contest_id, problem_label, language_key, source_code)
-    replay = await _find_record(db, user.id, SCOPE_SUBMIT_CONTEST, idempotency_key)
+    replay = await _find_record(db, user_id, SCOPE_SUBMIT_CONTEST, idempotency_key)
     if replay is not None:
         return await _handle_replay(db, user, contest_id, replay, request_hash)
 
-    await _lock_user(db, user.id, SCOPE_SUBMIT_CONTEST)
+    await _lock_user(db, user_id, SCOPE_SUBMIT_CONTEST)
     # 取得并发保护后复查：所有命中原记录的路径共用同一授权与冲突顺序。
-    replay = await _find_record(db, user.id, SCOPE_SUBMIT_CONTEST, idempotency_key)
+    replay = await _find_record(db, user_id, SCOPE_SUBMIT_CONTEST, idempotency_key)
     if replay is not None:
         return await _handle_replay(db, user, contest_id, replay, request_hash)
 
@@ -774,7 +802,7 @@ async def accept_contest_submission(
         raise _conflict("CONTEST_ENDED", "比赛已结束，提交未受理")
 
     if user.role == "user":
-        reg = await _registration(db, contest.id, user.id)
+        reg = await _registration(db, contest.id, user_id)
         if reg is None or reg.status != "active":
             raise AppError("CONTEST_NOT_REGISTERED", "未报名该比赛", 403)
         is_official = True
@@ -813,18 +841,18 @@ async def accept_contest_submission(
     if source_bytes > profile.source_max_bytes:
         raise AppError("SOURCE_TOO_LARGE", "源码超出大小限制", 413)
 
-    await enforce_rate_limit(f"submit:u:{user.id}:minute", settings.submit_rate_per_minute, 60)
+    await enforce_rate_limit(f"submit:u:{user_id}:minute", settings.submit_rate_per_minute, 60)
     if settings.submit_min_interval_ms > 0:
         await enforce_rate_limit(
-            f"submit:u:{user.id}:interval",
+            f"submit:u:{user_id}:interval",
             1,
             max(1, (settings.submit_min_interval_ms + 999) // 1000),
         )
-    if await _pending_count(db, user.id) >= settings.submit_pending_limit:
+    if await _pending_count(db, user_id) >= settings.submit_pending_limit:
         raise AppError("PENDING_LIMIT_REACHED", "待判提交数已达上限", 429)
 
     submission = Submission(
-        user_id=user.id,
+        user_id=user_id,
         problem_id=problem.id,
         problem_version_id=version.id,
         language_profile_id=profile.id,
@@ -856,7 +884,7 @@ async def accept_contest_submission(
     payload["location"] = f"/contests/{contest.id}/submissions/{submission.id}"
     db.add(
         IdempotencyRecord(
-            user_id=user.id,
+            user_id=user_id,
             scope=SCOPE_SUBMIT_CONTEST,
             idempotency_key=idempotency_key,
             request_hash=request_hash,
@@ -867,13 +895,16 @@ async def accept_contest_submission(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        existing = await _find_record(db, user.id, SCOPE_SUBMIT_CONTEST, idempotency_key)
-        if existing is not None:
-            # 回滚后仅使用稳定标量 contest_id 重读，不依赖已过期的 ORM 对象。
-            return await _handle_replay(db, user, contest_id, existing, request_hash)
-        raise exc
+        return await _replay_after_commit_conflict(
+            db,
+            exc,
+            user_id=user_id,
+            contest_id=contest_id,
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+        )
     # 数据库事实已提交：推进受影响比赛的缓存代次，失败不影响 202 结果。
-    await contest_standings.invalidate_contest_standings(contest.id)
+    await contest_standings.invalidate_contest_standings(contest_id)
     return SubmissionAccepted.model_validate(payload)
 
 

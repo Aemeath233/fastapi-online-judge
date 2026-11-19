@@ -14,16 +14,27 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.redis_client import get_redis
 from app.judge import dispatcher, runner
-from app.models import Contest, ContestRegistration, JudgeRun, OutboxEvent, Submission, User
+from app.models import (
+    Contest,
+    ContestRegistration,
+    IdempotencyRecord,
+    JudgeRun,
+    OutboxEvent,
+    Submission,
+    User,
+)
 from app.services import contest_service, contest_standings, submission_service
 from tests.conftest import get_csrf, write
 from tests.test_admin_problems import publish_flow
 from tests.test_contests import (
+    CPP_SOURCE,
     admin,
     contest_submit,
     make_contest,
@@ -629,6 +640,98 @@ async def test_replay_denied_on_csrf_failure(admin, users):
     )
     assert denied.status_code == 403 and denied.json()["code"] == "CSRF_TOKEN_INVALID"
     await _assert_rejected_without_original(denied, contest_id, counts, generation)
+
+
+async def test_rollback_replay_uses_scalar_ids_and_returns_original_202(admin, users, monkeypatch):
+    """真实制造提交事务的 IntegrityError，进入回滚分支后返回原 202。"""
+    problem = await publish_flow(admin, slug="r5-rollback-replay")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    submission_id, run_id = await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="AC", minute=1
+    )
+    key = "rollback-replay-key"
+    alice_id = await _user_id("alice")
+    request_hash = contest_service.contest_request_hash(contest_id, "A", "cpp17", CPP_SOURCE)
+    async with session_scope() as db:
+        submission = await db.get(Submission, submission_id)
+        seed_run = await db.get(JudgeRun, run_id)
+        assert submission is not None and seed_run is not None
+        payload = submission_service.accepted_payload(submission, seed_run, "cpp17")
+        payload["location"] = f"/contests/{contest_id}/submissions/{submission_id}"
+
+    original_lock = contest_service._lock_contest
+    injected = asyncio.Event()
+
+    async def inject_record_then_lock(db, selected_id):
+        # 在服务完成第二次幂等复查之后、写入提交之前插入原受理记录，
+        # 使本次事务在 commit 时触发 idempotency_records 唯一约束。
+        async with session_scope() as seed_db:
+            seed_db.add(
+                IdempotencyRecord(
+                    user_id=alice_id,
+                    scope="submit.contest",
+                    idempotency_key=key,
+                    request_hash=request_hash,
+                    response=payload,
+                )
+            )
+        injected.set()
+        return await original_lock(db, selected_id)
+
+    monkeypatch.setattr(contest_service, "_lock_contest", inject_record_then_lock)
+    counts = await _counts()
+    response = await contest_submit(users["alice"], contest_id, "A", key=key)
+    assert injected.is_set()
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["submission_id"] == submission_id
+    assert body["submitted_at"] == payload["submitted_at"]
+    assert body["location"] == payload["location"]
+    assert await _counts() == counts
+
+
+async def test_rollback_without_record_reraises_original_integrity_error(admin, users, monkeypatch):
+    """回滚后没有匹配记录时，保留原 IntegrityError 而不是改写为业务错误。"""
+    problem = await publish_flow(admin, slug="r5-rollback-no-record")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-5))
+    contest_id = int(contest["id"])
+    await register_all(contest["id"], ["alice"])
+    await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="WA", minute=1
+    )
+    alice_id = await _user_id("alice")
+    counts = await _counts()
+    sentinel = IntegrityError("INSERT idempotency_records", {}, Exception("duplicate key"))
+    original_commit = AsyncSession.commit
+    calls = {"count": 0}
+
+    async def failing_commit_once(self):
+        # 只让受理事务的第一次 commit 失败；session_scope 退出时恢复正常提交。
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise sentinel
+        return await original_commit(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "commit", failing_commit_once)
+        async with session_scope() as db:
+            user = await db.get(User, alice_id)
+            contest_row = await db.get(Contest, contest_id)
+            assert user is not None and contest_row is not None
+            with pytest.raises(IntegrityError) as info:
+                await contest_service.accept_contest_submission(
+                    db,
+                    user,
+                    contest=contest_row,
+                    problem_label="A",
+                    language_key="cpp17",
+                    source_code=CPP_SOURCE,
+                    idempotency_key="rollback-no-record-key",
+                )
+            assert info.value is sentinel
+    assert await _counts() == counts
 
 
 async def test_cross_contest_same_key_conflicts(admin, users):

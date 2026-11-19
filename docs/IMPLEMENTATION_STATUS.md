@@ -999,7 +999,8 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 | --- | --- | --- |
 | 个人待判 | `app/services/contest_standings.py` | 抽出纯计分 `score_entries`；每条未终态正式提交累加个人 `pending_count`，题目状态仍按题维护；全榜口径不变。 |
 | Dispatcher 租约耗尽 | `app/judge/dispatcher.py` | `recover_once` 在锁后写 `FINISHED/SE/LEASE_EXHAUSTED` 时收集受影响比赛，事务提交后去重推进代次；普通回队与重复扫描不推进。 |
-| 跨比赛幂等冲突 | `app/services/contest_service.py`、`docs/API_CONTRACT.md` §7.3 | `_handle_replay` 统一三个命中入口：先目标比赛授权，异哈希 409 冲突（不读旧记录），同哈希才校验归属并返回 202；回滚分支用标量 `contest_id` 重读。 |
+| 跨比赛幂等冲突 | `app/services/contest_service.py`、`docs/API_CONTRACT.md` §7.3 | `_handle_replay` 统一三个命中入口：先目标比赛授权，异哈希 409 冲突（不读旧记录），同哈希才校验归属并返回 202。 |
+| 提交事务回滚分支 | `app/services/contest_service.py` | 失败前保存 `user_id`/`contest_id` 标量；回滚后按标量查幂等记录，命中则显式异步重读账号再走重放授权与哈希校验；未命中抛回原 `IntegrityError`。 |
 | 回归夹具 | `tests/test_p5_remediation.py`、`tests/test_p5_worker.py` | `_counts()` 改显式查询；重试耗尽从 `judge_max_attempts - 1` 开始；取消后重放用原受理账号；报名/取消/禁用/启用逐动作比较代次并核对榜单效果；新增 Dispatcher、跨比赛冲突、CSRF、账号禁用等用例。 |
 | 真实 Worker | `tests/test_p5_worker.py` | 新增 `test_same_worker_processes_two_real_judge_runs`：API → Dispatcher → 隔离队列 → 同一 solo Worker → go-judge → 两次终态/代次/分数；保留 Redis 探针。 |
 | 纯函数单测 | `tests_unit/test_contest_scoring.py` | 不依赖 PostgreSQL，覆盖 A6R.7 计分固定输入。 |
@@ -1008,15 +1009,16 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 | 检查 | 命令与结果 |
 | --- | --- |
-| 后端静态 | `ruff check .` → All checks passed；`ruff format --check .` → 91 files already formatted；`mypy app` → Success: no issues found in 63 source files。 |
-| 纯计分单测 | `python -m pytest -q tests_unit` → **7 passed**（首 AC 后 CE/SE/两条待判、未通过题、重判旧 effective AC、确认 SE、同刻排序、非正式过滤）。 |
-| 测试收集 | `pytest --collect-only -q tests/test_p5_remediation.py tests/test_p5_worker.py` → 24 项，无导入/夹具错误。 |
+| 后端静态 | `ruff check .` → All checks passed；`ruff format --check .` → 92 files already formatted；`mypy app` → Success: no issues found in 63 source files。 |
+| 纯逻辑单测 | `python -m pytest -q tests_unit` → **10 passed**：计分 7 项（首 AC 后 CE/SE/两条待判、未通过题、重判旧 effective AC、确认 SE、同刻排序、非正式过滤）+ 回滚分支 3 项（无记录保留原异常、命中记录用重读账号重放、账号缺失 401）。 |
+| 测试收集 | `pytest --collect-only -q tests/test_p5_remediation.py tests/test_p5_worker.py` → 26 项，无导入/夹具错误。 |
 | 前端 | `pnpm test` → 10 files / 56 tests passed；`pnpm type-check` → 通过；`pnpm exec vite build --outDir <temp>` → ✓ built in 1.75s（Monaco 体积告警仍在）。OpenAPI 导出与 `pnpm gen:api` 无差异。 |
 | 目标栈可用性 | `127.0.0.1:15432`/`16379` 均未监听；WSL/Docker 仍被安全策略拦截。按指示未启动 PostgreSQL 16/Redis 5 回退栈。 |
 
 ### 待验项
 
 - 后端定向与全量（`test_p5_remediation.py`、`test_contests.py`、`test_submissions.py`、`test_judge_units.py`）未在目标隔离栈执行。
+- `test_rollback_replay_uses_scalar_ids_and_returns_original_202`（真实 idempotency_records 唯一约束触发 commit 冲突后返回原 202）与 `test_rollback_without_record_reraises_original_integrity_error`（无记录保留原异常）已写并通过收集，未在目标栈执行。
 - Dispatcher 租约耗尽、跨比赛冲突、重放拒绝、固定截止行锁等数据库用例仅完成静态与收集检查。
 - `test_same_worker_processes_two_real_judge_runs` 与 `test_judge_real.py` 需 `OJ_REAL_JUDGE=1` + 真实 go-judge + 隔离 Redis/Celery 队列，未执行。
 - 赛中报名浏览器走查未执行。

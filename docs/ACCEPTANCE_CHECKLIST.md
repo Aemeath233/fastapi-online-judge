@@ -231,7 +231,7 @@
 
 - [x] submission、run 和 outbox 同事务成功或回滚。（`test_accept_creates_submission_run_outbox_atomically`；`test_accept_rolls_back_all_rows_on_commit_failure` 注入提交失败后三表均 0 行）
 - [x] 同一幂等键相同内容返回原提交，不同内容返回冲突。（`test_idempotent_replay_conflict_and_missing_key`；缺键 422 `IDEMPOTENCY_KEY_REQUIRED`、异内容 409）
-- [ ] 比赛截止后重放此前已受理请求仍能取得原提交，权限继续校验。P5 原有用例 `test_accept_contest_submission_and_idempotent_replay_after_end` 已验证同账号普通截止重放；P5-R 收尾新增 `test_replay_after_normal_end_returns_same_response`、`test_replay_denied_when_registration_lost`、`test_replay_after_contest_cancelled_by_admin`、`test_replay_denied_after_account_disabled`、`test_replay_denied_on_csrf_failure`、`test_cross_contest_same_key_conflicts`、`test_same_contest_different_content_conflicts`、`test_same_key_other_user_is_independent` 与 `test_submission_lock_wait_crosses_fixed_database_deadline`，覆盖原 202、四类拒绝、跨比赛冲突、独立作用域及三表行数/代次不变。**执行状态**：目标栈 15432/16379 不可用，WSL/Docker 被安全策略限制，临时回退栈保持关闭；用例已通过 Ruff 与收集，待独立复核环境复跑后勾选。
+- [ ] 比赛截止后重放此前已受理请求仍能取得原提交，权限继续校验。P5 原有用例 `test_accept_contest_submission_and_idempotent_replay_after_end` 已验证同账号普通截止重放；P5-R 收尾新增 `test_replay_after_normal_end_returns_same_response`、`test_replay_denied_when_registration_lost`、`test_replay_after_contest_cancelled_by_admin`、`test_replay_denied_after_account_disabled`、`test_replay_denied_on_csrf_failure`、`test_cross_contest_same_key_conflicts`、`test_same_contest_different_content_conflicts`、`test_same_key_other_user_is_independent` 与 `test_submission_lock_wait_crosses_fixed_database_deadline`，覆盖原 202、四类拒绝、跨比赛冲突、独立作用域及三表行数/代次不变。提交事务 `IntegrityError` 回滚分支另由 `test_rollback_replay_uses_scalar_ids_and_returns_original_202`（真实唯一约束冲突后返回原 202）与 `test_rollback_without_record_reraises_original_integrity_error`（无记录保留原异常）覆盖；分支纯逻辑由 `tests_unit/test_contest_replay_rollback.py` 3 项实跑通过。**执行状态**：目标栈 15432/16379 不可用，WSL/Docker 被安全策略限制，临时回退栈保持关闭；数据库用例已通过 Ruff 与收集，待独立复核环境复跑后勾选。
 - [x] 并发受理能够保持用户配额和提交频率限制。（`test_validation_permissions_and_pending_limit`：429 `PENDING_LIMIT_REACHED`；限流键分钟/间隔）
 - [x] 发件箱发布失败后退避重试，过期领取能够恢复。（`test_dispatch_publish_failure_retry_and_success`：失败释放 claim 并记录 last_error，随后成功；`claim_token` 条件标记）
 - [x] 发布成功但标记前崩溃，重复消息保持结果一致。（同一 run 并发执行两次：真实 `test_real_duplicate_messages_publish_once`（published+skipped、compile_runs=1）与替身 `test_worker_ac_publishes_effective` 幂等返回）
@@ -478,7 +478,7 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 ### A6R.5 截止时间和重放授权
 
 - [ ] `test_four_window_boundaries_with_fixed_clock` 覆盖 `start-1µs/start/end-1µs/end`；`test_submission_lock_wait_crosses_fixed_database_deadline` 用真实数据库行锁与固定 `end_at` 验证截止后 409 且三表行数不变。两者已写，本环境未取得全绿。
-- [ ] 有权重放原 202，资格或会话失效走现有守卫，取消比赛及异哈希冲突按契约返回 409。`test_replay_authorization_and_cancelled_contest` 的计数助手和取消重放夹具待修，另需补跨比赛冲突回归。目标环境通过后回填 A4。
+- [ ] 有权重放原 202，资格或会话失效走现有守卫，取消比赛及异哈希冲突按契约返回 409。计数助手、取消后重放、跨比赛冲突与提交事务回滚夹具均已补；`tests_unit/test_contest_replay_rollback.py` 3 项实跑通过。数据库用例待目标环境复跑后回填 A4。
 
 ### A6R.6 交付
 
