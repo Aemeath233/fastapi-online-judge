@@ -60,7 +60,7 @@ def _worker_command(queue: str) -> list[str]:
 def test_real_worker_handles_two_sequential_tasks():
     """同一真实 Celery Worker 进程连续处理两条 Redis 失效探针任务。"""
     from app.tasks.celery_app import celery_app
-    from app.tasks.judge import cache_invalidate_probe  # noqa: F401  注册任务
+    from app.tasks.judge import cache_invalidate_probe, run_in_owned_loop  # noqa: F401  注册任务
 
     assert "16379" in get_settings().redis_url
     before = asyncio.run(contest_standings.current_generation(-1))
@@ -96,7 +96,7 @@ def test_real_worker_handles_two_sequential_tasks():
 
     after = asyncio.run(contest_standings.current_generation(-1))
     assert after not in (before, None)
-    assert asyncio.run(get_redis().ping()) is True
+    assert run_in_owned_loop(lambda: get_redis().ping()) is True
 
 
 async def _wait_terminal(run_id: int, timeout: float = 150.0) -> JudgeRun:

@@ -436,6 +436,7 @@ async def test_dispatcher_lease_exhaustion_refreshes_and_keeps_effective(admin, 
         submission.current_run_id = second.id
         second_id = second.id
 
+    assert await contest_standings.invalidate_contest_standings(contest_id)
     during = await standings(users["alice"], contest["id"])
     assert (during["pending_count"], during["unresolved_system_errors"]) == (1, 0), during
     assert during["items"][0]["solved"] == 1
@@ -685,10 +686,7 @@ async def test_rollback_replay_uses_scalar_ids_and_returns_original_202(admin, u
     response = await contest_submit(users["alice"], contest_id, "A", key=key)
     assert injected.is_set()
     assert response.status_code == 202, response.text
-    body = response.json()
-    assert body["submission_id"] == submission_id
-    assert body["submitted_at"] == payload["submitted_at"]
-    assert body["location"] == payload["location"]
+    assert response.json() == payload
     assert await _counts() == counts
 
 

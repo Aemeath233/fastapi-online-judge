@@ -231,7 +231,7 @@
 
 - [x] submission、run 和 outbox 同事务成功或回滚。（`test_accept_creates_submission_run_outbox_atomically`；`test_accept_rolls_back_all_rows_on_commit_failure` 注入提交失败后三表均 0 行）
 - [x] 同一幂等键相同内容返回原提交，不同内容返回冲突。（`test_idempotent_replay_conflict_and_missing_key`；缺键 422 `IDEMPOTENCY_KEY_REQUIRED`、异内容 409）
-- [ ] 比赛截止后重放此前已受理请求仍能取得原提交，权限继续校验。P5 原有用例 `test_accept_contest_submission_and_idempotent_replay_after_end` 已验证同账号普通截止重放；P5-R 收尾新增 `test_replay_after_normal_end_returns_same_response`、`test_replay_denied_when_registration_lost`、`test_replay_after_contest_cancelled_by_admin`、`test_replay_denied_after_account_disabled`、`test_replay_denied_on_csrf_failure`、`test_cross_contest_same_key_conflicts`、`test_same_contest_different_content_conflicts`、`test_same_key_other_user_is_independent` 与 `test_submission_lock_wait_crosses_fixed_database_deadline`，覆盖原 202、四类拒绝、跨比赛冲突、独立作用域及三表行数/代次不变。提交事务 `IntegrityError` 回滚分支另由 `test_rollback_replay_uses_scalar_ids_and_returns_original_202`（真实唯一约束冲突后返回原 202）与 `test_rollback_without_record_reraises_original_integrity_error`（无记录保留原异常）覆盖；分支纯逻辑由 `tests_unit/test_contest_replay_rollback.py` 3 项实跑通过。**执行状态**：目标栈 15432/16379 不可用，WSL/Docker 被安全策略限制，临时回退栈保持关闭；数据库用例已通过 Ruff 与收集，待独立复核环境复跑后勾选。
+- [x] 比赛截止后重放已受理请求仍能取得原提交，权限继续校验。隔离 PostgreSQL／Redis 实跑 [P5 回归](../backend/tests/test_p5_remediation.py)，覆盖截止后原 202、报名资格丧失、禁用、CSRF、比赛取消、跨比赛冲突及独立幂等作用域。`test_submission_lock_wait_crosses_fixed_database_deadline` 验证锁等待跨过截止。`test_rollback_replay_uses_scalar_ids_and_returns_original_202` 触发真实唯一约束冲突并返回原响应。`test_rollback_without_record_reraises_original_integrity_error` 验证原异常保留。
 - [x] 并发受理能够保持用户配额和提交频率限制。（`test_validation_permissions_and_pending_limit`：429 `PENDING_LIMIT_REACHED`；限流键分钟/间隔）
 - [x] 发件箱发布失败后退避重试，过期领取能够恢复。（`test_dispatch_publish_failure_retry_and_success`：失败释放 claim 并记录 last_error，随后成功；`claim_token` 条件标记）
 - [x] 发布成功但标记前崩溃，重复消息保持结果一致。（同一 run 并发执行两次：真实 `test_real_duplicate_messages_publish_once`（published+skipped、compile_runs=1）与替身 `test_worker_ac_publishes_effective` 幂等返回）
@@ -456,43 +456,43 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 ### A6R.1 榜单失效与 Worker 连接
 
-- [x] 热缓存下正式提交 202 后立即计入待判。实现位置：`contest_service.accept_contest_submission` 提交后推进代次；回归 `test_board_refreshes_after_accept`（临时回退栈实跑通过）。正常/重判发布由 `runner._invalidate_after_commit` 覆盖；确定性 SE 与重试耗尽 SE 的回归 `test_terminal_se_invalidates_contest_board`（实跑通过）、`test_retry_exhausted_se_invalidates_contest_board`（已写，未取得全绿）。
-- [ ] 已有重判创建与 SE 确认继续使缓存失效（沿用 P4 路径）；报名与账号状态实证 `test_registration_and_account_status_invalidate` 已写但未全绿。旧 attempt 不推进代次：`test_stale_run_does_not_advance_generation` 实跑通过。事务回滚与只读重放不推进代次由代码路径保证。
-- [ ] 同一 Celery Worker 连续两次实际判题待验。现有 `test_real_worker_handles_two_sequential_tasks` 使用 Redis 探针，`test_worker_redis_survives_sequential_task_loops` 检查事件循环切换。真实 `oj.judge_run` 链路按 A6R.7 补齐。资源生命周期为每任务自有循环，退出前 `dispose_redis()` 与 `engine.dispose(close=True)`。
+- [x] 热缓存下正式提交 202 后立即计入待判。确定性 SE 与重试耗尽 SE 刷新榜单。`test_board_refreshes_after_accept`、`test_terminal_se_invalidates_contest_board`、`test_retry_exhausted_se_invalidates_contest_board` 在目标隔离栈通过。
+- [x] 报名及账号资格变化推进代次，重判创建、SE 确认与失权 run 符合原语义。实跑 `test_registration_and_account_status_invalidate`、`test_acm_standings_scoring_pending_and_se`、`test_stale_run_does_not_advance_generation` 及重放用例。
+- [x] 同一 Celery Worker 连续完成两条真实判题并各自刷新榜单。`test_same_worker_processes_two_real_judge_runs` 在 `OJ_REAL_JUDGE=1` 下通过。Redis 探针 `test_real_worker_handles_two_sequential_tasks` 与循环切换回归 `test_worker_redis_survives_sequential_task_loops` 单独通过。
 
 ### A6R.2 重建与一致快照
 
-- [ ] GET 与 CLI 统一先取得代次、再在 REPEATABLE READ 独立只读事务中重读比赛与事实；写入前复核代次。回归：`test_rebuild_does_not_publish_old_snapshot_to_new_generation`、`test_consistent_snapshot_during_concurrent_change`（本环境未取得全绿）。
-- [ ] `test_cache_miss_hit_flush_and_rebuild` 覆盖未命中/命中/flush 后重建；待复核环境复跑后勾选。
+- [x] GET 与 CLI 统一先取得代次，再在 REPEATABLE READ 快照中重读比赛与事实。`test_rebuild_does_not_publish_old_snapshot_to_new_generation`、`test_consistent_snapshot_during_concurrent_change` 在目标栈通过。
+- [x] `test_cache_miss_hit_flush_and_rebuild` 验证未命中、命中和隔离 Redis 清空后重建结果一致。
 
 ### A6R.3 计分与状态计数
 
-- [ ] `test_counts_after_first_ac`、`test_unsolved_wrong_count_and_pending` 已按固定输入编写（AC 后 CE=1/SE=1/同题待判=2、罚时保持 60s；未通过题罚时 0、wrong=1、pending=2）。同一口径已由不依赖数据库的 `tests_unit/test_contest_scoring.py` 7 项实跑通过；数据库用例待目标栈复跑。
-- [ ] SE 确认保留计数、清除未确认数已写入 `test_counts_after_first_ac`；A6 原有重判与资格过滤用例保留在 `test_contests.py`，需随全量复跑确认。
+- [x] 同题的两条待判分别计数，首次 AC 后的 CE、SE 计数准确，罚时保持原值。`test_counts_after_first_ac`、`test_unsolved_wrong_count_and_pending` 在目标栈通过，纯计分 7 项通过。
+- [x] 确认 SE 后保留 SE 计数并减少未确认数。`test_counts_after_first_ac` 与 `test_contests.py` 的重判、计分、资格过滤回归通过。
 
 ### A6R.4 赛中报名
 
 - [x] `frontend/src/views/ContestDetailView.spec.ts` 6 项 Vitest 全通过：报名后重取题目并清除提示、连点只发一次、加载失败保留已报名并可重试、切比赛/卸载后迟到响应不改写页面、赛前只显示数量。
-- [ ] 浏览器走通赛中报名→打开题面→提交、赛前仅数量：本环境无可用浏览器与服务栈，待独立复核。
+- [x] 隔离测试栈与 Chromium 实跑。赛前仅显示数量。赛中报名返回 201，题目原页出现，打开题面后用 Monaco 提交返回 202，并跳到提交详情。
 
 ### A6R.5 截止时间和重放授权
 
-- [ ] `test_four_window_boundaries_with_fixed_clock` 覆盖 `start-1µs/start/end-1µs/end`；`test_submission_lock_wait_crosses_fixed_database_deadline` 用真实数据库行锁与固定 `end_at` 验证截止后 409 且三表行数不变。两者已写，本环境未取得全绿。
-- [ ] 有权重放原 202，资格或会话失效走现有守卫，取消比赛及异哈希冲突按契约返回 409。计数助手、取消后重放、跨比赛冲突与提交事务回滚夹具均已补；`tests_unit/test_contest_replay_rollback.py` 3 项实跑通过。数据库用例待目标环境复跑后回填 A4。
+- [x] `test_four_window_boundaries_with_fixed_clock` 覆盖四个起止临界点。`test_submission_lock_wait_crosses_fixed_database_deadline` 在真实 PostgreSQL 行锁等待跨过固定截止后得到 409，三表行数不变。
+- [x] A4 的正常重放、权限拒绝、异哈希冲突和真实唯一约束回滚用例已在目标栈通过。`tests_unit/test_contest_replay_rollback.py` 3 项通过。
 
 ### A6R.6 交付
 
-- [x] 后端 Ruff/格式检查/mypy 全绿（88 文件、63 源文件）；前端生成类型、Vitest 56 项全通过、type-check 通过，构建在全新输出目录成功（默认 dist 清空被沙箱拦截）。修订前后证据与失败项按环境分类记录于 IMPLEMENTATION_STATUS。
-- [ ] 后端全量真实栈、真实沙箱、真实 Worker 与浏览器定向走查受环境限制未完成；实施状态已回填。P5-R 提交在交付后生成，P6 保持待开始。
+- [x] 后端 Ruff、格式检查、mypy 通过。前端 Vitest 56 项、type-check 和临时输出目录构建通过。OpenAPI 与仓库文件一致。
+- [x] 后端仓库全量、真实沙箱、两次真实 Worker 判题及浏览器走查通过。命令与结果见 IMPLEMENTATION_STATUS 的 P5-R 独立验收记录。
 
 ### A6R.7 `adae713` 收尾复核
 
-- [x] 同一道题的两条待判分别计数。实现：`score_entries` 在每条未终态正式提交上累加个人 `pending_count`，题目 `pending` 状态仍按题维护。实跑证据：`tests_unit/test_contest_scoring.py` 7 项通过（不依赖数据库），覆盖首 AC 后 CE/SE/两条待判、未通过题 wrong_count、重判保留旧 effective AC、确认 SE 保留计数、同刻按 submission id 排序、非正式提交不计。数据库回归 `test_counts_after_first_ac`/`test_unsolved_wrong_count_and_pending` 已同步修正，待目标栈复跑。
-- [ ] Dispatcher 最后一次过期租约写入 `FINISHED/SE/LEASE_EXHAUSTED` 后刷新热榜。实现：`recover_once` 收集受影响比赛并在事务提交后去重失效；回归 `test_dispatcher_lease_exhaustion_refreshes_and_keeps_effective` 已写（含旧 effective AC、重复扫描不推进代次），目标栈未运行。
-- [ ] 同账号跨两场有权比赛复用键返回 409 冲突；正常截止重放原 202、取消后原账号重放 409、拒绝与只读重放保持行数与代次。实现：`_handle_replay` 先目标授权，再哈希冲突，最后同哈希才读原记录；回归 `test_cross_contest_same_key_conflicts`、`test_replay_after_normal_end_returns_same_response`、`test_replay_after_contest_cancelled_by_admin`、`test_replay_denied_when_registration_lost`、`test_replay_denied_after_account_disabled`、`test_replay_denied_on_csrf_failure` 已写，目标栈未运行。
-- [ ] 计数助手、Worker 重试耗尽和取消后重放夹具完成修正。`_counts()` 改为显式三次查询；重试耗尽从 `judge_max_attempts - 1` 开始；取消后重放使用原受理账号。夹具已通过语法、Ruff 与 `--collect-only`（24 项），固定截止与代次断言待目标栈执行。
-- [ ] 同一 Worker 进程从 API 与 Dispatcher 连续收到两条真实 `oj.judge_run`。`tests/test_p5_worker.py::test_same_worker_processes_two_real_judge_runs` 已按 A6R.7 编写（隔离队列、solo Worker、真实 go-judge、两次终态/代次/分数），需 `OJ_REAL_JUDGE=1` 与目标栈。
-- [ ] 目标环境的后端全量、真实沙箱和赛中报名浏览器验证有实测记录。本轮目标栈端口 15432/16379 不可用，WSL/Docker 仍受安全策略限制；已停止的 PostgreSQL 16/Redis 5 回退栈保持关闭。修订提交可回退，A4 与 A6R 按实际证据回填。
+- [x] 个人待判按提交计数。两条目标栈计分回归和 7 条纯计分回归通过。
+- [x] Dispatcher 写入 `FINISHED/SE/LEASE_EXHAUSTED` 后热榜立即刷新，旧有效 AC 保留，重复扫描保持缓存代次。`test_dispatcher_lease_exhaustion_refreshes_and_keeps_effective` 通过。
+- [x] 同账号跨比赛幂等键冲突为 409，普通截止重放原 202，取消后原账号重放为 409。真实唯一约束冲突回滚、拒绝与只读重放均按 A4 条目的定向用例通过。
+- [x] 回归夹具已能执行到实际断言。重试耗尽、固定截止行锁、报名与账号变化代次、回滚原响应和 Redis 探针均随仓库全量通过。
+- [x] 同一 Worker 进程完成两条真实 `oj.judge_run`，两条均 AC，缓存代次各自更新，解题数 1 → 2。`test_same_worker_processes_two_real_judge_runs` 通过。
+- [x] 目标 PostgreSQL／Redis 的后端全量通过，真实沙箱和浏览器证据见实施状态。A4 与 A6R 已回填，P6 待开始。
 
 ## A7 维护与恢复
 

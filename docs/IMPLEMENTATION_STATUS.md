@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-19。P5-R 收尾补修已实现并交付，等待独立复核。P6 待开始。
+最后更新为 2026-11-19。P5-R 已通过独立验收，P6 待开始。
 
 ## 当前进度
 
@@ -13,11 +13,11 @@
 | P2 题库与后台 | ✅ 完成（2026-11-06，含审阅后 P2-R1–R5 修订） | A2、A2R（均已逐项回填） |
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
-| P5 比赛 | P5-R 收尾补修已交付，等待独立复核 | A6（原交付证据）、A6R（部分通过，收尾见 A6R.7） |
+| P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ⬜ 未开始 | A7 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P5-R 收尾补修已交付、等待独立复核**。执行入口见 [收尾补修方案第 7 节](P5_REMEDIATION_FOLLOWUP.md#7-可直接转发给执行-ai-的-prompt)。完成 A6R 并通过独立复核后，按 `AI_EXECUTION_PROMPTS.md` 第 8 节进入 P6 运维管理（A7）。
+当前阶段为 **P5 已验收、P6 待开始**。下一阶段按 [P6 运维管理 Prompt](AI_EXECUTION_PROMPTS.md#8-p6-运维管理-prompt) 执行，以 A7 验收。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P5 阶段均已保留可回退提交。
 
@@ -1027,3 +1027,24 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 ### 下一步
 
 交付收尾补修提交，等待独立复核。复核环境启动目标栈后按 `P5_REMEDIATION_FOLLOWUP.md` §6 依次跑定向、全量、真实沙箱/Worker 与浏览器走查，回填 A4/A6R.7；通过后进入 P6。
+
+## P5-R 独立验收与收尾（2026-11-19）
+
+基线为 `45635dc`。独立复核在标准隔离栈发现三处测试夹具问题，收尾提交合入已验证的修正。
+
+- `test_dispatcher_lease_exhaustion_refreshes_and_keeps_effective` 在直接写入重判夹具后推进比赛缓存代次，再预热处于待判的榜单。调用实际 Dispatcher 验证租约耗尽再次刷新榜单，保留旧有效 AC。
+- `test_rollback_replay_uses_scalar_ids_and_returns_original_202` 将响应完整 JSON 与原受理响应比较，按契约保留字符串编号。真实 PostgreSQL 唯一约束冲突回滚后返回原 202，提交、run、outbox 行数一致。
+- `test_real_worker_handles_two_sequential_tasks` 通过 `run_in_owned_loop` 在运行中的循环创建 Redis 客户端并验证连通，探针与真实判题的证据独立记录。
+
+| 检查 | 命令与实际结果 |
+| --- | --- |
+| 后端全量 | `uv run --frozen python -u -m pytest -q --tb=short --show-capture=no tests tests_unit`，289 passed、27 skipped，已包含纯计分与回滚单测 |
+| 真实沙箱与 Worker | 设置 `OJ_REAL_JUDGE=1`，运行 `uv run --frozen python -u -m pytest -q --tb=short --show-capture=no tests/test_judge_real.py tests/test_p5_worker.py::test_same_worker_processes_two_real_judge_runs`，26 passed。同一 Worker 两条正式提交均 AC，各自推进缓存代次，解题数 1 → 2 |
+| 后端静态 | `uv run --frozen ruff check .`、`uv run --frozen ruff format --check .`、`uv run --frozen mypy app` 通过，92 文件格式正确、63 源文件类型检查通过 |
+| 前端 | `pnpm test` 56 passed。`pnpm type-check` 与 `pnpm exec vite build --outDir <临时目录>` 通过，Monaco 体积告警依旧 |
+| 接口生成 | `create_app().openapi()` 与仓库 OpenAPI 一致。`pnpm exec openapi-typescript ../docs/openapi.json -o <临时文件>` 的结果与 `schema.d.ts` 一致 |
+| 浏览器 | 独立复核 `45635dc` 时用 Chromium headless 和隔离栈实测。赛前仅显示数量。赛中报名 201 后原页显示题目，进入题面并用 Monaco 提交得到 202、跳转提交详情。本次收尾只修改测试与文档，沿用该证据 |
+
+使用 WSL2 Docker 的隔离 PostgreSQL 17、Redis 7 和 go-judge。环境一度退出，恢复目标容器并让 WSL 保活后顺序完成验证。临时 PostgreSQL 16／Redis 5 回退栈保持关闭。
+
+A4 的比赛截止重放和 A6R 已回填。A4 的批量重判条目由 P6 完成。下一阶段使用 P6 运维管理 Prompt，重点是判题状态与积压诊断、受限批量重判及审计、备份恢复演练。
