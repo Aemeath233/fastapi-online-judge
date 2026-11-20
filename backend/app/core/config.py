@@ -74,6 +74,14 @@ class Settings(BaseSettings):
     submit_pending_limit: int = 5
     rankings_cache_seconds: int = 15
 
+    # P6 运维：批量重判与数据保留（[可逆] 默认值）
+    batch_rejudge_max_items: int = 50
+    batch_rejudge_per_minute: int = 10
+    audit_retention_days: int = 180
+    judge_log_retention_days: int = 30
+    session_retention_days: int = 30
+    backup_retention_days: int = 14
+
     # Dispatcher / 恢复扫描周期（API_CONTRACT §12.5）
     dispatcher_poll_seconds: float = 1.0
     dispatcher_recovery_seconds: float = 15.0

@@ -10,6 +10,7 @@ from app.models.judge import (
     OutboxEvent,
     Submission,
 )
+from app.models.ops import RejudgeBatch, RejudgeBatchItem
 from app.models.problem import (
     AuditLog,
     Problem,
@@ -43,4 +44,6 @@ __all__ = [
     "Contest",
     "ContestProblem",
     "ContestRegistration",
+    "RejudgeBatch",
+    "RejudgeBatchItem",
 ]

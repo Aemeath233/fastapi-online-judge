@@ -20,18 +20,21 @@ import json
 import shutil
 import sys
 import zipfile
+from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import storage
+from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.errors import AppError
 from app.core.security import PASSWORD_MIN_LENGTH
-from app.models.problem import Problem, ProblemVersion, TestCase, TestSuite
-from app.models.user import User
+from app.models.judge import JudgeRun
+from app.models.problem import AuditLog, Problem, ProblemVersion, TestCase, TestSuite
+from app.models.user import User, UserSession
 from app.services import auth_service, contest_standings, problem_service, rankings
 from app.services.test_package import validate_package
 
@@ -226,6 +229,55 @@ async def gc_test_data(grace_hours: int | None, dry_run: bool) -> int:
     return 0
 
 
+async def cleanup(dry_run: bool) -> int:
+    """按保留期清理过期会话、编译日志与审计记录；可重复执行。"""
+    settings = get_settings()
+    async with session_scope() as db:
+        now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+        session_cutoff = now - timedelta(days=settings.session_retention_days)
+        log_cutoff = now - timedelta(days=settings.judge_log_retention_days)
+        audit_cutoff = now - timedelta(days=settings.audit_retention_days)
+        session_filter = UserSession.expires_at < session_cutoff
+        log_filter = (JudgeRun.finished_at < log_cutoff) & JudgeRun.compile_log.is_not(None)
+        audit_filter = AuditLog.created_at < audit_cutoff
+        if dry_run:
+            sessions = (
+                await db.execute(
+                    select(func.count()).select_from(UserSession).where(session_filter)
+                )
+            ).scalar_one()
+            logs = (
+                await db.execute(select(func.count()).select_from(JudgeRun).where(log_filter))
+            ).scalar_one()
+            audits = (
+                await db.execute(select(func.count()).select_from(AuditLog).where(audit_filter))
+            ).scalar_one()
+            await db.rollback()
+        else:
+            sessions = int(
+                getattr(await db.execute(delete(UserSession).where(session_filter)), "rowcount", 0)
+                or 0
+            )
+            logs = int(
+                getattr(
+                    await db.execute(
+                        update(JudgeRun)
+                        .where(log_filter)
+                        .values(compile_log=None, compile_log_truncated=True)
+                    ),
+                    "rowcount",
+                    0,
+                )
+                or 0
+            )
+            audits = int(
+                getattr(await db.execute(delete(AuditLog).where(audit_filter)), "rowcount", 0) or 0
+            )
+    mode = "（dry-run）" if dry_run else ""
+    print(f"cleanup{mode}: sessions={sessions} compile_logs={logs} audit_logs={audits}")
+    return 0
+
+
 def _prompt_password(prompt: str = "密码: ") -> str:
     password = getpass.getpass(prompt)
     if len(password) < PASSWORD_MIN_LENGTH:
@@ -339,6 +391,9 @@ def main(argv: list[str] | None = None) -> int:
     p_gc.add_argument("--grace-hours", type=int, default=None, help="宽限期小时数（默认取配置）")
     p_gc.add_argument("--dry-run", action="store_true", help="只统计不删除")
 
+    p_cleanup = sub.add_parser("cleanup", help="按保留期清理会话、编译日志与审计记录")
+    p_cleanup.add_argument("--dry-run", action="store_true", help="只统计不删除")
+
     args = parser.parse_args(argv)
 
     try:
@@ -358,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(rebuild_contest_standings(args.contest_id))
         if args.command == "gc-test-data":
             return asyncio.run(gc_test_data(args.grace_hours, args.dry_run))
+        if args.command == "cleanup":
+            return asyncio.run(cleanup(args.dry_run))
     except AppError as exc:
         print(f"{exc.code}: {exc.message}", file=sys.stderr)
         return 1

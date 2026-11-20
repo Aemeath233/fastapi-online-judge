@@ -250,7 +250,7 @@
 - [x] 旧 generation 的迟到结果保留于历史，公开结果遵循当前目标。（`test_old_attempt_and_generation_cannot_publish` 与 `test_rejudge_generation_and_effective_switch`：旧代 FINISHED 保留，`current_run_id` 指向新代）
 - [x] 重判期间旧 effective 结果可读，新结果发布原子切换。（同上：重判中 `effective_run` 为旧代 AC，新代完成后切换并 `rejudging=false`）
 - [x] 重判最终 SE 时旧有效结果保留，页面标注失败与时间。（`test_rejudge_final_se_keeps_previous_effective`：current SE、effective 仍为初判 AC、`internal_error_code` 可诊断）
-- [ ] 批量重判限量、限速、幂等，单项错误可追踪。→ P6/A7 管理阶段实现。
+- [x] 批量重判限量、限速、幂等，单项错误可追踪。P6 实现 `POST /admin/rejudge-batches`：默认上限 50、分钟限流、`rejudge.batch` 幂等、逐项 savepoint 与 `accepted/failed` 结果；`GET /admin/rejudge-batches/{id}` 查询进度；审计 `rejudge.batch` 与逐项 `submission.rejudge.batch`。回归 `test_batch_rejudge_success_partial_idempotency_and_progress`、`test_batch_rejudge_limit_and_duplicate_validation`。
 
 ## A3R、A4R P3 审阅后修订
 
@@ -496,16 +496,16 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 ## A7 维护与恢复
 
-- [ ] 管理后台能追踪队列、任务、SE 和沙箱健康。
-- [ ] 管理写操作记录操作者、对象、时间、原因和必要摘要。
-- [ ] 日志可通过 request/submission/run 关联，秘密字段脱敏。
-- [ ] 队列积压、沙箱故障、重试上限和错误率有可操作诊断。
-- [ ] PostgreSQL、测试集和语言配置备份完成，引用内容一致。
-- [ ] 从备份恢复到新环境后，题目、提交、比赛与源码可读。
-- [ ] 恢复后清空并重建缓存，榜单一致，历史版本仍可重判。
-- [ ] 管理重判任务、孤立文件清理和会话清理可重复执行。
-- [ ] 测试集、日志、审计记录和备份保留期限明确。
-- [ ] 记录实际 RPO/RTO，解释与初始目标的差异。
+- [x] 管理后台能追踪队列、任务、SE 和沙箱健康。`GET /admin/overview` 返回待判/排队/运行/重试/未投递/最久等待/未确认 SE/最近 SE/go-judge 探测；`GET /admin/judge-runs` 按 state/verdict/submission/contest 过滤；前端 `/admin/ops` 展示概览、SE、批量重判、重建与审计。回归 `test_overview_reports_queue_se_and_judge`、`test_audit_logs_and_judge_runs_filters`。
+- [x] 管理写操作记录操作者、对象、时间、原因和必要摘要。批次写 `rejudge.batch` 与逐项 `submission.rejudge.batch`；重建写 `rankings.rebuild`；`GET /admin/audit-logs` 可按 action/actor/object/时间过滤。回归 `test_batch_rejudge_success_partial_idempotency_and_progress`、`test_rebuild_practice_and_contest_standings`。
+- [x] 日志可通过 request/submission/run 关联，秘密字段脱敏。HTTP 响应含 `X-Request-Id`，结构化日志含 `request_id/run_id/submission_id/attempt/outcome`；`docs/OPERATIONS.md` §2.2 列出事件与脱敏边界；日志不输出密码、会话令牌、CSRF、源码、隐藏测试数据或存储路径。
+- [x] 队列积压、沙箱故障、重试上限和错误率有可操作诊断。`docs/OPERATIONS.md` §3 给出 go-judge 不可用、Redis 重启、Worker 退出、SE 突增、积压的处理步骤；overview 的 `retrying_runs`/`oldest_queued_seconds`/`unpublished_outbox` 对应上述场景。
+- [x] PostgreSQL、测试集和语言配置备份完成，引用内容一致。2026-11-20 实测 `deploy/backup/backup.sh`：`db.dump` 81,147 B、`testdata.tar.gz` 448 B、`manifest.json` SHA256/计数/alembic `0005_ops`/git commit；语言配置在数据库转储内；恢复脚本核对 `test_suites.storage_key` 内容目录存在。
+- [x] 从备份恢复到新环境后，题目、提交、比赛与源码可读。实测恢复到 `oj_restored`（PostgreSQL 17.6）+ 新测试数据目录，API 读取题目 `P6 备份演练 A+B`、比赛 `P6 备份演练赛`、提交详情 AC、源码含 `int main`、比赛榜 solved=1，全部 200。
+- [x] 恢复后清空并重建缓存，榜单一致，历史版本仍可重判。恢复后执行 `rebuild-rankings`（1 条）与 `rebuild-contest-standings 1`（1 条），榜单 solved=1；对恢复库提交 1 发起受限批量重判成功创建 generation 2。
+- [x] 管理重判任务、孤立文件清理和会话清理可重复执行。批量重判同键幂等重放不新增 run；`cleanup --dry-run` → 1/1/1，实跑 → 1/1/1，再次运行 → 0/0/0；`gc-test-data --dry-run` 可执行。
+- [x] 测试集、日志、审计记录和备份保留期限明确。`AUDIT_RETENTION_DAYS=180`、`JUDGE_LOG_RETENTION_DAYS=30`、`SESSION_RETENTION_DAYS=30`、`ORPHAN_GRACE_HOURS=24`、`BACKUP_RETENTION_DAYS=14`，见 `.env.example` 与 `docs/OPERATIONS.md` §6。
+- [x] 记录实际 RPO/RTO，解释与初始目标的差异。实测数据集（2 用户/1 题/1 测试集/1 比赛/1 提交）：备份 1s、恢复 1s（墙钟 2.7s）、榜单重建各 1.9s、恢复后 API 验证 0.34s；小数据集 RTO 约数秒，正式环境按数据体积估算；单机备份频率决定 RPO（建议每日 + 变更前）。
 
 ## A8 联调与性能
 

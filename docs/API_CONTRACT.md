@@ -128,7 +128,7 @@
 ### 1.7 幂等 [定稿]
 
 - `POST /submissions`、`POST /contests/{id}/submissions`、`POST /admin/submissions/{id}/rejudge` 必须携带 `Idempotency-Key` 头：8–128 字符，可打印 ASCII（推荐 UUID v4）。
-- **作用域与哈希 [定稿]**：唯一键为 `(user_id, scope, idempotency_key)`，其中 `scope ∈ {submit.practice, submit.contest, rejudge}`，同一用户在不同 scope 下可复用相同键而互不冲突。
+- **作用域与哈希 [定稿]**：唯一键为 `(user_id, scope, idempotency_key)`，其中 `scope ∈ {submit.practice, submit.contest, rejudge, rejudge.batch}`（`rejudge.batch` 为 P6 追加），同一用户在不同 scope 下可复用相同键而互不冲突。
   - `request_hash = SHA-256(canonical_request)`；`canonical_request` 为按固定字段顺序拼接的规范序列：`scope`、路由模板标识（比赛提交含 `contest_id`，重判含 `submission_id`）、请求体全部字段（字符串值按原字节，源码先单独取 `SHA-256(source_code 原始 UTF-8 字节)` 再参与拼接），字段缺失记为空串。`reason` 等请求体字段全部参与哈希，任何内容差异都视为不同请求。
   - 练习与比赛提交即使源码相同，也因 `scope` 不同而互不冲突；重判哈希由 `submission_id` 与 `reason` 决定。
 - 相同 `scope` 下相同键 + 相同 `request_hash`：返回**原受理结果**，状态码同为 202，响应体与首次一致（同一 `submission_id`、原 `submitted_at`）。幂等重放**不重新校验比赛窗口、配额或语言当前状态**，但重新执行身份、会话、CSRF 与当前访问权限检查 [定稿，回应方案 §7.1 的 202/200 二选一]。初查、取得并发保护后的复查与写入冲突回滚后的处理共用同一授权判定；比赛取消时重放返回 409 `CONTEST_CANCELLED`，权限不足时不泄露原受理信息。
@@ -814,6 +814,60 @@ worst_case_seconds =
 
 该接口不替代 `/health/ready`；`ready` 仅表示应用依赖（数据库/Redis）就绪。
 
+### 10.5 运维概览与诊断（P6 追加）
+
+全部要求管理员；非管理员（含匿名）统一 404 `NOT_FOUND`。只读接口不要求 CSRF。
+
+`GET /admin/overview` → 200 `AdminOverview`
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `generated_at` | string(毫秒 UTC) | 数据库时钟 |
+| `queue.pending_runs` | int | 当前目标 run 未终态的提交数 |
+| `queue.queued_runs` | int | 当前目标 run 为 `QUEUED` |
+| `queue.running_runs` | int | `COMPILING`/`RUNNING` |
+| `queue.retrying_runs` | int | `QUEUED` 且 `attempt_count > 0` |
+| `queue.unpublished_outbox` | int | `published_at IS NULL` 的发件箱事件 |
+| `queue.oldest_queued_seconds` | int \| null | 最久 `QUEUED` 已等待秒数（数据库时间） |
+| `queue.unacknowledged_system_errors` | int | 当前 run 为 `SE` 且未确认 |
+| `recent_system_errors` | `{run_id, submission_id, internal_error_code, finished_at}[]` | 最近 5 条 SE |
+| `judge` | `{status, version, latency_ms, error}` | 短超时 go-judge 探测，字段同 §10.4 |
+
+`GET /admin/audit-logs`：`page, page_size, action?, actor_id?, object_type?, object_id?, since?, until?` → 200 分页 `AuditLogItem`。`AuditLogItem` 含 `id, actor_id, actor_username, action, object_type, object_id, reason, request_id, summary, created_at`。
+
+`GET /admin/judge-runs`：`page, page_size, state?, verdict?, submission_id?, contest_id?` → 200 分页 `JudgeRunItem`。字段含 `id, submission_id, contest_id, user_id, problem_id, generation, state, verdict, attempt_count, internal_error_code, queued_at, started_at, finished_at, heartbeat_at, lease_expires_at, se_acknowledged_at`。
+
+### 10.6 受限批量重判（P6 追加）
+
+`POST /admin/rejudge-batches`，头：`X-CSRF-Token`、`Idempotency-Key`（必填，`scope=rejudge.batch`）。
+
+请求体：`{"submission_ids": string[], "reason": string | null}`。`submission_ids` 非空、去重、单次上限 `BATCH_REJUDGE_MAX_ITEMS`（默认 50），超限或重复 → 422 `VALIDATION_ERROR`；`reason` 非空时 1–200 字符。管理端另有分钟级限流（默认 10 次/分钟）→ 429 `RATE_LIMITED`。
+
+行为：按提交 ID 升序逐条加锁，保持 submission → run 锁序；逐条复用 §10.3 的重判规则。每项独立 savepoint，失败项记录 `NOT_FOUND`、`REJUDGE_IN_PROGRESS` 或 `REJUDGE_CONFLICT`，成功项创建 `generation+1` 的 `QUEUED` run 并写 outbox。批次、逐项结果、审计与幂等记录同事务提交；提交后按受影响比赛推进榜单代次。
+
+**200 `BatchRejudgeResponse`**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `batch_id` | string | |
+| `status` | `"completed"` | 同步完成 |
+| `total` / `succeeded` / `failed` | int | |
+| `items` | `{submission_id, status: "accepted"\|"failed", run_id?, generation?, error_code?, error_message?}[]` | 按请求顺序 |
+| `created_at` / `finished_at` | string(毫秒 UTC) | |
+
+`GET /admin/rejudge-batches/{id}` → 200 同结构，用作进度与结果查询；不存在 404。
+
+### 10.7 榜单重建（P6 追加）
+
+- `POST /admin/rankings/practice/rebuild` → 200 `RebuildResponse`
+- `POST /admin/contests/{id}/standings/rebuild` → 200 `RebuildResponse`；比赛不存在 404
+
+`RebuildResponse`：`{scope: "practice"|"contest", contest_id: string|null, entries: int, rebuilt_at: string(毫秒 UTC)}`。从 PostgreSQL 事实重算并覆盖 Redis 缓存；写审计 `rankings.rebuild`。可重复执行。
+
+### 10.8 数据保留与清理（P6 追加，CLI）
+
+`app.cli cleanup [--dry-run]` 按保留期清理过期会话、编译日志与审计记录；`app.cli gc-test-data` 回收临时文件与孤立测试集。两者可重复执行，`--dry-run` 仅统计。
+
 ---
 
 ## 11. 后续阶段追加点
@@ -823,7 +877,7 @@ worst_case_seconds =
 - P1：`/admin/users*`（禁用、一次性重置凭据发放、会话撤销）；管理员初始化走 CLI 交互命令，不提供 HTTP 接口。
 - P3：`GET /languages` 的环境版本字段实值（§4.1）、`/admin/judge-health`（§10.4）——已实现。
 - P4：`GET /users/{username}/solved`（个人页去重通过题目，§11.1）；编辑草稿仅保存在浏览器 `localStorage`（键含用户/题目/语言/上下文），不新增服务端接口——已实现。
-- P6：`GET /admin/overview`、`POST /admin/rejudge-batch`、`POST /admin/rankings/rebuild`、`POST /admin/judge-runs/{id}/acknowledge-system-error`（结构见方案 §11，P6 定稿）。
+- P6：`GET /admin/overview`、`GET /admin/audit-logs`、`GET /admin/judge-runs`、`POST /admin/rejudge-batches`、榜单重建与清理——已在 §10.5–10.8 定稿。
 - P7：压测与容量口径写入 `DELIVERY_REPORT.md`。
 
 ### 11.1 个人页去重通过题目（P4 追加）

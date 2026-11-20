@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-19。P5-R 已通过独立验收，P6 待开始。
+最后更新为 2026-11-20。P6 运维管理已完成并交付，等待独立复核。P7 待开始。
 
 ## 当前进度
 
@@ -14,12 +14,12 @@
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
-| P6 运维管理 | ⬜ 未开始 | A7 |
+| P6 运维管理 | ✅ 完成（2026-11-20，含备份恢复实演） | A7（已逐项回填） |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P5 已验收、P6 待开始**。下一阶段按 [P6 运维管理 Prompt](AI_EXECUTION_PROMPTS.md#8-p6-运维管理-prompt) 执行，以 A7 验收。
+当前阶段为 **P6 已交付、等待独立复核**。复核通过后按 [P7 联调、压测与交付 Prompt](AI_EXECUTION_PROMPTS.md#9-p7-联调压测与交付-prompt) 进入 A8。
 
-仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P5 阶段均已保留可回退提交。
+仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
 ## P0 交付物
 
@@ -1048,3 +1048,46 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 使用 WSL2 Docker 的隔离 PostgreSQL 17、Redis 7 和 go-judge。环境一度退出，恢复目标容器并让 WSL 保活后顺序完成验证。临时 PostgreSQL 16／Redis 5 回退栈保持关闭。
 
 A4 的比赛截止重放和 A6R 已回填。A4 的批量重判条目由 P6 完成。下一阶段使用 P6 运维管理 Prompt，重点是判题状态与积压诊断、受限批量重判及审计、备份恢复演练。
+
+## P6 运维管理交付（2026-11-20）
+
+基线 `ac77937`。按 AI_EXECUTION_PROMPTS §8 完成判题队列诊断、受限批量重判与审计、保留清理、备份恢复与榜单重建。
+
+### 已完成改动
+
+| 交付 | 位置 | 说明 |
+| --- | --- | --- |
+| 数据模型与迁移 | `app/models/ops.py`、`migrations/versions/0005_ops.py` | `rejudge_batches`、`rejudge_batch_items`；失败项可引用不存在的提交，故不设 submissions 外键 |
+| 概览与诊断 API | `app/api/admin_ops.py`、`app/services/ops.py` | `GET /admin/overview`（队列/SE/最久等待/go-judge 探测）、`GET /admin/audit-logs`、`GET /admin/judge-runs` |
+| 受限批量重判 | `app/services/ops.py`、`app/services/submission_service.py` | 单次默认上限 50、分钟限流、`rejudge.batch` 幂等、逐项 savepoint、失败项错误码、审计、提交后按比赛失效；单次重判复用 `create_rejudge_run` |
+| 榜单重建 API | `app/services/ops.py` | 练习榜与比赛榜管理入口，写 `rankings.rebuild` 审计 |
+| 保留与清理 | `app/cli.py`、`app/core/config.py`、`.env.example` | `cleanup [--dry-run]` 清理过期会话、编译日志、审计；保留期可配置；`gc-test-data` 沿用 |
+| 备份恢复 | `deploy/backup/backup.sh`、`restore.sh`、`docs/OPERATIONS.md` | SHA256 清单、pg_dump 自定义格式、测试数据归档、目标空库检查、`pg_restore --single-transaction`、storage_key 引用核对、恢复后重建指引 |
+| 管理前端 | `frontend/src/api/adminOps.ts`、`views/admin/AdminOpsView.vue`、router/nav | `/admin/ops`：概览卡片、最近 SE、批量重判、榜单重建、审计分页 |
+
+### 实际验证
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端静态 | `ruff check .` → All checks passed；`ruff format --check .` → 98 files；`mypy app` → 67 源文件通过 |
+| 后端全量 | `python -m pytest -q -o tmp_path_retention_count=100` → **284 passed、27 skipped，246.23s**（PostgreSQL 17.6 + Redis 7.4） |
+| P6 定向 | `pytest -q tests/test_admin_ops.py` → 5 passed（概览/审计/评测运行、批量成功+部分失败+幂等+冲突、限流上限、重建） |
+| 纯逻辑 | `pytest -q tests_unit` → 10 passed |
+| 前端 | `pnpm test` → 56 passed；`type-check` 通过；`vite build` ✓ 1.85s（Monaco 体积告警仍在）；`gen:api` 已更新 `schema.d.ts` |
+| 备份 | `backup.sh`：`db.dump` 81,147 B、`testdata.tar.gz` 448 B、manifest SHA256/alembic `0005_ops`/git `ac77937`，耗时 1s |
+| 恢复 | `restore.sh` 恢复到新库 `oj_restored` + 新数据目录：校验 SHA256、`pg_restore`、解包、storage_key 核对通过，耗时 1s（墙钟 2.7s） |
+| 恢复后读 | API 读取题目/比赛/提交详情/源码/榜单全部 200，提交 AC、solved=1，0.34s；`rebuild-rankings` 与 `rebuild-contest-standings 1` 各 1.9s |
+| 恢复后重判 | 对恢复库提交发起批量重判 → generation 2，成功 1、失败 0 |
+| 清理 | `cleanup --dry-run` 1/1/1 → 实跑 1/1/1 → 再次 0/0/0；`gc-test-data --dry-run` 可执行 |
+
+### 环境与已知限制
+
+- 本机 WSL 仍被安全策略拦截；为完成 A7 实演，使用独立 PostgreSQL 17.6 + Redis 7.4 目标版本栈（**不是**已关闭的 PostgreSQL 16/Redis 5 回退栈），仅用于本轮验证，不进入仓库。
+- go-judge 端口 5050 未启动，`judge_real` 用例按标记跳过（27 项跳过含该类）；批量重判的队列/评测执行以测试替身覆盖，真实判题链路沿用 P5/A6R 证据。
+- 批量重判为同步完成、单批上限默认 50；`GET /admin/rejudge-batches/{id}` 提供结果与进度查询。若后续需要更大批量，改为后台作业并复用批次表。
+- 备份恢复实测数据集很小（2 用户/1 题/1 测试集/1 比赛/1 提交），RTO 数秒仅为流程验证；正式环境按数据体积估算。RPO 由备份频率决定（建议每日 + 变更前）。
+- 前端 `/admin/ops` 完成类型检查与构建，未做浏览器手工走查；P7 联调时补。
+
+### 下一步
+
+P6 交付等待独立复核；通过后进入 P7 联调、压测与交付（A8）。

@@ -805,6 +805,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Overview */
+        get: operations["get_overview_api_v1_admin_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Audit Logs */
+        get: operations["list_audit_logs_api_v1_admin_audit_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/judge-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Judge Runs */
+        get: operations["list_judge_runs_api_v1_admin_judge_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rejudge-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Rejudge Batch */
+        post: operations["create_rejudge_batch_api_v1_admin_rejudge_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rejudge-batches/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Rejudge Batch */
+        get: operations["get_rejudge_batch_api_v1_admin_rejudge_batches__batch_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rankings/practice/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rebuild Practice */
+        post: operations["rebuild_practice_api_v1_admin_rankings_practice_rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/contests/{contest_id}/standings/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rebuild Contest Standings */
+        post: operations["rebuild_contest_standings_api_v1_admin_contests__contest_id__standings_rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health/live": {
         parameters: {
             query?: never;
@@ -974,6 +1093,15 @@ export interface components {
             /** Published At */
             published_at?: string | null;
         };
+        /** AdminOverview */
+        AdminOverview: {
+            /** Generated At */
+            generated_at: string;
+            queue: components["schemas"]["OverviewQueue"];
+            /** Recent System Errors */
+            recent_system_errors: components["schemas"]["RecentSystemError"][];
+            judge: components["schemas"]["JudgeProbe"];
+        };
         /** AdminProblemDetail */
         AdminProblemDetail: {
             /** Id */
@@ -1089,6 +1217,76 @@ export interface components {
             change_note?: string | null;
             /** Is Current */
             is_current: boolean;
+        };
+        /** AuditLogItem */
+        AuditLogItem: {
+            /** Id */
+            id: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /** Actor Username */
+            actor_username: string | null;
+            /** Action */
+            action: string;
+            /** Object Type */
+            object_type: string;
+            /** Object Id */
+            object_id: string;
+            /** Reason */
+            reason: string | null;
+            /** Request Id */
+            request_id: string | null;
+            /** Summary */
+            summary: string;
+            /** Created At */
+            created_at: string;
+        };
+        /** BatchRejudgeItem */
+        BatchRejudgeItem: {
+            /** Submission Id */
+            submission_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "failed";
+            /** Run Id */
+            run_id?: string | null;
+            /** Generation */
+            generation?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+        };
+        /** BatchRejudgeRequest */
+        BatchRejudgeRequest: {
+            /** Submission Ids */
+            submission_ids: string[];
+            /** Reason */
+            reason?: string | null;
+        };
+        /** BatchRejudgeResponse */
+        BatchRejudgeResponse: {
+            /** Batch Id */
+            batch_id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "completed";
+            /** Total */
+            total: number;
+            /** Succeeded */
+            succeeded: number;
+            /** Failed */
+            failed: number;
+            /** Items */
+            items: components["schemas"]["BatchRejudgeItem"][];
+            /** Created At */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
         };
         /** Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post */
         Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post: {
@@ -1474,6 +1672,55 @@ export interface components {
             /** Error */
             error?: string | null;
         };
+        /** JudgeProbe */
+        JudgeProbe: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unavailable";
+            /** Version */
+            version: string | null;
+            /** Latency Ms */
+            latency_ms: number | null;
+            /** Error */
+            error: string | null;
+        };
+        /** JudgeRunItem */
+        JudgeRunItem: {
+            /** Id */
+            id: string;
+            /** Submission Id */
+            submission_id: string;
+            /** Contest Id */
+            contest_id: string | null;
+            /** User Id */
+            user_id: string;
+            /** Problem Id */
+            problem_id: string;
+            /** Generation */
+            generation: number;
+            /** State */
+            state: string;
+            /** Verdict */
+            verdict: string | null;
+            /** Attempt Count */
+            attempt_count: number;
+            /** Internal Error Code */
+            internal_error_code: string | null;
+            /** Queued At */
+            queued_at: string | null;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Heartbeat At */
+            heartbeat_at: string | null;
+            /** Lease Expires At */
+            lease_expires_at: string | null;
+            /** Se Acknowledged At */
+            se_acknowledged_at: string | null;
+        };
         /** Language */
         Language: {
             /** Language Key */
@@ -1538,6 +1785,23 @@ export interface components {
             user: components["schemas"]["User"];
             own_stats: components["schemas"]["PublicPracticeStats"];
         };
+        /** OverviewQueue */
+        OverviewQueue: {
+            /** Pending Runs */
+            pending_runs: number;
+            /** Queued Runs */
+            queued_runs: number;
+            /** Running Runs */
+            running_runs: number;
+            /** Retrying Runs */
+            retrying_runs: number;
+            /** Unpublished Outbox */
+            unpublished_outbox: number;
+            /** Oldest Queued Seconds */
+            oldest_queued_seconds: number | null;
+            /** Unacknowledged System Errors */
+            unacknowledged_system_errors: number;
+        };
         /** Page[AdminContestSummary] */
         Page_AdminContestSummary_: {
             /** Items */
@@ -1560,10 +1824,32 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** Page[AuditLogItem] */
+        Page_AuditLogItem_: {
+            /** Items */
+            items: components["schemas"]["AuditLogItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
         /** Page[ContestListItem] */
         Page_ContestListItem_: {
             /** Items */
             items: components["schemas"]["ContestListItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** Page[JudgeRunItem] */
+        Page_JudgeRunItem_: {
+            /** Items */
+            items: components["schemas"]["JudgeRunItem"][];
             /** Page */
             page: number;
             /** Page Size */
@@ -1762,6 +2048,31 @@ export interface components {
             /** Status */
             status: string;
             checks: components["schemas"]["ReadyChecks"];
+        };
+        /** RebuildResponse */
+        RebuildResponse: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "practice" | "contest";
+            /** Contest Id */
+            contest_id: string | null;
+            /** Entries */
+            entries: number;
+            /** Rebuilt At */
+            rebuilt_at: string;
+        };
+        /** RecentSystemError */
+        RecentSystemError: {
+            /** Run Id */
+            run_id: string;
+            /** Submission Id */
+            submission_id: string;
+            /** Internal Error Code */
+            internal_error_code: string | null;
+            /** Finished At */
+            finished_at: string | null;
         };
         /** RegisterRequest */
         RegisterRequest: {
@@ -3948,6 +4259,217 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminContestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_overview_api_v1_admin_overview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOverview"];
+                };
+            };
+        };
+    };
+    list_audit_logs_api_v1_admin_audit_logs_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                action?: string | null;
+                actor_id?: string | null;
+                object_type?: string | null;
+                object_id?: string | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuditLogItem_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_judge_runs_api_v1_admin_judge_runs_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                state?: ("QUEUED" | "COMPILING" | "RUNNING" | "FINISHED") | null;
+                verdict?: ("AC" | "WA" | "CE" | "TLE" | "MLE" | "OLE" | "RE" | "SE") | null;
+                submission_id?: string | null;
+                contest_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_JudgeRunItem_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_rejudge_batch_api_v1_admin_rejudge_batches_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchRejudgeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchRejudgeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_rejudge_batch_api_v1_admin_rejudge_batches__batch_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchRejudgeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_practice_api_v1_admin_rankings_practice_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildResponse"];
+                };
+            };
+        };
+    };
+    rebuild_contest_standings_api_v1_admin_contests__contest_id__standings_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildResponse"];
                 };
             };
             /** @description Validation Error */

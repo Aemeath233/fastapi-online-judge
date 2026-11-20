@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, Request
 from app.api import admin as admin_routes
 from app.api import admin_contests as admin_contest_routes
 from app.api import admin_judge as admin_judge_routes
+from app.api import admin_ops as admin_ops_routes
 from app.api import admin_problems as admin_problem_routes
 from app.api import auth as auth_routes
 from app.api import contests as contest_routes
@@ -104,6 +105,9 @@ def create_app() -> FastAPI:
     )
     app.include_router(
         admin_contest_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
+    )
+    app.include_router(
+        admin_ops_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
     )
     health_router = health_routes.build_router()
     app.include_router(health_router, prefix="/api/v1")

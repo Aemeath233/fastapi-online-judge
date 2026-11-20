@@ -387,27 +387,16 @@ async def _version_no(db: AsyncSession, version_id: int) -> int:
     return version.version_no if version else 0
 
 
-async def rejudge(
+async def create_rejudge_run(
     db: AsyncSession,
-    admin: User,
     *,
     submission_id: int,
-    idempotency_key: str,
+    actor_id: int,
     reason: str | None,
-    request_id: str | None = None,
-) -> RejudgeAccepted:
-    request_hash = rejudge_request_hash(submission_id, reason)
-    replay = await _find_record(db, admin.id, SCOPE_REJUDGE, idempotency_key)
-    if replay is not None:
-        _record_conflict(replay, request_hash)
-        return RejudgeAccepted.model_validate(replay.response)
-
-    await _lock_user(db, admin.id, SCOPE_REJUDGE)
-    replay = await _find_record(db, admin.id, SCOPE_REJUDGE, idempotency_key)
-    if replay is not None:
-        _record_conflict(replay, request_hash)
-        return RejudgeAccepted.model_validate(replay.response)
-
+    request_id: str | None,
+    audit_action: str = "submission.rejudge",
+) -> tuple[Submission, JudgeRun, JudgeRun]:
+    """在调用方事务内创建新一代 run；不提交，供单次与批量重判复用。"""
     submission = (
         await db.execute(select(Submission).where(Submission.id == submission_id).with_for_update())
     ).scalar_one_or_none()
@@ -420,9 +409,7 @@ async def rejudge(
             select(JudgeRun).where(JudgeRun.id == submission.current_run_id).with_for_update()
         )
     ).scalar_one_or_none()
-    if current is None:
-        raise AppError("REJUDGE_IN_PROGRESS", "当前评测尚未完成", 409)
-    if current.state != "FINISHED":
+    if current is None or current.state != "FINISHED":
         raise AppError("REJUDGE_IN_PROGRESS", "当前评测尚未完成", 409)
 
     now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
@@ -438,6 +425,50 @@ async def rejudge(
     await db.flush()
     db.add(OutboxEvent(run_id=new_run.id, dispatch_seq=1, available_at=now))
     submission.current_run_id = new_run.id
+    await audit.record(
+        db,
+        actor_id=actor_id,
+        action=audit_action,
+        object_type="submission",
+        object_id=submission.id,
+        summary=f"generation {current.generation} -> {new_run.generation}",
+        reason=reason,
+        request_id=request_id,
+    )
+    await db.flush()
+    return submission, current, new_run
+
+
+async def rejudge(
+    db: AsyncSession,
+    admin: User,
+    *,
+    submission_id: int,
+    idempotency_key: str,
+    reason: str | None,
+    request_id: str | None = None,
+) -> RejudgeAccepted:
+    actor_id = admin.id
+    request_hash = rejudge_request_hash(submission_id, reason)
+    replay = await _find_record(db, actor_id, SCOPE_REJUDGE, idempotency_key)
+    if replay is not None:
+        _record_conflict(replay, request_hash)
+        return RejudgeAccepted.model_validate(replay.response)
+
+    await _lock_user(db, actor_id, SCOPE_REJUDGE)
+    replay = await _find_record(db, actor_id, SCOPE_REJUDGE, idempotency_key)
+    if replay is not None:
+        _record_conflict(replay, request_hash)
+        return RejudgeAccepted.model_validate(replay.response)
+
+    submission, current, new_run = await create_rejudge_run(
+        db,
+        submission_id=submission_id,
+        actor_id=actor_id,
+        reason=reason,
+        request_id=request_id,
+    )
+    contest_id = submission.contest_id
     payload = RejudgeAccepted(
         submission_id=submission.id,
         previous_generation=current.generation,
@@ -445,39 +476,29 @@ async def rejudge(
         run_id=new_run.id,
         state="QUEUED",
         effective_run_id=submission.effective_run_id,
-        queued_at=now,
+        queued_at=new_run.queued_at,
         location=f"/submissions/{submission.id}",
     ).model_dump(mode="json")
     db.add(
         IdempotencyRecord(
-            user_id=admin.id,
+            user_id=actor_id,
             scope=SCOPE_REJUDGE,
             idempotency_key=idempotency_key,
             request_hash=request_hash,
             response=payload,
         )
     )
-    await audit.record(
-        db,
-        actor_id=admin.id,
-        action="submission.rejudge",
-        object_type="submission",
-        object_id=submission.id,
-        summary=f"generation {current.generation} -> {new_run.generation}",
-        reason=reason,
-        request_id=request_id,
-    )
     try:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        existing = await _find_record(db, admin.id, SCOPE_REJUDGE, idempotency_key)
+        existing = await _find_record(db, actor_id, SCOPE_REJUDGE, idempotency_key)
         if existing is not None:
             _record_conflict(existing, request_hash)
             return RejudgeAccepted.model_validate(existing.response)
         raise exc
-    if submission.contest_id is not None:
-        await contest_standings.invalidate_contest_standings(submission.contest_id)
+    if contest_id is not None:
+        await contest_standings.invalidate_contest_standings(contest_id)
     return RejudgeAccepted.model_validate(payload)
 
 
@@ -525,6 +546,7 @@ async def acknowledge_system_error(
 __all__ = [
     "accept_practice_submission",
     "acknowledge_system_error",
+    "create_rejudge_run",
     "rejudge",
     "load_submission",
     "load_runs",
