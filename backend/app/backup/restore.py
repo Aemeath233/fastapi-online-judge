@@ -17,10 +17,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -215,6 +217,36 @@ def _write_dir_marker(root: Path, *, attempt_id: str, backup_id: dict[str, str])
     (root / DIR_MARKER).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+
+def _dir_fingerprint(path: Path) -> str:
+    """目录身份：优先用本工具写入的尝试标记，否则用顶层条目形态摘要。
+
+    ``--force`` 尝试把“授权覆盖的原目录”记入状态；重试时只有当前目录仍是同一个
+    目录（指纹一致）才继续发布，避免把无关目录当成获准覆盖的旧目录。
+    """
+    marker = _read_dir_marker(path)
+    if marker:
+        return f"attempt:{marker['attempt_id']}"
+    parts: list[str] = []
+    try:
+        children = sorted(path.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return "error"
+    for child in children:
+        try:
+            info = child.lstat()
+        except OSError:
+            continue
+        if stat.S_ISDIR(info.st_mode):
+            kind = "dir"
+        elif stat.S_ISREG(info.st_mode):
+            kind = "file"
+        else:
+            kind = "other"
+        parts.append(f"{child.name}\x00{kind}\x00{info.st_size}")
+    digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+    return f"tree:{digest}"
 
 
 def _within(root: Path, relative: str) -> Path:
@@ -492,6 +524,7 @@ async def restore_backup(
     created_at = _now()
     backup_id: dict[str, str] = {}
     target_id = _target_identity(target, target_dir)
+    overwrite_dir: str | None = None
 
     def mark(stage: str) -> None:
         timings[stage] = round(time.perf_counter() - started, 2)
@@ -515,6 +548,7 @@ async def restore_backup(
             "staging_dir": None if write_stage == "complete" else str(staging),
             "created_at": created_at,
             "updated_at": _now(),
+            "overwrite_dir": overwrite_dir,
             "error": None
             if error is None
             else {"stage": error.stage, "message": error.message, "hint": error.hint},
@@ -565,13 +599,22 @@ async def restore_backup(
         resume = _resolve_resume(state, backup_id, target_id, db_marker, dir_marker)
         if force:
             resume = None
+
+        # --force 覆盖非空目录时，把“原目录身份”记入本次尝试；普通重试凭它继续发布。
+        overwrite_identity: str | None = None
+        if force and target_dir.exists() and any(target_dir.iterdir()):
+            overwrite_identity = _dir_fingerprint(target_dir)
+
         if resume is not None and state is not None:
             attempt_id = str(state["attempt_id"])
             created_at = str(state.get("created_at") or created_at)
             high_water = resume
+            stored = state.get("overwrite_dir")
+            overwrite_dir = stored if isinstance(stored, str) and stored else None
         else:
             attempt_id = str(uuid4())
             high_water = "start"
+            overwrite_dir = overwrite_identity
 
         if resume is None:
             tables = await asyncio.to_thread(_target_tables, target, redactor=redactor)
@@ -581,9 +624,23 @@ async def restore_backup(
                     f"目标库非空（{tables} 张表）",
                     hint="确认覆盖请加 --force",
                 )
+        publish_force = force
         if resume != "files_published":
-            if target_dir.exists() and any(target_dir.iterdir()) and not force:
-                raise BackupError("precheck", "目标测试数据目录非空", hint="确认覆盖请加 --force")
+            dir_nonempty = target_dir.exists() and any(target_dir.iterdir())
+            if dir_nonempty and not publish_force:
+                authorized = (state or {}).get("overwrite_dir")
+                if (
+                    resume == "database_restored"
+                    and isinstance(authorized, str)
+                    and authorized
+                    and _dir_fingerprint(target_dir) == authorized
+                ):
+                    # 同一次 --force 尝试已获准覆盖这个原目录：继续发布并保留旧目录
+                    publish_force = True
+                else:
+                    raise BackupError(
+                        "precheck", "目标测试数据目录非空", hint="确认覆盖请加 --force"
+                    )
         mark("precheck")
 
         persist("verified")
@@ -611,7 +668,7 @@ async def restore_backup(
         if resume != "files_published":
             _maybe_fail("publish")
             _write_dir_marker(root, attempt_id=attempt_id, backup_id=backup_id)
-            replaced = await asyncio.to_thread(_publish_dir, root, target_dir, force=force)
+            replaced = await asyncio.to_thread(_publish_dir, root, target_dir, force=publish_force)
             if replaced is not None:
                 marks["replaced_dir"] = str(replaced)
         mark("publish")

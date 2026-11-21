@@ -67,7 +67,7 @@ def load_manifest(backup_dir: Path) -> dict[str, Any]:
         raise BackupError("manifest", f"缺少备份清单：{backup_dir / 'manifest.json'}")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # UnicodeDecodeError 也是 ValueError
         raise BackupError("manifest", f"备份清单无法解析：{exc}") from None
     if not isinstance(data, dict):
         raise BackupError("manifest", "备份清单结构无效")

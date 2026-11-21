@@ -31,6 +31,7 @@ from app.backup.manifest import (
     FORMAT_VERSION,
     file_meta,
     is_regular_file,
+    load_manifest,
     sha256_file,
     write_manifest,
 )
@@ -240,10 +241,10 @@ def _is_owned_completed_backup(path: Path, root: Path) -> bool:
     if not is_regular_file(manifest_path):
         return False
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(data, dict):
+        # 复用恢复侧的清单结构校验：格式版本、产物条目、SHA256 与字节数。
+        # 缺字段、非法 SHA256、非 UTF-8 或 JSON 损坏都会得到 BackupError。
+        data = load_manifest(resolved)
+    except BackupError:
         return False
     if data.get("format_version") != FORMAT_VERSION:
         return False

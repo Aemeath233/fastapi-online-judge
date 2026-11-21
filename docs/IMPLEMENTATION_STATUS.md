@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-21。P6-R 收尾补修已实现并交付，等待独立复核。P7 待开始。
+最后更新为 2026-11-21。P6-R 最后一轮补修已实现并交付，等待独立复核。P7 待开始。
 
 ## 当前进度
 
@@ -14,7 +14,7 @@
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
-| P6 运维管理 | ✅ P6-R 收尾修订完成（2026-11-21） | A7（原交付）、A7R.1–A7R.7（已逐项回填）、A4 批量重判条目 |
+| P6 运维管理 | ✅ P6-R 收尾修订完成（2026-11-21，含最后一轮补修） | A7（原交付）、A7R.1–A7R.7（已逐项回填）、A4 批量重判条目 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
 当前阶段为 **P6-R 收尾补修完成、等待独立复核**。收尾基线 `06589c9`，见 [P6-R 收尾方案与执行 Prompt](P6_REMEDIATION_FOLLOWUP.md)。A7R.7 与既有 A7R.1–A7R.6、A4 证据已按实测回填；复核通过后进入 P7。
@@ -1220,3 +1220,50 @@ P6 交付等待独立复核；通过后进入 P7 联调、压测与交付（A8�
 ### 下一步
 
 P6-R 收尾等待独立复核；通过后进入 P7 联调、压测与交付（A8）。
+
+## P6-R 最后一轮补修（2026-11-21）
+
+基线 `5b1d6a4`（父提交 `06589c9`）。针对独立复核补充的两项：`--force` 覆盖在数据库提交后中断的续跑，以及保留清理遇到坏清单时的健壮性。A7R.1–A7R.7 既有证据保留。
+
+### 修订前复现（`5b1d6a4`，隔离 PostgreSQL 17.6 + 真实备份）
+
+| 场景 | 复现输入 | 修订前结果 |
+| --- | --- | --- |
+| 覆盖续跑 | A 恢复完成后，B 以 `--force` 在 `after_database_commit` 中断（数据库已是 B、目录仍是 A） | 状态停在 `verified` 且无目录授权；普通重试 exit 1 `目标测试数据目录非空`；再带 `--force` 启动新尝试并重写数据库（标记 `attempt_id` 与 `restored_at` 均变化） |
+| 坏清单清理 | 过期目录分别使用缺 SHA256、非法 SHA256、非 UTF-8 清单 | 前两者被 `prune_backups` 删除；非 UTF-8 触发 `UnicodeDecodeError`，真实备份入口在发布新备份后异常退出 |
+
+### 已完成改动
+
+| 交付 | 位置 |
+| --- | --- |
+| 覆盖授权：`--force` 尝试把被覆盖目录的身份写入状态 `overwrite_dir`（优先目录内尝试标记，否则顶层条目形态摘要）；数据库提交后中断的普通重试，凭同一尝试的标记与目录身份继续发布，`_publish_dir` 以保留旧目录的方式改名；目录被换成无关目录时指纹不一致仍拒绝 | `backend/app/backup/restore.py` |
+| 坏清单：`load_manifest` 把 `UnicodeDecodeError` 归为解析失败（`ValueError` 分支）；清重复用 `load_manifest` 的结构校验（格式版本、产物条目、SHA256、字节数），缺/非法 SHA256 与非 UTF-8 目录跳过，保留目录归属、普通文件、产物大小与保留期检查 | `backend/app/backup/manifest.py`、`backend/app/backup/create.py` |
+| 回归 | `backend/tests/test_p6r_backup.py`（覆盖续跑、目录变化拒绝、真实入口坏清单清理）、`backend/tests_unit/test_backup_manifest.py`（非 UTF-8 解析、目录身份稳定性） |
+| 文档 | OPERATIONS §7.1/§7.2.1 补充覆盖授权与坏清单策略；A7R.7 增补两条证据 | `docs/OPERATIONS.md`、`docs/ACCEPTANCE_CHECKLIST.md` |
+
+### 实际验证
+
+环境：本机独立 PostgreSQL 17.6 + Redis 7.4（`127.0.0.1:15432/16379`），`OJ_PG_BIN` 注入客户端；WSL/Docker 仍被安全拦截，未使用 `compose.test.yml`；演练栈随后已停止，旧的 PostgreSQL 16/Redis 5 回退栈保持关闭。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端定向 | `pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → **31 passed，283.92 s**（23 + 8） |
+| 纯逻辑 | `pytest -q tests_unit` → **23 passed，1.49 s** |
+| 后端全量 | `pytest -q tests tests_unit` → **333 passed、27 skipped，531.97 s** |
+| 静态 | `ruff check .` → All checks passed；`ruff format --check .` → 107 files；`mypy app` → Success，74 source files；`bash -n` 两个备份脚本通过 |
+| 前端 | `pnpm test` → 56 passed；`type-check` 通过（本轮无前端改动） |
+
+补充实测：
+
+- 覆盖续跑：普通重试 exit 0 且输出 `resumed from stage=database_restored`；数据库标记 `attempt_id` 与 `restored_at` 保持不变，昵称为 B，旧目录以 A 的标记保留为 `.replaced-*`，逐文件哈希通过；目录换成无关目录后重试仍 exit 1。
+- 坏清单：真实 `backup.sh` 在含三类坏清单的根目录中 exit 0，输出 `pruned 1 expired backup(s)`，只删除过期完整备份，新备份正常发布。
+
+### 已知限制与待验项
+
+- 与上一轮相同：恢复需要 `CREATEDB`（校验库）与目标库 `public` CREATE（标记表）；SQL 文本恢复需预留约一份数据库文本的暂存空间；同一目标的并发恢复未串行化。
+- 覆盖授权以目录身份为凭据（目录内尝试标记或顶层条目摘要），不校验目录内容哈希；被整体替换但身份标记被一并复制的极端情况不在防护范围。
+- 未在 Linux/CI 目标机复跑；真实 go-judge 未启动，恢复后的重判只创建 `QUEUED` run，沿用 P5/A6R 证据。
+
+### 下一步
+
+P6-R 最后一轮补修等待独立复核；通过后进入 P7 联调、压测与交付（A8）。

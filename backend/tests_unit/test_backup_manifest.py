@@ -242,3 +242,34 @@ def test_state_identity_requires_attempt_and_both_artifacts():
     assert not _state_matches(_state_payload(attempt_id="not-a-uuid"), backup, target)
     assert not _state_matches(_state_payload(state_version=1), backup, target)
     assert not _state_matches(None, backup, target)
+
+
+def test_manifest_rejects_non_utf8_bytes(tmp_path):
+    """非 UTF-8 清单按解析失败处理，调用方据此跳过而不是崩溃（A7R.7/R8）。"""
+    (tmp_path / "manifest.json").write_bytes(b'{"format_version": 2, "\xff\xfe": 1}')
+    with pytest.raises(BackupError, match="无法解析"):
+        load_manifest(tmp_path)
+
+
+def test_dir_fingerprint_stable_and_uses_attempt_marker(tmp_path):
+    """目录身份对未变化目录稳定，内容变化即不同；尝试标记优先（覆盖授权）。"""
+    from app.backup.restore import DIR_MARKER, STATE_VERSION, _dir_fingerprint
+
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "content").mkdir()
+    (root / "content" / "a.in").write_bytes(b"1 2\n")
+    first = _dir_fingerprint(root)
+    assert first == _dir_fingerprint(root)
+    assert first.startswith("tree:")
+
+    (root / "extra.txt").write_text("x", encoding="utf-8")
+    assert _dir_fingerprint(root) != first
+
+    marker = {
+        "state_version": STATE_VERSION,
+        "attempt_id": "11111111-2222-3333-4444-555555555555",
+        "backup": {"db.dump": "a" * 64, "testdata.tar.gz": "b" * 64},
+    }
+    (root / DIR_MARKER).write_text(json.dumps(marker), encoding="utf-8")
+    assert _dir_fingerprint(root) == "attempt:11111111-2222-3333-4444-555555555555"

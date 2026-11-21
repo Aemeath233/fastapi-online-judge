@@ -1231,3 +1231,123 @@ async def test_prune_skips_linked_expired_backup(admin, users, tmp_path):
     os.utime(current, (expired_at, expired_at))
     assert prune_backups(root, 7, keep=current) == 0
     assert link.exists()
+
+
+async def test_restore_forced_overwrite_resumes_after_database_commit(
+    admin, users, tmp_path, target_database
+):
+    """--force 覆盖在提交后中断：普通重试凭本次尝试的目录授权继续发布（R6/R7）。"""
+    backup_a, backup_b, counts, facts = await _backup_pair(admin, users, tmp_path)
+    _, url = await target_database("overwrite")
+    target_dir = (tmp_path / "target-overwrite" / "testdata").resolve()
+
+    first = await _restore(backup_a, url, target_dir)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert await _nickname(url, "alice") == "A 昵称"
+    marker_a = await _marker_row(url)
+    dir_marker_a = json.loads((target_dir / DIR_MARKER).read_text(encoding="utf-8"))
+    assert marker_a is not None
+
+    failed = await _restore(
+        backup_b, url, target_dir, "--force", OJ_BACKUP_FAULT_STAGE="after_database_commit"
+    )
+    assert failed.returncode != 0
+    assert "stage=after_database_commit" in failed.stderr
+    state = _state_of(target_dir)
+    assert state["stage"] == "verified"
+    assert state["overwrite_dir"] == f"attempt:{dir_marker_a['attempt_id']}"
+    assert await _nickname(url, "alice") == "B 昵称"
+    marker_b = await _marker_row(url)
+    assert marker_b is not None and marker_b["attempt_id"] != (marker_a or {}).get("attempt_id")
+    # 数据库已是 B，目录仍是 A 的发布目录
+    assert (
+        json.loads((target_dir / DIR_MARKER).read_text(encoding="utf-8"))["attempt_id"]
+        == (dir_marker_a["attempt_id"])
+    )
+
+    resumed = await _restore(backup_b, url, target_dir)
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert "resumed from stage=database_restored" in resumed.stdout
+    # 数据库未被重写：标记 attempt 与 restored_at 都不变
+    assert await _marker_row(url) == marker_b
+    assert await _nickname(url, "alice") == "B 昵称"
+    # 新目录属于 B，旧目录按约定保留且仍是 A 的标记
+    new_marker = json.loads((target_dir / DIR_MARKER).read_text(encoding="utf-8"))
+    assert new_marker["attempt_id"] == marker_b["attempt_id"]
+    replaced = [p for p in target_dir.parent.iterdir() if ".replaced-" in p.name]
+    assert len(replaced) == 1
+    old_marker = json.loads((replaced[0] / DIR_MARKER).read_text(encoding="utf-8"))
+    assert old_marker["attempt_id"] == dir_marker_a["attempt_id"]
+    await _assert_restored(url, target_dir, counts, facts)
+
+
+async def test_restore_forced_overwrite_resume_rejects_changed_directory(
+    admin, users, tmp_path, target_database
+):
+    """覆盖授权只对原目录有效：目录被换成无关目录后仍拒绝普通重试（R6）。"""
+    backup_a, backup_b, _, _ = await _backup_pair(admin, users, tmp_path)
+    _, url = await target_database("overwrite-x")
+    target_dir = (tmp_path / "target-overwrite-x" / "testdata").resolve()
+
+    first = await _restore(backup_a, url, target_dir)
+    assert first.returncode == 0, first.stdout + first.stderr
+    failed = await _restore(
+        backup_b, url, target_dir, "--force", OJ_BACKUP_FAULT_STAGE="after_database_commit"
+    )
+    assert failed.returncode != 0
+    marker_b = await _marker_row(url)
+
+    # 模拟把发布目录换成一个无关目录
+    old_dir = target_dir.parent / "moved-away"
+    os.replace(target_dir, old_dir)
+    target_dir.mkdir()
+    (target_dir / "unrelated.txt").write_text("foreign", encoding="utf-8")
+
+    refused = await _restore(backup_b, url, target_dir)
+    assert refused.returncode != 0
+    assert "目标测试数据目录非空" in refused.stderr
+    # 无关目录未被覆盖，数据库标记未变
+    assert (target_dir / "unrelated.txt").read_text(encoding="utf-8") == "foreign"
+    assert await _marker_row(url) == marker_b
+
+
+async def test_backup_entry_skips_bad_manifests_when_pruning(admin, users, tmp_path):
+    """坏清单（缺/非法 SHA256、非 UTF-8）不影响新备份发布与保留清理（R8）。"""
+    old, _, _ = await _prepared_backup(admin, users, tmp_path)
+    root = old.parent
+    os.utime(old, (time.time() - 10 * 86400,) * 2)
+    manifest = json.loads((old / "manifest.json").read_text(encoding="utf-8"))
+
+    missing = root / "20251202T000000Z"
+    shutil.copytree(old, missing)
+    missing_manifest = json.loads(json.dumps(manifest))
+    for entry in missing_manifest["files"].values():
+        entry.pop("sha256", None)
+    (missing / "manifest.json").write_text(
+        json.dumps(missing_manifest, ensure_ascii=False), encoding="utf-8"
+    )
+
+    invalid = root / "20251203T000000Z"
+    shutil.copytree(old, invalid)
+    invalid_manifest = json.loads(json.dumps(manifest))
+    for entry in invalid_manifest["files"].values():
+        entry["sha256"] = "zz"
+    (invalid / "manifest.json").write_text(
+        json.dumps(invalid_manifest, ensure_ascii=False), encoding="utf-8"
+    )
+
+    non_utf8 = root / "20251204T000000Z"
+    shutil.copytree(old, non_utf8)
+    (non_utf8 / "manifest.json").write_bytes(b'{"format_version": 2, "\xff\xfe": 1}')
+
+    expired = time.time() - 10 * 86400
+    for path in (missing, invalid, non_utf8):
+        os.utime(path, (expired, expired))
+
+    created = await create_backup(root, "20260201T000000Z", BACKUP_RETENTION_DAYS="1")
+    assert created.returncode == 0, created.stdout + created.stderr
+    assert "pruned 1 expired backup(s)" in created.stdout
+    assert (root / "20260201T000000Z" / "manifest.json").is_file()
+    assert not old.exists()
+    for path in (missing, invalid, non_utf8):
+        assert path.exists(), path
