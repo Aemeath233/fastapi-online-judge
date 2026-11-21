@@ -5,6 +5,172 @@
 - 报告范围：A8.1 最终闭环、A8.2 压测方法、A8.3 交付模板
 - 结论：**本地同源闭环、权限边界、备份恢复与队列恢复已实测通过；真实 go-judge 沙箱与 Nginx 容器运行环境本轮不可用，属于上线阻断待验项。**
 
+> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。两套结果按环境分别保留。
+
+## 11. P7-R 目标环境复验（2026-11-21）
+
+### 11.1 环境、镜像与启动
+
+| 项目 | 实测值 |
+| --- | --- |
+| 运行环境 | WSL2 Ubuntu 24.04.1；内核 `6.18.58.1-microsoft-standard-WSL2`；cgroup v2（`cpuset cpu io memory hugetlb pids rdma`）；16 vCPU / 1.9 GiB 内存（`.wslconfig memory=2GB`） |
+| Docker / Compose | Docker Engine 29.9.3（overlayfs，cgroup=systemd）；Compose v5.7.0 |
+| Compose 项目 | `fastapi-oj`，空命名卷 `pgdata`/`redisdata`/`testdata`/`backups`；入口 `0.0.0.0:8080` |
+| PostgreSQL | 17.11（`postgres:17`，镜像 `748a18a54d38`） |
+| Redis | 7.4.12（`redis:7`，镜像 `2e3eb11462c4`） |
+| go-judge | v1.14.0（Go 1.27.3；`fastapi-oj-judge:1.14.0`，镜像 `b74dbb187e25`；privileged + host cgroup） |
+| 后端镜像 | `fastapi-oj-backend:p7r`，镜像 ID `4e4da4742fa2`；Python 3.12.16；锁文件 `backend/uv.lock` |
+| 前端镜像 | `fastapi-oj-frontend:p7r`，镜像 ID `11aa45b1ca31`；Node 22-alpine + pnpm 10.34.7 构建，Nginx 1.27-alpine |
+| 数据规模 | 127 用户（含 120 个压测账号）、1,003 题、10,627 条提交；1 场比赛、2 个测试集 / 3 个测试点 |
+
+README 的实际命令：
+
+```bash
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod config --quiet   # 通过
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod up -d --build    # 空卷首次启动
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod ps               # migrate Exited(0)，backend healthy，worker/nginx/dispatcher Up
+```
+
+`migrate` 日志依次执行 `0001_initial_accounts` → `0005_ops` 后以 0 退出；backend 通过 `/api/v1/health/ready` 后 Dispatcher/Worker/Nginx 才启动。同源入口的 `/api/v1/problems` 在迁移完成后返回 200。
+
+### 11.2 R1 同源入口 SPA 路由
+
+- 生产镜像 `docker run --rm fastapi-oj-frontend:p7r nginx -t` → `syntax is ok` / `test is successful`。
+- `tests_unit/test_deploy_entrypoints.py` 5 项通过：Nginx 回退前缀与 `frontend/src/router/index.ts` 逐项一致（problems、submissions、rankings、contests、profile、users、admin、login、register、settings），保留 `/api/` 反代、静态 404 和私有测试数据不可达约束。
+- 真实 Nginx 路由矩阵（同源 `http://localhost:8080`）：
+
+| 路径 | 结果 |
+| --- | --- |
+| `/`、`/problems`、`/problems/a-plus-b`、`/submissions`、`/submissions/1`、`/rankings`、`/contests`、`/contests/1`、`/contests/1/problems/A`、`/contests/1/standings`、`/contests/1/submissions`、`/contests/1/submissions/1`、`/profile`、`/users/r3b1`、`/admin/ops`、`/admin/problems`、`/login`、`/register`、`/settings` | 全部 200 |
+| `/api/v1/health/ready`、`/api/v1/health/live`、`/api/v1/problems` | 200 |
+| `/api/v1/nope`、`/unknown`、`/data/testdata/manifest.json`、`/testdata/manifest.json`、`/assets/nope.js` | 404 |
+| 已发布静态资源 `/assets/index-CahyE4jm.js`、`/assets/index-C8UnkIYm.css` 等 | 200 |
+| 穿越探测 `/assets/../index.html`、`/%2e%2e/`、`/..%2fbackend/.env`、`/users/..%2fadmin/ops` | 404（后两者为 P7-R 新增 `%2f` 分隔符拦截） |
+
+- 浏览器（Playwright + Chromium）直接打开并刷新：提交列表、提交详情、练习榜、个人页、公开用户页、比赛列表、比赛详情、比赛榜；页面标记与真实 API 数据均正常。比赛提交详情通过提交跳转与路由矩阵核对。
+- 私有题 `/problems/p7r-private` 匿名访问显示“题目不存在或未发布”，无测试数据公开路由。
+
+### 11.3 R2 迁移完成后放行入口
+
+| 场景 | 结果 |
+| --- | --- |
+| 空卷从零启动 | `migrate` 执行 5 个迁移并退出 0；backend healthy 后 Dispatcher/Worker/Nginx 启动；同源 `/api/v1/problems` 200 |
+| 迁移失败阻断 | 覆盖 `migrate.DATABASE_URL=...@127.0.0.1:1/oj_prod`：`migrate` Exited(1)；Compose 明确输出 backend/worker/dispatcher/nginx `not started: condition "service_completed_successfully" ... not met`；PostgreSQL/Redis 健康但业务入口未启动 |
+| 修复后重试 | 同一项目去掉故障覆盖执行 `up -d`：migrate 重新创建并退出 0，backend healthy，worker/nginx/dispatcher 启动 |
+| 旧库升级 | 隔离库 `oj_upgrade` 先升至 `0004_contests`，写入 1 用户 / 1 题 / 1 版本 / 1 提交 / 1 个 QUEUED run / 1 个 outbox；执行 `alembic upgrade head` 应用 `0005_ops`，计数仍为 1/1/1/1/1，run 仍为 QUEUED，新表 `rejudge_batches`、`rejudge_batch_items` 存在 |
+| 应用重启保留数据 | `docker compose down`（保留卷）后 `up -d`：migrate 为 no-op，数据与账号保留，`/api/v1/problems` 200 |
+
+README 已补齐从零启动、升级、管理员初始化、迁移失败重试与迁移日志查看步骤。
+
+### 11.4 R3 受信代理与 IP 限流
+
+两个独立来源为 Compose 默认网络上的固定地址 `172.28.0.20`（A）与 `172.28.0.21`（B），请求经真实 Nginx；API 的 `FORWARDED_ALLOW_IPS=172.28.0.10` 只信任固定地址的 Nginx，Nginx 用 `$remote_addr` 重建 `X-Forwarded-For`。
+
+| 检查 | 结果 |
+| --- | --- |
+| 注册 IP 配额（A） | 前 5 次 201；第 6 次 429，`Retry-After: 3419` |
+| 注册 IP 配额（B） | 第 1 次 201，登录 200（与 A 独立） |
+| 登录 IP 配额（A） | 10 次失败登录均 401；第 11 次 429，`Retry-After: 60` |
+| 自带转发头 | A 每次携带不同的 `X-Forwarded-For: 203.0.113.1..11` 与 `198.51.100.77`，仍按同一来源计数并触发 429 |
+| 开发直连 | `forwarded_allow_ips` 默认空串；`tests/test_p1_remediation.py::test_forwarded_headers_ignored_unless_proxy_trusted` 通过 |
+| 外层 TLS | 本轮入口为 HTTP，未实测 `Secure` Cookie；README 已记录外层 TLS 时的真实代理链与信任范围 |
+
+### 11.5 R4 生产凭据与构建上下文
+
+- `git check-ignore -v --no-index deploy/.env.prod` → `.gitignore:19:deploy/.env.prod`；`deploy/.env.prod.example` 可追踪。仓库只提交样例，验收使用占位凭据。
+- 根 `.dockerignore` 排除 `.git`、`**/.env`、`deploy/.env.prod*`、`**/node_modules`、`**/.venv`、`**/__pycache__`、`**/dist`、`backend/data`、`**/backups`、`**/*.log`、`backend/tests`、`backend/tests_unit`、`docs` 等。
+- 工作区已存在 `frontend/node_modules` 与本机缓存时构建：BuildKit 实际传输上下文后端 **615.50 kB**、前端 **516.60 kB**；镜像内执行 `uv sync --frozen --no-dev` / `pnpm install --frozen-lockfile`，最终前端镜像只含 Nginx 与 `dist`，不含宿主 `node_modules`。
+- 构建暴露并修复两处生产缺陷：`kombu 5.7.0` 的 Redis transport 导入 `packaging.version` 但未在基础依赖声明，`--no-dev` 镜像导致 Worker 启动 `ModuleNotFoundError`；生产镜像缺少 `pg_dump/pg_restore/psql`，容器内备份不可用。已分别加入 `packaging==26.3` 与 `postgresql-client`，重建后 Worker 正常启动、备份恢复可用。
+- `docker compose config --quiet` 通过；报告只保留镜像 ID、版本与非敏感配置。
+
+### 11.6 目标环境浏览器闭环与真实判题
+
+Playwright + Chromium 经真实 Nginx（`http://localhost:8080`）：
+
+| 角色 | 操作与结果 |
+| --- | --- |
+| 普通用户 `r3b1` | 登录成功；Cookie `oj_session` 为 `HttpOnly; SameSite=Lax; Path=/; Secure=false`（HTTP）；无 CSRF 写请求返回 403 `CSRF_TOKEN_MISSING`；普通用户 `/api/v1/admin/overview` 返回 404 并跳离 `/admin/ops` |
+| 普通用户练习 | 打开 `/problems/a-plus-b` 提交默认 C++ A+B → 提交 #1；详情轮询到“通过”（AC） |
+| 比赛 | `/contests/1` 报名成功；打开题 A 提交 → 比赛提交 #2 AC；`/contests/1/standings` 刷新后显示 `r3b1` |
+| 管理员 | 登录后新建公开题 `p7r-target-build`（题目 #3），填写题面，上传含 `manifest.json + tests/001.in|out` 的 ZIP（校验通过并自动绑定），保存草稿并发布；`/admin/ops` 对提交 #1 提批重判，generation 2、AC，详情页显示“通过” |
+| 权限 | 私有题匿名 404；管理接口对普通用户 404；无 CSRF 403；r3b1 本人源码 200、他人提交源码 404；比赛提交详情按本人/比赛权限访问 |
+
+真实判题测试（目标栈的 `fastapi-oj-judge:1.14.0` 容器 + 测试 PostgreSQL/Redis）：
+
+```text
+OJ_REAL_JUDGE=1 pytest -q tests/test_judge_real.py
+→ 25 passed in 36.49s
+OJ_REAL_JUDGE=1 pytest -q tests/test_p5_worker.py
+→ 2 passed in 5.53s
+```
+
+### 11.7 A8 压测复验
+
+**受理与业务写入**（默认限额，Worker 暂停）：
+
+- 120 个账号 × 5 次，间隔 6 秒，起始错开 0.05 秒：600 次请求在 **29.99 s** 内完成，**600 × 202**，实际 **20.01 次/秒**，0 × 429、0 × 5xx。
+- 每次使用独立 `Idempotency-Key`；受理前后数据库：submissions `10002 → 10602`（+600）、judge_runs `10003 → 10603`（+600）、outbox_events `3 → 603`（+600）；600 个 run 为 `QUEUED`，Celery 队列长度 600。
+- 恢复 Worker 后 600 条全部 `FINISHED/AC`，总耗时 **145 s**（含 Worker 启动/迁移 no-op）。队列等待：avg `109.178 s`、p50 `110.549 s`、p95 `157.156 s`、max `162.793 s`；执行耗时：avg `0.434 s`、p50 `0.456 s`、p95 `0.523 s`、max `0.670 s`。
+- 较重程序（20 个 volatile 累加 3e8 的 C++ 提交）：20 × 202，全部 AC；排队 avg `3.140 s` / max `5.998 s`；执行 avg `0.611 s` / p95 `0.649 s` / max `0.664 s`。
+- 超载限流：同一账号连续提交，首个 202，其后 9 次 429，`Retry-After: 2`；2.1 s 后恢复 202。
+
+**读取与连接池**（认证混合读取，30 s）：
+
+| 阶段 | 请求数 | 状态 | p50 | p95 | p99 | 吞吐 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 并发（判题空闲） | 5,190 | 全部 200 | 270.5 ms | 540.4 ms | 943.1 ms | 173.0 req/s |
+| 100 并发（判题空闲） | 4,991 | 全部 200 | 551.8 ms | 1,443.6 ms | 3,070.1 ms | 166.4 req/s |
+| 50 并发（600 条持续判题期间） | 4,777 | 全部 200 | 318.0 ms | **483.8 ms** | 616.6 ms | 159.2 req/s |
+| 200 并发过载 10 s | 1,003 | 全部 200 | 1,350.3 ms | 6,468.7 ms | 8,342.2 ms | 100.3 req/s |
+| 过载后 50 并发第 1 个 10 s | 1,082 | 全部 200 | 540.8 ms | 675.1 ms | 734.8 ms | 108.2 req/s |
+| 过载后 50 并发第 2 个 10 s | 1,038 | 全部 200 | 550.1 ms | 676.1 ms | 721.0 ms | 103.8 req/s |
+
+- 生产实际传入 `DB_POOL_SIZE=10`、`DB_MAX_OVERFLOW=10`、`DB_POOL_TIMEOUT_SECONDS=10`（单 API 进程）；采样 PostgreSQL 总连接峰值 12、Lock 等待 0。
+- 100 并发 p95 `1,443.6 ms` 未达 `500 ms` 建议目标；50 并发与持续判题期间 50 并发达标。单 API 进程约 160–173 req/s 封顶，容量限制如实记录。
+
+**缓存与榜单**：
+
+| 操作 | 结果 |
+| --- | --- |
+| `FLUSHDB` 后练习榜冷读 | 200，20.7 ms |
+| 同一榜单热读 | 200，5.2 ms |
+| `rebuild-rankings` | 126 entries，1.65 s |
+| `rebuild-contest-standings 1` | 1 entry，1.34 s |
+
+**Worker / broker 恢复**：
+
+- 停止 Worker 提交 3 条并清空 broker DB1/DB2；重启 Worker 后 Dispatcher 在 **69 s** 内重投并全部 `FINISHED/AC`（attempt_count=1）。
+- Worker 在 Python `sleep(2)` 任务 `RUNNING` 时以 1 s 超时强停；Dispatcher 在租约到期后回队，新 Worker attempt=2，**76 s** 后 `FINISHED/AC`。
+- 真实沙箱故障注入、编译/运行边界与跨进程恢复由 `tests/test_judge_real.py` 25 项覆盖并通过。
+
+### 11.8 备份、恢复与历史重判（目标栈）
+
+| 步骤 | 结果 |
+| --- | --- |
+| 备份 | backend 容器内 `python -m app.backup create --backup-root /data/backups`：0.25 s，`db.dump` 739 KB，`testdata.tar.gz` 840 B，2 测试集 / 3 测试点 / 6 文件校验通过 |
+| 恢复 | 新库 `oj_restored` + `/data/restored-testdata`：0.71 s，users=127、problems=1003、submissions=10627、contests=1、suites=2、cases=3、verified_files=6 |
+| 榜单重建 | 恢复目标上 `rebuild-rankings` 126 entries、`rebuild-contest-standings 1` 1 entry |
+| 历史重判 | 对恢复库提交 #1 创建 generation 3（run 10629，QUEUED，版本一致）；同一恢复库上临时 Dispatcher + Worker 经真实 go-judge 执行，最终 `FINISHED/AC`，attempt=1 |
+
+### 11.9 回归门禁
+
+| 检查 | 结果 |
+| --- | --- |
+| 真实判题 | `tests/test_judge_real.py` 25 passed；`tests/test_p5_worker.py` 2 passed |
+| 新入口回归 | `tests_unit/test_deploy_entrypoints.py` 5 passed |
+| 后端全量 | WSL2 Linux venv：`pytest -q tests tests_unit` → **326 passed、51 skipped，81.86 s**；skip 为 27 项真实沙箱（未设 `OJ_REAL_JUDGE`）与 24 项需 PostgreSQL 客户端工具的备份脚本用例（备份/恢复已在目标容器实测） |
+| 静态 | `ruff check .` All checks passed；`ruff format --check .` 108 files；`mypy app` 74 source files 通过；`uv lock --check` 通过 |
+| 前端 | `pnpm test` 56 passed；`pnpm type-check` 通过；`pnpm build` 通过（Monaco 2.29 MB chunk 告警仍在） |
+
+### 11.10 已知限制与待独立验收
+
+- 目标环境为 WSL2 单机（1.9 GiB 内存），不是独立物理 Linux 机；WSL 服务在压力下偶发 `WSAETIMEDOUT`，已用保活进程维持，但采样/命令仍可能超时。
+- 100 并发读取 p95 `1,443.6 ms` 超过 `500 ms` 建议目标；单 API 进程容量约 160–173 req/s。未验证 Linux 多 worker / 更高规格。
+- 入口为 HTTP，未实测 HTTPS `Secure` Cookie；外层 TLS 代理链与 `set_real_ip_from` 仅文档化。
+- 镜像标识为本地构建 ID（`4e4da4742fa2`、`11aa45b1ca31`、`b74dbb187e25`），不是镜像仓库 digest。
+- 压测客户端与数据准备在容器内执行；两个“独立来源”是 Compose 私有网络上的固定地址，不是公网独立客户端。
+- 恢复与重判的 one-off Dispatcher/Worker 在 backend 容器内运行，验证后已停止；生产 Compose 的常驻 Worker 仍指向 `oj_prod`。
+
 ## 1. 环境与版本
 
 | 项目 | 实测值 | 备注 |

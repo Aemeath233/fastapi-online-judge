@@ -2,12 +2,14 @@
 FROM node:22-alpine AS build
 
 WORKDIR /src
-RUN corepack enable
+# 固定 pnpm 版本；构建依赖全部来自镜像内按锁文件安装，不使用宿主 node_modules
+RUN npm install -g pnpm@10.34.7
 
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
-COPY frontend/ ./
+COPY frontend/tsconfig.json frontend/vite.config.ts frontend/vitest.config.ts frontend/index.html ./
+COPY frontend/src ./src
 RUN pnpm build
 
 FROM nginx:1.27-alpine

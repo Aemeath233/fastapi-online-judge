@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     session_ttl_days: int = 7
     pre_session_ttl_hours: int = 24
 
+    # 受信代理（P7-R）：逗号分隔的代理地址；空表示忽略 X-Forwarded-For（开发直连）
+    forwarded_allow_ips: str = ""
+
     # Origin 允许集合（同源站点地址，逗号分隔）
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://localhost:8000,http://127.0.0.1:8000"
 

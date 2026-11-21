@@ -571,33 +571,46 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 
 **P7 实测（2026-11-21，代码基线 `b88e50e`）**：完整记录见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md)。环境为 Windows 10 + 本机独立 PostgreSQL 17.6 / Redis 7.4；WSL2/Docker 被安全策略拦截，go-judge 与 Nginx 未运行。
 
+**P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：WSL2 Ubuntu 24.04 + Docker Engine 29.9.3 / Compose v5.7.0，PostgreSQL 17.11、Redis 7.4.12、go-judge v1.14.0，生产镜像 `fastapi-oj-backend:p7r` / `fastapi-oj-frontend:p7r`。R1–R4、真实判题、浏览器闭环、备份恢复与压测结果见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §11；历史 Windows/Vite 结果按环境保留。
+
 ### A8.1 最终闭环
 
-- [x] 从干净仓库和空数据库按部署文档启动全部必要服务。空库 `oj_p7` 执行 5 个迁移、`seed-demo`、创建管理员与用户，`python -m app` 启动后 `live/ready` 均为 200；`README.md` 已补充开发与生产启动步骤。Docker/Nginx 容器路径因环境阻断未验，见下方阻断项。
-- [x] 真实域名或本地同源入口下完成账号、刷题、比赛和管理操作。生产构建经 `vite preview` 同源入口（`/api` 代理）完成：alice 登录、报名、比赛题 Monaco 提交（提交 #1）、提交详情排队态、比赛榜；admin 登录、批量重判（accepted，generation 3）、新建题目、上传数据包、发布并在公开题库可见。Nginx 运行未验。
+- [x] 从干净仓库和空数据库按部署文档启动全部必要服务。**目标栈实测（A8.4）**：WSL2 Linux Docker 空卷执行 `docker compose config --quiet`、`up -d --build`，`migrate` 完成 5 个迁移后退出 0，backend healthy，Dispatcher/Worker/Nginx 随后启动；同源 `/api/v1/problems` 200。Windows 本地历史记录保留：空库 `oj_p7` 执行 5 个迁移、`seed-demo`、创建管理员与用户，`python -m app` 启动后 `live/ready` 均为 200。
+- [x] 真实域名或本地同源入口下完成账号、刷题、比赛和管理操作。**目标栈（A8.4）**：真实 Nginx + Chromium 完成 r3b1 登录、练习 AC（#1）、比赛报名与提交 AC（#2）、详情与比赛榜；admin 登录、建题/上传/发布、`/admin/ops` 重判 generation 2 AC。历史 Windows 记录：生产构建经 `vite preview` 同源入口完成 alice 报名/比赛提交/榜单、admin 重判/建题/上传/发布。
 - [x] 数据库升级和应用重启保留已有数据与任务恢复能力。已有数据上 `alembic upgrade head` 为 no-op；API 多次重启后计数与业务行不变；停止 Worker 后提交 3 条（QUEUED），清空 broker 后重启 Worker，24.77 s 内全部 `FINISHED`（无沙箱环境为 `SE`，3 次尝试）。
-- [x] 后端检查、数据库集成测试、前端类型检查、构建和浏览器 E2E 通过。`pytest -q tests tests_unit` → **345 passed、27 skipped，596.81 s**；Ruff/格式（107 文件）/mypy（74 源文件）/`uv lock --check` 通过；`pnpm test` 56 passed、`pnpm type-check` 通过、`pnpm build` 成功；Playwright + Chrome E2E 步骤见交付报告 §3。
-- [ ] 真实沙箱测试与故障注入报告包含实际版本和命令。**阻断**：`127.0.0.1:5050` 不可达，`OJ_REAL_JUDGE=1 pytest -q tests/test_judge_real.py -x` 在文件列表阶段报 `JudgeUnavailable: All connection attempts failed`；常规全量中 27 项真实沙箱用例 skip。Worker 重启、队列积压、缓存清空、备份恢复等故障注入已实测，见交付报告 §5/§7。
-- [x] 已知限制、待验收项与上线阻断问题清楚记录。见 `DELIVERY_REPORT.md` §8：真实沙箱、Nginx 容器、生产镜像 digest、100 并发 p95、超载突发与判题吞吐均列为待验/阻断。
+- [x] 后端检查、数据库集成测试、前端类型检查、构建和浏览器 E2E 通过。**P7-R 目标栈**：WSL2 Linux venv `pytest -q tests tests_unit` → **326 passed、51 skipped，81.86 s**（skip：27 真实沙箱 + 24 需 PostgreSQL 客户端的备份脚本用例；真实沙箱另跑 25 passed、Worker 2 passed；备份/恢复在目标容器实测）。Ruff/格式（108 文件）/mypy（74 源文件）/`uv lock --check` 通过；`pnpm test` 56 passed、`pnpm type-check`、`pnpm build` 通过；Nginx + Chromium E2E 见交付报告 §11.6。历史 Windows：345 passed、27 skipped，596.81 s。
+- [x] 真实沙箱测试与故障注入报告包含实际版本和命令。**目标栈实测**：go-judge v1.14.0（Go 1.27.3，`fastapi-oj-judge:1.14.0`，镜像 `b74dbb187e25`）；`OJ_REAL_JUDGE=1 pytest -q tests/test_judge_real.py` → 25 passed（36.49 s），`tests/test_p5_worker.py` → 2 passed（5.53 s）。Worker 强停后 76 s attempt=2 AC；broker 清空后 69 s 全部 AC；600 条积压 145 s 全部 AC。详见交付报告 §11。
+- [x] 已知限制、待验收项与上线阻断问题清楚记录。P7-R 已在目标栈消除真实沙箱、Nginx、生产镜像构建、超载突发与真实判题吞吐阻断；剩余限制为 100 并发 p95、HTTPS `Secure` Cookie、多 worker 容量与仓库镜像 digest，见 `DELIVERY_REPORT.md` §11.10。历史 Windows 阻断记录保留在 §8。
 
 ### A8.2 压测方法
 
-将 API 与评测容量分别测量，报告测试机器、服务分布、执行槽、数据量和题目资源限制。本轮数据规模：100 用户、1,003 题、10,004 条提交、1 场比赛；API 单进程，Worker 并发 1，go-judge 未运行。
+将 API 与评测容量分别测量，报告测试机器、服务分布、执行槽、数据量和题目资源限制。P7-R 目标栈：WSL2 Ubuntu 24.04 / 16 vCPU / 1.9 GiB，PostgreSQL 17.11 + Redis 7.4.12 + go-judge v1.14.0，API 单进程，Worker 并发 2，go-judge parallelism 2；127 用户、1,003 题、10,627 条提交、1 场比赛。历史 P7 数据规模：100 用户、1,003 题、10,004 条提交、1 场比赛；API 单进程，Worker 并发 1，go-judge 未运行。
 
 - [x] 生成至少 1,000 道题目元数据、10,000 条提交记录和百名用户用于查询测试。1,000 道压测题（3 难度循环）、10,000 条提交（70% AC / 20% WA / 10% TLE，绑定版本与语言）、100 名用户，均写入真实 PostgreSQL。
 - [x] 100 个虚拟用户浏览题库、个人页和比赛榜，混合进行认证读取。100 个会话（账号轮换）30 s 发出 5,859 次请求，全部 200；p50 412.2 ms、p95 929.6 ms、p99 1,322.2 ms，约 195 req/s。同一负载下 50 并发 p95 377.6 ms 达标；100 并发未达 500 ms 目标，作为容量约束记录。
-- [x] 以 20 次提交/秒持续 30 秒测试受理与排队，用户分布满足限流约束。600 次提交全部 202（0 个 429/5xx），实际 20.0 次/秒；p50 18.3 ms、p95 21.2 ms、p99 26.7 ms。压测账号按 20 个用户分摊，低于默认单用户 30 次/分钟与 2 s 间隔；压测环境显式放宽了 pending 上限。
-- [ ] 使用真实轻量题和较重题分别测量判题吞吐与排队延迟。**阻断**：go-judge 未运行，无判题吞吐/排队数据；3 条恢复任务均以 `JUDGE_UNAVAILABLE` 重试 3 次后 `SE`，不作为真实判题指标。
-- [ ] 在持续判题时查询排行榜，观察 API 延迟、连接池与锁等待。**未执行**：无持续判题；读取压测包含比赛榜接口（全部 200），但不构成判题期间观测。
+- [x] 以 20 次提交/秒持续 30 秒测试受理与排队，用户分布满足实际限流约束。**目标栈实测（默认限额，Worker 暂停）**：120 个账号 × 5 次、每账号间隔 6 s、起始错开 0.05 s；29.99 s 内 600 × 202，实际 20.01 次/秒，0 × 429、0 × 5xx；每次独立幂等键。数据库新增 submission/初代 run/outbox 各 600，600 个 QUEUED，Celery 队列 600。恢复 Worker 后 145 s 全部 FINISHED/AC；排队 p50 110.5 s / p95 157.2 s，执行 p50 0.456 s / p95 0.523 s。详见交付报告 §11.7。
+- [x] 使用真实轻量题和较重题分别测量判题吞吐与排队延迟。**目标栈实测**：轻量 A+B 600 条全部 AC，吞吐约 4.1 条/s，排队 p50 110.5 s / p95 157.2 s，执行 p50 0.456 s / p95 0.523 s；较重程序 20 条全部 AC，排队 avg 3.14 s / max 6.0 s，执行 avg 0.611 s / p95 0.649 s；SE 0。详见交付报告 §11.7。
+- [x] 在持续判题时查询排行榜，观察 API 延迟、连接池与锁等待。**目标栈实测**：600 条真实判题进行中同时 50 并发混合读取（含练习榜与比赛榜）30 s，4,777 请求全部 200，p50 318.0 ms、p95 **483.8 ms**、p99 616.6 ms、159.2 req/s；PostgreSQL 连接峰值 12、Lock 等待 0。详见交付报告 §11.7。
 - [x] 测试缓存失效后的排行榜重建开销。清空 Redis DB0 后练习榜冷读 38.7 ms、缓存命中 3.3 ms；`rebuild-rankings` 99 条 1.71 s，`rebuild-contest-standings 1` 1 条 1.62 s。
-- [ ] 测试超载时的限流和积压恢复，记录恢复到正常延迟的时间。**部分**：Worker 停止后的 3 条积压 24.77 s 恢复完成；未执行超载突发 429 与恢复曲线，限流规则沿用既有 API 回归。
+- [x] 测试超载时的限流和积压恢复，记录恢复到正常延迟的时间。**目标栈实测**：同账号连续提交首个 202、其后 9 × 429（`Retry-After: 2`），2.1 s 后恢复 202；200 并发读取 10 s（p95 6,468.7 ms，全部 200）后，50 并发两个 10 s 窗口 p95 分别为 675.1 ms、676.1 ms；Worker/broker 恢复见 A8.4 与交付报告 §11.7。
 - [x] 首轮压测暴露并修复连接池耗尽（默认 5+10，100 并发 30 s 超时、1 个 500）与提交列表 N+1（20 行约 74 ms → 29 ms）；连接池改为 `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`/`DB_POOL_TIMEOUT_SECONDS` 可配置。
 
 建议目标为普通读取与提交受理 p95 小于 500 ms、受理请求中的非预期 5xx 小于 1%，判题完成时间按排队与执行分别报告。本轮提交受理 p95 21.2 ms、5xx 0%；读取 50 并发 p95 377.6 ms 达标，100 并发 929.6 ms 未达标。队列允许受控积压，全部已受理任务最终可追踪并得到结果；真实判题无法在此环境验证。
 
 ### A8.3 交付报告模板
 
-`docs/DELIVERY_REPORT.md` 已按下列模板记录：验收日期、源码提交号、依赖版本与锁文件、Linux/cgroup/go-judge/编译器版本（含未运行说明）、镜像 digest（未构建）、硬件与服务拓扑、数据规模、执行槽、命令与结果、API p50/p95/p99、受理成功率、判题吞吐（未测得）、SE 与重试、故障注入、备份恢复、通过项、待验项与阻断项。
+`docs/DELIVERY_REPORT.md` 已按下列模板记录：验收日期、源码提交号、依赖版本与锁文件、Linux/cgroup/go-judge/编译器版本、镜像 ID、硬件与服务拓扑、数据规模、执行槽、命令与结果、API p50/p95/p99、受理成功率、判题吞吐与排队/执行耗时、SE 与重试、故障注入、备份恢复、通过项、待验项与阻断项。P7 历史的“镜像未构建/判题未测得”记录保留在 §1–§10；P7-R 目标栈结果见 §11。
+
+### A8.4 P7-R 生产入口与目标环境复验
+
+代码基线为 `1f43f55`，见 [P7-R 方案及 Prompt](P7_REMEDIATION_PLAN.md)。
+
+- [x] R1。真实 Nginx 通过配置检查。比赛、提交、榜单和个人页可直接打开与刷新，API、静态资源和未知路径按预期分流。生产镜像 `nginx -t` 通过；19 条 SPA 路由 200，`/api/v1/problems` 200，未知路径、缺失资源、私有测试数据与 `%2f` 编码穿越探测 404。详见交付报告 §11.2。
+- [x] R2。空卷迁移成功后才放行业务服务，迁移失败阻断入口。旧库升级和应用重启保留数据与待判任务。空卷 5 个迁移后 API 可用；故障覆盖使 migrate Exited(1)，backend/worker/dispatcher/nginx 均 not started；修复后重试成功；`oj_upgrade` 0004→0005 保留 1 用户/题/提交/QUEUED run/outbox；`down`（保留卷）后重启数据保留。详见 §11.3。
+- [x] R3。经 Nginx 的不同来源各用独立登录/注册 IP 配额。实测同来源触发 429 与 `Retry-After`，客户端自带转发头无法改写限流身份。A 第 6 次注册 429（`Retry-After: 3419`），B 注册/登录正常；A 第 11 次登录 429（`Retry-After: 60`），旋转 `X-Forwarded-For` 无效；生产 `FORWARDED_ALLOW_IPS=172.28.0.10`。详见 §11.4。
+- [x] R4。`deploy/.env.prod` 被 Git 忽略、样例可追踪。生产上下文排除本机依赖、环境和数据文件，生产镜像实际构建成功。`git check-ignore -v --no-index` 命中 `.gitignore:19`；构建上下文仅 615.50/516.60 kB（本地 `node_modules` 存在）；镜像内按锁文件安装。构建暴露并修复缺失 `packaging` 与 `postgresql-client`。详见 §11.5。
+- [x] 目标环境已有镜像与版本记录。Nginx 浏览器闭环取得真实评测及重判结果，权限与 Cookie 检查、Worker 恢复和备份恢复有可复验记录。WSL2 Linux Docker、PostgreSQL 17.11、Redis 7.4.12、go-judge v1.14.0；浏览器练习 AC（#1）、比赛 AC（#2）、管理建题/上传/发布/`/admin/ops` 重判 generation 2 AC；Cookie HttpOnly/SameSite=Lax、CSRF 403、越权 404；Worker 强停 76 s AC（attempt 2）、broker 清空 69 s AC；备份 0.25 s / 恢复 0.71 s / 恢复库重判 generation 3 AC。详见 §11.6、§11.8。
+- [x] 核对受理压测配置与实际新增三表行数，复测 50/100 并发读取、真实判题吞吐/排队、持续判题查榜及超载恢复。交付报告包含实测命令、结果、阻断和容量限制。默认限额 120×5：600 × 202、三表各 +600、600 QUEUED、145 s 全部 AC；50 并发 p95 540.4 ms、100 并发 p95 1,443.6 ms（未达 500 ms，记录容量）、持续判题 50 并发 p95 483.8 ms；200 并发过载后 50 并发 p95 675 ms。详见 §11.7、§11.10。
 
 ## A9 高优先级回归集合
 

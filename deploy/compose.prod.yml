@@ -33,7 +33,9 @@ services:
       retries: 20
     restart: unless-stopped
 
-  backend:
+  # 单一迁移入口：与 API/Worker/Dispatcher 使用同一镜像与 DATABASE_URL。
+  # 只有迁移成功退出后，backend 才会启动；backend 健康后 Dispatcher/Worker/Nginx 才启动。
+  migrate:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
@@ -51,13 +53,27 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+      DB_POOL_TIMEOUT_SECONDS: ${DB_POOL_TIMEOUT_SECONDS:-10}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.28.0.10}
       LOG_JSON: "true"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    image: fastapi-oj-backend:${APP_TAG:-p7}
+    environment: *backend-env
     volumes:
       - testdata:/data/testdata
       - backups:/data/backups
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
     healthcheck:
@@ -125,6 +141,10 @@ services:
     image: fastapi-oj-frontend:${APP_TAG:-p7}
     ports:
       - "${HTTP_PORT:-8080}:80"
+    networks:
+      default:
+        # 固定入口地址，API 的 FORWARDED_ALLOW_IPS 只信任该地址
+        ipv4_address: 172.28.0.10
     depends_on:
       backend:
         condition: service_healthy
@@ -137,5 +157,9 @@ volumes:
   backups:
 
 networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
   judge_net:
     internal: true

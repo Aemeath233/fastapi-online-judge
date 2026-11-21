@@ -31,16 +31,18 @@ def main(argv: list[str] | None = None) -> None:
 
     import uvicorn
 
+    from app.core.config import get_settings
+
+    # 受信代理显式限定：默认空串，开发直连忽略 X-Forwarded-For；
+    # 生产将 FORWARDED_ALLOW_IPS 设为 Nginx（或仅承载可信入口的私有代理）地址。
+    settings = get_settings()
     uvicorn.run(
         "app.main:app",
         host=args.host,
         port=args.port,
         log_level=args.log_level,
         loop="none",  # Windows 下走 policy（SelectorEventLoop），绕开 Proactor 强制
-        # 受信代理显式限定：开发环境不信任任何 X-Forwarded-For，
-        # 限流来源固定为连接对端（契约 §15.2 / R4）；生产由 Nginx 清洗 XFF
-        # 并将此值设置为 Nginx 的地址。
-        forwarded_allow_ips="",
+        forwarded_allow_ips=settings.forwarded_allow_ips,
     )
 
 

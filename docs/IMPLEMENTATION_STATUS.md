@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-21。P7 已交付，真实沙箱与 Nginx 目标环境待复验。
+最后更新为 2026-11-21。P7-R 生产入口补修与 A8 目标环境复验完成，等待独立验收。
 
 ## 当前进度
 
@@ -15,9 +15,9 @@
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
-| P7 联调、压测与交付 | 🟨 本地闭环完成，沙箱/Nginx 待目标环境复验（2026-11-21） | A8（部分待验，见交付报告） |
+| P7 联调、压测与交付 | ✅ P7-R 完成（2026-11-21），等待独立验收 | A8、A8.4 已回填；目标栈证据见交付报告 §11 |
 
-当前阶段为 **P7 本地交付完成、等待独立验收**。代码基线 `b88e50e`，按 [P7 执行 Prompt](AI_EXECUTION_PROMPTS.md#9-p7-联调压测与交付-prompt) 完成 A8 可执行部分；真实 go-judge 与 Nginx 容器路径因环境阻断待复验，详见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md)。
+当前阶段为 **P7-R 已完成、等待独立验收**。代码基线 `1f43f55`，按 [P7-R 方案及 Prompt](P7_REMEDIATION_PLAN.md) 完成生产入口补修与目标环境复验。本地交付证据见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §11。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1374,4 +1374,58 @@ P6-R 最后一轮补修等待独立复核；通过后进入 P7 联调、压测�
 
 ### 下一步
 
-在目标 Linux 环境构建镜像、启动 Nginx + go-judge，复跑真实沙箱、判题吞吐、Nginx 边界与 100 并发容量；通过独立验收后按交付报告处理剩余限制。
+独立复核结果与下一步见下节。
+
+## P7 独立复核与补修入口
+
+复核版本为 `1f43f55`。Windows 隔离 PostgreSQL 17.6、Redis 7.4 环境中，提交、比赛、榜单定向 **69 passed**，后端纯逻辑 **33 passed**，前端 **56 passed**。静态检查、前端类型检查和生产包构建通过。后端全量沿用交付方记录。WSL2 两次报宿主资源不足，原生 Nginx 启动命令被本地执行策略拦截。
+
+独立复核确认四项生产入口缺口。Nginx 少了 11 条 SPA 路由；空库连接就绪时题库 API 仍返回 500；生产代理来源未被信任，登录和注册的 IP 额度落到同一代理；`deploy/.env.prod` 尚无 Git 忽略规则，生产构建未排除本机依赖与环境文件。压测需复核 20 个账号、600 条受理和默认 2 秒间隔的实际配置，目标机 100 并发与真实判题容量待测。
+
+按 [P7-R 执行 Prompt](P7_REMEDIATION_PLAN.md#6-完整执行-prompt) 先补修生产入口，再补 A8.4 目标环境证据。
+
+## P7-R 交付（2026-11-21）
+
+基线 `1f43f55`（父提交 `b88e50e`）。四项生产入口补修完成，A8.4 在 WSL2 Linux Docker 目标栈复验，等待独立验收。完整证据见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §11。
+
+### 已完成改动
+
+| 项 | 交付 |
+| --- | --- |
+| R1 SPA 路由 | `deploy/nginx/oj.conf` 补齐 submissions/rankings/contests/profile/users 前缀；新增 `%2f` 编码穿越拦截；`tests_unit/test_deploy_entrypoints.py` 对照 Vue Router 与 Nginx，检查 API/静态/私有数据边界 |
+| R2 迁移门控 | `deploy/compose.prod.yml` 新增 `migrate` 服务（同一后端镜像执行 `alembic upgrade head`），backend 以 `service_completed_successfully` 等待，Dispatcher/Worker/Nginx 再等待 backend healthy；README 更新启动、升级、失败重试、管理员与备份命令 |
+| R3 受信代理 | `Settings.forwarded_allow_ips` 与新入口配置；生产只信任固定地址 Nginx `172.28.0.10`，Nginx 以 `$remote_addr` 重建 XFF；开发默认空串继续忽略转发头 |
+| R4 凭据与上下文 | `.gitignore` 忽略 `deploy/.env.prod`；新增根 `.dockerignore`；前端镜像只复制构建所需文件并按锁文件安装；后端镜像补充 `postgresql-client`；`packaging==26.3` 修复 `--no-dev` Worker 启动缺失 |
+| 测试 | 新增 `tests_unit/test_deploy_entrypoints.py` 5 项；保留既有 P7 规划文档改动 |
+| 文档 | README、`.env.prod.example`、A8/A8.4、交付报告与本文件 |
+
+### 目标栈实测
+
+环境：WSL2 Ubuntu 24.04.1，Docker 29.9.3 / Compose 5.7.0，PostgreSQL 17.11，Redis 7.4.12，go-judge v1.14.0（Go 1.27.3）；后端镜像 `fastapi-oj-backend:p7r`（`4e4da4742fa2`），前端 `fastapi-oj-frontend:p7r`（`11aa45b1ca31`），判题 `b74dbb187e25`。
+
+| 检查 | 结果 |
+| --- | --- |
+| Compose 配置与空卷启动 | `config --quiet` 通过；`up -d --build` 后 migrate 退出 0（5 个迁移），backend healthy，worker/nginx/dispatcher 启动；`/api/v1/problems` 200 |
+| 迁移失败与重试 | 故障 DATABASE_URL：migrate Exited(1)，backend/worker/dispatcher/nginx not started；修复后重试全部启动 |
+| 旧库升级/重启 | `oj_upgrade` 0004→0005 保留 1 用户/题/提交/QUEUED run/outbox；`down`（保留卷）后 `up -d` 数据保留 |
+| Nginx | 生产镜像 `nginx -t` 通过；19 条 SPA 路由 200，未知/缺失/穿越/私有数据 404，静态资源 200 |
+| R3 配额 | A 注册第 6 次 429（`Retry-After: 3419`），B 201/200；A 登录第 11 次 429（`Retry-After: 60`），旋转 XFF 无效 |
+| 浏览器闭环 | 用户练习 AC（#1）、比赛报名/提交 AC（#2）、榜单；管理员建题/上传/发布/`/admin/ops` 重判 generation 2 AC；Cookie HttpOnly/SameSite=Lax，CSRF 403，越权 404，私有题 404 |
+| 真实判题 | `test_judge_real.py` 25 passed（36.49 s）；`test_p5_worker.py` 2 passed（5.53 s）；Worker 强停 76 s AC（attempt 2）；broker 清空 69 s 全部 AC |
+| 受理压测 | 120×5 默认限额：600 × 202（29.99 s，20.01/s），三表各 +600，600 QUEUED；恢复 Worker 145 s 全部 AC |
+| 读取压测 | 50 并发 p95 540.4 ms；100 并发 p95 1,443.6 ms；持续判题 50 并发 p95 483.8 ms；200 并发过载后 50 并发 p95 675 ms；全部 200 |
+| 缓存/恢复 | 榜单冷 20.7 ms / 热 5.2 ms；重建 126 条 1.65 s、比赛榜 1.34 s；超载提交 429 后 2.1 s 恢复 |
+| 备份/恢复 | 备份 0.25 s（739 KB）；恢复 0.71 s（127 用户 / 1003 题 / 10627 提交 / 1 比赛）；恢复库榜单重建与历史重判 generation 3 AC |
+| 静态/前端 | Ruff、格式（108 文件）、mypy（74 源文件）、`uv lock --check` 通过；前端 56 passed、type-check、build 通过 |
+
+### 已知限制与待验项
+
+- 目标环境为 WSL2 单机 1.9 GiB 内存，非独立物理 Linux；WSL 服务压力下偶发 `WSAETIMEDOUT`，已用保活进程维持。
+- 100 并发读取 p95 `1,443.6 ms` 未达 500 ms 建议目标；单 API 进程约 160–173 req/s，未验证多 worker。
+- 入口为 HTTP，未实测 HTTPS `Secure` Cookie；外层 TLS 代理链仅文档化。
+- 镜像标识为本地构建 ID，非仓库 digest；压测来源为 Compose 私有网络固定地址。
+- 后端全量：WSL2 Linux venv `pytest -q tests tests_unit` → **326 passed、51 skipped，81.86 s**；skip 为 27 项真实沙箱（另跑 `OJ_REAL_JUDGE=1` 25 passed、Worker 2 passed）与 24 项需 PostgreSQL 客户端工具的备份脚本用例（备份/恢复已在目标容器实测）。详见交付报告 §11.9/§11.10。
+
+### 下一步
+
+提交基于 `1f43f55` 的可回退提交，等待独立验收；验收重点为 R1 路由矩阵、R2 迁移门控、R3 两来源配额、R4 忽略/构建上下文与 A8.4 压测容量结论。

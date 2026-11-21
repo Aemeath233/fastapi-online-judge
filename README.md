@@ -63,17 +63,42 @@ pnpm exec vite preview --host 127.0.0.1 --port 8080   # /api 代理到 :8000
 
 ```bash
 cp deploy/.env.prod.example deploy/.env.prod   # 修改密码、JUDGE_AUTH_TOKEN、ALLOWED_ORIGINS
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod config --quiet
 docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod up -d --build
-docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec backend \
-  alembic upgrade head
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod ps
 docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec backend \
   python -m app.cli init-admin
 ```
 
-- `compose.prod.yml` 包含 PostgreSQL、Redis、API、Dispatcher、Worker、go-judge、Nginx（前端构建产物）。
+启动顺序（P7-R）：`migrate` 服务用同一后端镜像执行一次 `alembic upgrade head`；只有它以 0 退出，`backend` 才启动；`backend` 通过 `/api/v1/health/ready` 后，Dispatcher、Worker 与 Nginx 才开始。空卷首启与版本升级都执行同一条 `up -d --build`，**不要手工迁移**，也不要让多个服务各自迁移。
+
+```bash
+# 升级：拉取新代码后原命令重建并启动；迁移在 backend 之前自动完成
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod up -d --build
+# 查看迁移与依赖门控状态
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod ps -a
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod logs migrate
+```
+
+迁移失败时：`migrate` 以非 0 退出，`backend`/Worker/Dispatcher/Nginx 保持未启动；查看 `logs migrate` 修复数据库或迁移配置，再执行 `up -d`。`up -d` 会重新创建已退出的迁移容器。管理员初始化要在 `backend` 健康后执行；已初始化过则用 `--force` 重置。
+
+生产镜像内含 `pg_dump` / `pg_restore` / `psql`，可在 API 容器内直接执行备份恢复（备份与测试数据卷已挂载）：
+
+```bash
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec backend \
+  python -m app.backup create --backup-root /data/backups
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec backend \
+  python -m app.backup restore --backup-dir /data/backups/<stamp> \
+  --target-database-url postgresql+psycopg://oj:<password>@postgres:5432/oj_restored \
+  --target-test-data-dir /data/testdata-restored
+```
+
+- `compose.prod.yml` 包含 PostgreSQL、Redis、迁移、API、Dispatcher、Worker、go-judge、Nginx（前端构建产物）。
+- Nginx 的 SPA 回退前缀与 `frontend/src/router/index.ts` 保持一致（题库、提交、榜单、比赛、个人页、用户页、后台、登录注册、设置）；`/api/` 反代，其余未知路径 404。部署前用生产镜像执行 `docker run --rm fastapi-oj-frontend:${APP_TAG:-p7} nginx -t`。
+- Nginx 固定为 `172.28.0.10`，API 的 `FORWARDED_ALLOW_IPS` 只信任该地址；Nginx 用 `$remote_addr` 重建 `X-Forwarded-For`。若外层还有 TLS 代理，必须让 Nginx 通过 `set_real_ip_from` / `real_ip_header` 还原真实客户端，或把该代理加入信任列表并在文档记录代理链。
 - 私有测试数据存放在 `testdata` 卷，只挂载给 API（读写）与 Worker（只读）；Nginx 配置不暴露任何测试数据路径。
 - 判题容器需要 `privileged` 与 host cgroup；不满足时请勿启动 `judge` 服务，并接受提交进入重试/SE。
-- HTTPS 由外层终止时设置 `SESSION_COOKIE_SECURE=true`，并把真实站点地址写入 `ALLOWED_ORIGINS`。
+- HTTPS 由外层终止时设置 `SESSION_COOKIE_SECURE=true`，并把真实站点地址写入 `ALLOWED_ORIGINS`；此时应实测 Cookie 的 `Secure` 属性。
 - 备份与恢复：`deploy/backup/backup.sh`、`deploy/backup/restore.sh`，详见 `docs/OPERATIONS.md` §7。
 
 ## 4. 测试

@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-当前入口为 [第 9 节 P7 联调、压测与交付 Prompt](#9-p7-联调压测与交付-prompt)，代码基线为 `b88e50e`。P6-R 已通过独立复核，P7 按 A8 执行。
+当前入口为 [P7-R 生产入口补修与目标环境复验 Prompt](P7_REMEDIATION_PLAN.md#6-完整执行-prompt)，代码基线为 `1f43f55`，按 A8.4 验收。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
@@ -292,6 +292,8 @@ P6 初次交付版本为 `de25635`，第一轮补修 `06589c9` 对应 [P6_REMEDI
 
 更新实施状态，验收依据为 A8。
 ```
+
+P7 本地交付版本为 `1f43f55`。独立复核后的补修与实测步骤见 [P7-R 方案及 Prompt](P7_REMEDIATION_PLAN.md)。
 
 ## 10. 新对话恢复 Prompt
 

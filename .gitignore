@@ -16,6 +16,7 @@ frontend/dist/
 # 环境与秘密
 .env
 .env.local
+deploy/.env.prod
 *.local
 
 # 编辑器 / 系统

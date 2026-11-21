@@ -14,6 +14,9 @@ dependencies = [
     "psycopg-pool==3.3.3",
     "celery==5.7.0",
     "redis==8.1.0",
+    # kombu 5.7.0 的 redis transport 在导入时使用 packaging.version，
+    # 但未在 celery 基础依赖中声明；生产镜像 --no-dev 会缺失该包导致 Worker 启动失败。
+    "packaging==26.3",
     "greenlet==3.5.6",
     "argon2-cffi==25.1.0",
     "structlog==26.1.0",
