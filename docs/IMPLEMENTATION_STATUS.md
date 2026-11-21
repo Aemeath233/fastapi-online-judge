@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-21。P6-R 边界补修已实现并交付，等待独立复核。P7 待开始。
+最后更新为 2026-11-21。P7 已交付，真实沙箱与 Nginx 目标环境待复验。
 
 ## 当前进度
 
@@ -14,10 +14,10 @@
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
-| P6 运维管理 | ✅ P6-R 收尾修订完成（2026-11-21，含覆盖身份与 SHA256 边界补修） | A7（原交付）、A7R.1–A7R.7（已逐项回填）、A4 批量重判条目 |
-| P7 联调、压测与交付 | ⬜ 未开始 | A8 |
+| P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
+| P7 联调、压测与交付 | 🟨 本地闭环完成，沙箱/Nginx 待目标环境复验（2026-11-21） | A8（部分待验，见交付报告） |
 
-当前阶段为 **P6-R 边界补修完成、等待独立复核**。本轮基线 `259c6b5`，收尾方案见 [P6-R 收尾方案与执行 Prompt](P6_REMEDIATION_FOLLOWUP.md)。A7R.7 与既有 A7R.1–A7R.6、A4 证据已按实测回填；复核通过后进入 P7。
+当前阶段为 **P7 本地交付完成、等待独立验收**。代码基线 `b88e50e`，按 [P7 执行 Prompt](AI_EXECUTION_PROMPTS.md#9-p7-联调压测与交付-prompt) 完成 A8 可执行部分；真实 go-judge 与 Nginx 容器路径因环境阻断待复验，详见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md)。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1316,4 +1316,62 @@ P6-R 最后一轮补修等待独立复核；通过后进入 P7 联调、压测�
 
 ### 下一步
 
-P6-R 边界补修等待独立复核；通过后进入 P7 联调、压测与交付（A8）。
+交付后的独立复核见下方记录。
+
+## P6-R 独立复核通过（2026-11-21）
+
+复核代码版本 `b88e50e`。后端运行于 Windows，使用独立 WSL2 Compose 的 PostgreSQL 17.11、Redis 7.4.12，备份客户端由 `OJ_PG_BIN` 指定。定向测试使用短临时根，复核后停止隔离栈。
+
+- `uv run --frozen python -u -m pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → **33 passed，132.76 s**。原目录正常续跑时数据库标记保持不变；无标记同形目录替换被拒绝；尾随换行的 SHA256 清单保留，正常到期备份仍清理。
+- 另用临时目录在发布前模拟替换，`_publish_dir` 拒绝改名，原目录、替换目录与待发布文件均保留。
+- `uv run --frozen python -m pytest -q tests_unit` → **33 passed**。Ruff、格式检查、mypy 和两个备份脚本的 `bash -n` 均通过；前端 `pnpm test` **56 passed**，`pnpm type-check` 通过。
+
+后端全量沿用交付记录（345 passed、27 skipped）。Linux 目标端的恢复与真实 go-judge 回归按 P7/A8 的目标环境验证。进入 [P7 联调、压测与交付](AI_EXECUTION_PROMPTS.md#9-p7-联调压测与交付-prompt)。
+
+## P7 联调、压测与交付（2026-11-21）
+
+基线 `b88e50e`。完整证据见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md)，验收回填见 [ACCEPTANCE_CHECKLIST.md](ACCEPTANCE_CHECKLIST.md) A8。
+
+### 本轮交付
+
+| 交付 | 位置 |
+| --- | --- |
+| 启动与部署说明：开发依赖、迁移、管理员、同源预览、生产 Compose、测试命令、Windows 注意事项 | `README.md` |
+| 生产编排：PostgreSQL/Redis/API/Dispatcher/Worker/go-judge/Nginx，健康检查、卷与内部判题网络 | `deploy/compose.prod.yml` |
+| 生产镜像：后端（uv 锁文件 + 迁移）与前端（Vite 构建 + Nginx） | `deploy/Dockerfile.backend`、`deploy/Dockerfile.frontend` |
+| 生产配置样例（密码、判题令牌、Origin、Cookie Secure、连接池） | `deploy/.env.prod.example` |
+| 本机生产构建同源预览（`/api` 代理） | `frontend/vite.config.ts` |
+| 连接池可配置（P7 压测发现默认 5+10 在 100 并发下 30 s 超时） | `backend/app/core/config.py`、`backend/app/core/db.py`、`backend/.env.example` |
+| 提交列表批量摘要（消除每行 6 次查询的 N+1） | `backend/app/services/submission_service.py`、`backend/app/api/submissions.py`、`backend/app/api/contests.py` |
+| P7 交付报告（环境、数据规模、p50/p95/p99、受理、恢复、权限、阻断项） | `docs/DELIVERY_REPORT.md` |
+
+### 实际验证
+
+环境：Windows 10（Ryzen 9 7940H，8C/16T，15.2 GiB）；本机独立 PostgreSQL 17.6（联调 5432 / 测试 15432）与 Redis 7.4（16379）；WSL2/Docker 被安全策略拦截，go-judge 与 Nginx 未运行。
+
+| 检查 | 结果 |
+| --- | --- |
+| 空库迁移与启动 | `oj_p7` 5 个迁移 → `seed-demo` → 创建管理员/用户；`live` 200、`ready` 200 |
+| 后端全量 | `pytest -q tests tests_unit` → **345 passed、27 skipped，596.81 s**（skip 为真实沙箱） |
+| 静态/锁 | Ruff 全绿、格式 107 文件、mypy 74 源文件、`uv lock --check` 通过、`bash -n` 通过 |
+| 前端 | `pnpm install --frozen-lockfile`、`pnpm test` 56 passed、`pnpm type-check`、`pnpm build`（6.0 MiB） |
+| 浏览器 E2E | 用户登录/报名/比赛提交/详情/榜单；管理员重判（accepted，generation 3）/建题/上传/发布/公开可见 |
+| 读取压测 | 50 并发 5,911 req/30 s，p95 377.6 ms；100 并发 5,859 req/30 s，p95 929.6 ms；全部 200 |
+| 提交受理 | 20 次/秒 × 30 s：600/600 返回 202，p95 21.2 ms，0 个 5xx |
+| 队列恢复 | 停止 Worker 后 3 条 QUEUED，清空 broker 后重启，24.77 s 全部 `FINISHED`（无沙箱均 `SE`） |
+| 榜单缓存 | 冷读 38.7 ms、热读 3.3 ms；重建 99 条 1.71 s；比赛榜 1.62 s |
+| 备份/恢复 | 100 用户 / 1,003 题 / 10,004 提交：备份 1.05 s、906 KB；恢复到新库新目录 3.16 s，计数一致，榜单与业务行抽查通过 |
+| 权限边界 | 私有题/他人源码 404、管理接口越权 404、无 CSRF 403、非法 Origin 403、Cookie HttpOnly+SameSite |
+
+### 待验与阻断
+
+- 真实 go-judge：5050 不可达，`OJ_REAL_JUDGE=1` 首个用例报 `JudgeUnavailable`，27 项 skip；需 Linux + cgroup 构建 `fastapi-oj-judge:1.14.0`，记录 digest 与判题吞吐。
+- Nginx：本机无 Nginx/Docker，E2E 使用 Vite preview；需目标环境 `nginx -t` 与 `compose.prod.yml` 验证静态回退 404、反代、上传与 Cookie。
+- 生产镜像未构建；`compose.prod.yml` 仅通过 YAML 解析与静态审阅。
+- 100 并发 p95 929.6 ms 未达 500 ms 目标（单 Windows 进程约 195 req/s）；50 并发达标。建议 Linux 多 worker 后复测。
+- 超载突发 429、持续判题期间的排行榜延迟、真实判题吞吐/队列等待未测。
+- Vite preview 对未知路径回退 200 index（无数据泄漏），与 Nginx 404 语义不同。
+
+### 下一步
+
+在目标 Linux 环境构建镜像、启动 Nginx + go-judge，复跑真实沙箱、判题吞吐、Nginx 边界与 100 并发容量；通过独立验收后按交付报告处理剩余限制。

@@ -24,4 +24,19 @@ export default defineConfig({
       },
     },
   },
+  // P7：预览生产构建时保持同源 /api 语义（Nginx 仍是生产入口；
+  // 本机无 Nginx 时用 `vite preview` 完成浏览器 E2E）。
+  preview: {
+    port: 8080,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000',
+        changeOrigin: false,
+      },
+      '/health': {
+        target: 'http://localhost:8000',
+        changeOrigin: false,
+      },
+    },
+  },
 })

@@ -1,0 +1,141 @@
+# 生产同源编排（P7）：Nginx -> API / Dispatcher / Worker -> PostgreSQL / Redis / go-judge
+# 用法（Linux + Docker Engine）：
+#   cp deploy/.env.prod.example deploy/.env.prod
+#   docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod up -d --build
+# 说明：go-judge 需要 privileged + host cgroup；不具备该条件的开发机请只用 compose.dev.yml。
+name: fastapi-oj
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oj}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj}
+      POSTGRES_DB: ${POSTGRES_DB:-oj}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oj} -d ${POSTGRES_DB:-oj}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    image: fastapi-oj-backend:${APP_TAG:-p7}
+    environment: &backend-env
+      APP_ENV: prod
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-oj}:${POSTGRES_PASSWORD:-oj}@postgres:5432/${POSTGRES_DB:-oj}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      TEST_DATA_DIR: /data/testdata
+      JUDGE_URL: http://judge-proxy:5050
+      JUDGE_AUTH_TOKEN: ${JUDGE_AUTH_TOKEN:-dev-judge-token}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+      LOG_JSON: "true"
+    volumes:
+      - testdata:/data/testdata
+      - backups:/data/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/v1/health/ready > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  dispatcher:
+    image: fastapi-oj-backend:${APP_TAG:-p7}
+    environment: *backend-env
+    command:
+      - python
+      - -c
+      - "import asyncio; from app.judge.dispatcher import run_forever; asyncio.run(run_forever())"
+    volumes:
+      - testdata:/data/testdata
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    image: fastapi-oj-backend:${APP_TAG:-p7}
+    environment: *backend-env
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    volumes:
+      - testdata:/data/testdata:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  judge:
+    build: ./judge
+    image: fastapi-oj-judge:1.14.0
+    privileged: true
+    cgroup: host
+    command:
+      - "-http-addr=0.0.0.0:5050"
+      - "-mount-conf=/judge/mount.yaml"
+      - "-no-fallback"
+      - "-parallelism=2"
+      - "-file-timeout=30m"
+      - "-auth-token=${JUDGE_AUTH_TOKEN:-dev-judge-token}"
+    environment:
+      JUDGE_AUTH_TOKEN: ${JUDGE_AUTH_TOKEN:-dev-judge-token}
+    networks:
+      - judge_net
+    restart: unless-stopped
+
+  judge-proxy:
+    image: alpine/socat:1.8.0.1
+    command: ["TCP-LISTEN:5050,fork,reuseaddr", "TCP:judge:5050"]
+    networks:
+      - default
+      - judge_net
+    restart: unless-stopped
+
+  nginx:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    image: fastapi-oj-frontend:${APP_TAG:-p7}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  testdata:
+  backups:
+
+networks:
+  judge_net:
+    internal: true

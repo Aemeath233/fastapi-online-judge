@@ -1,0 +1,27 @@
+# 生产后端镜像：API / Dispatcher / Worker 共用（P7）
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    UV_LINK_MODE=copy
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==0.11.19
+
+WORKDIR /app
+
+# 先装第三方依赖（不安装项目本身），利用构建缓存；锁文件必须与 pyproject 一致
+COPY backend/pyproject.toml backend/uv.lock /app/
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY backend/app /app/app
+COPY backend/migrations /app/migrations
+COPY backend/alembic.ini /app/alembic.ini
+RUN uv sync --frozen --no-dev
+
+ENV PATH="/app/.venv/bin:$PATH"
+
+EXPOSE 8000
+CMD ["python", "-m", "app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "info"]

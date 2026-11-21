@@ -166,13 +166,25 @@ async def list_contest_submissions(
         .scalars()
         .all()
     )
-    items = []
-    for submission in rows:
-        if submission.current_run_id is None:
-            continue
-        run = await db.get(JudgeRun, submission.current_run_id)
-        if run is not None:
-            items.append(await submission_service.summary_for(db, submission, run))
+    run_ids = [submission.current_run_id for submission in rows if submission.current_run_id]
+    runs = (
+        {
+            run.id: run
+            for run in (
+                await db.execute(select(JudgeRun).where(JudgeRun.id.in_(run_ids)))
+            ).scalars()
+        }
+        if run_ids
+        else {}
+    )
+    items = await submission_service.summaries_for(
+        db,
+        [
+            (submission, runs[submission.current_run_id])
+            for submission in rows
+            if submission.current_run_id in runs
+        ],
+    )
     return Page(items=items, total=total, page=page, page_size=page_size)
 
 

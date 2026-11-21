@@ -22,7 +22,14 @@ from app.core.config import get_settings  # noqa: E402
 
 _settings = get_settings()
 
-engine = create_async_engine(_settings.database_url, pool_pre_ping=True, pool_recycle=1800)
+engine = create_async_engine(
+    _settings.database_url,
+    pool_pre_ping=True,
+    pool_recycle=1800,
+    pool_size=_settings.db_pool_size,
+    max_overflow=_settings.db_max_overflow,
+    pool_timeout=_settings.db_pool_timeout_seconds,
+)
 session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 

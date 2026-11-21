@@ -332,6 +332,90 @@ async def summary_for(
     )
 
 
+async def summaries_for(
+    db: AsyncSession, rows: list[tuple[Submission, JudgeRun]]
+) -> list[SubmissionSummary]:
+    """列表批量摘要：固定 4–5 次查询，避免逐行 N+1（P7 压测）。"""
+    if not rows:
+        return []
+    user_ids = {submission.user_id for submission, _ in rows}
+    problem_ids = {submission.problem_id for submission, _ in rows}
+    profile_ids = {submission.language_profile_id for submission, _ in rows}
+    run_ids = {submission.effective_run_id for submission, _ in rows if submission.effective_run_id}
+    contest_problem_ids = {
+        submission.contest_problem_id
+        for submission, _ in rows
+        if submission.contest_problem_id is not None
+    }
+
+    users = {
+        user.id: user
+        for user in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars()
+    }
+    problems = {
+        problem.id: problem
+        for problem in (
+            await db.execute(select(Problem).where(Problem.id.in_(problem_ids)))
+        ).scalars()
+    }
+    profiles = {
+        profile.id: profile
+        for profile in (
+            await db.execute(select(LanguageProfile).where(LanguageProfile.id.in_(profile_ids)))
+        ).scalars()
+    }
+    effective_runs = (
+        {
+            run.id: run
+            for run in (
+                await db.execute(select(JudgeRun).where(JudgeRun.id.in_(run_ids)))
+            ).scalars()
+        }
+        if run_ids
+        else {}
+    )
+    contest_labels = (
+        {
+            row[0]: row[1]
+            for row in await db.execute(
+                select(ContestProblem.id, ContestProblem.label).where(
+                    ContestProblem.id.in_(contest_problem_ids)
+                )
+            )
+        }
+        if contest_problem_ids
+        else {}
+    )
+
+    items: list[SubmissionSummary] = []
+    for submission, current in rows:
+        user = users.get(submission.user_id)
+        problem = problems.get(submission.problem_id)
+        profile = profiles.get(submission.language_profile_id)
+        if user is None or problem is None or profile is None:
+            continue
+        effective = effective_runs.get(submission.effective_run_id or 0)
+        source_run = effective or current
+        items.append(
+            SubmissionSummary(
+                id=submission.id,
+                user=SubmissionUser(id=user.id, username=user.username, nickname=user.nickname),
+                problem=SubmissionProblem(id=problem.id, slug=problem.slug, title=problem.title),
+                contest_id=submission.contest_id,
+                contest_label=contest_labels.get(submission.contest_problem_id or 0),
+                language_key=profile.language_key,
+                state=current.state,  # type: ignore[arg-type]
+                verdict=current.verdict,  # type: ignore[arg-type]
+                effective_verdict=effective.verdict if effective else None,  # type: ignore[arg-type]
+                cpu_ms=source_run.max_cpu_ms,
+                memory_bytes=source_run.max_memory_bytes,
+                is_official=submission.is_official,
+                submitted_at=submission.submitted_at,
+            )
+        )
+    return items
+
+
 async def detail_for(
     db: AsyncSession, submission: Submission, current: JudgeRun, *, is_author_or_admin: bool
 ) -> SubmissionDetail:
@@ -552,6 +636,7 @@ __all__ = [
     "load_runs",
     "detail_for",
     "summary_for",
+    "summaries_for",
     "run_info",
     "validate_idempotency_key",
 ]

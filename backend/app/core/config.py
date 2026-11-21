@@ -17,6 +17,10 @@ class Settings(BaseSettings):
 
     # 依赖
     database_url: str = "postgresql+psycopg://oj:oj@localhost:5432/oj"
+    # 连接池（P7 压测可调；默认值面向单进程 API + 常规并发）
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_pool_timeout_seconds: float = 10.0
     redis_url: str = "redis://localhost:6379/0"
     celery_broker_url: str = "redis://localhost:6379/1"
     celery_result_backend: str = "redis://localhost:6379/2"
