@@ -44,6 +44,8 @@ from app.services.submission_service import (
 
 settings = get_settings()
 SCOPE_REJUDGE_BATCH = "rejudge.batch"
+#: PostgreSQL bigint 正数范围上限（API_CONTRACT §10.6）
+MAX_SUBMISSION_ID = 2**63 - 1
 
 
 def batch_rejudge_request_hash(submission_ids: list[int], reason: str | None) -> str:
@@ -68,22 +70,31 @@ def _field_error(field: str, message: str) -> AppError:
 
 
 def _parse_submission_ids(values: list[str]) -> list[int]:
+    """结构规范化 + 正 bigint 范围校验（契约 §10.6）。
+
+    必须在任何业务查询、批次写入与限流计数之前完成：越界编号若进入 SQL 会
+    触发驱动层溢出（500），也不应消耗管理员配额。
+    """
     if not values:
         raise _field_error("submission_ids", "至少选择一条提交")
-    if len(values) > settings.batch_rejudge_max_items:
-        raise _field_error("submission_ids", f"单次最多 {settings.batch_rejudge_max_items} 条提交")
     ids: list[int] = []
     for value in values:
         try:
             sid = int(value)
         except (TypeError, ValueError):
-            raise _field_error("submission_ids", f"提交编号格式无效：{value}") from None
-        if sid <= 0:
-            raise _field_error("submission_ids", f"提交编号格式无效：{value}")
+            raise _field_error("submission_ids", f"提交编号格式无效：{value[:32]}") from None
+        if sid <= 0 or sid > MAX_SUBMISSION_ID:
+            raise _field_error("submission_ids", f"提交编号超出有效范围：{value[:32]}")
         ids.append(sid)
     if len(set(ids)) != len(ids):
         raise _field_error("submission_ids", "提交编号不能重复")
     return ids
+
+
+def _check_batch_size(count: int) -> None:
+    """运行时批量上限：只对需要新建批次的请求执行（重放不受当前配置影响）。"""
+    if count > settings.batch_rejudge_max_items:
+        raise _field_error("submission_ids", f"单次最多 {settings.batch_rejudge_max_items} 条提交")
 
 
 async def _judge_probe() -> JudgeProbe:
@@ -307,10 +318,9 @@ async def batch_rejudge(
     ids = _parse_submission_ids(submission_ids)
     if reason is not None and not 1 <= len(reason) <= 200:
         raise _field_error("reason", "重判原因长度必须为 1–200 字符")
-    await enforce_rate_limit(
-        f"admin:batch-rejudge:{actor_id}", settings.batch_rejudge_per_minute, 60
-    )
 
+    # 顺序（契约 §10.6）：先把已受理请求的重放挡在限流之前，否则客户端网络
+    # 重试会因配额已用尽而拿到 429。运行时上限与限流只作用于真正的新批次。
     request_hash = batch_rejudge_request_hash(ids, reason)
     replay = await _find_record(db, actor_id, SCOPE_REJUDGE_BATCH, idempotency_key)
     if replay is not None:
@@ -322,6 +332,11 @@ async def batch_rejudge(
     if replay is not None:
         _record_conflict(replay, request_hash)
         return BatchRejudgeResponse.model_validate(replay.response)
+
+    _check_batch_size(len(ids))
+    await enforce_rate_limit(
+        f"admin:batch-rejudge:{actor_id}", settings.batch_rejudge_per_minute, 60
+    )
 
     now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
     batch = RejudgeBatch(

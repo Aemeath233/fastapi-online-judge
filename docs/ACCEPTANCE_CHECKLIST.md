@@ -250,7 +250,7 @@
 - [x] 旧 generation 的迟到结果保留于历史，公开结果遵循当前目标。（`test_old_attempt_and_generation_cannot_publish` 与 `test_rejudge_generation_and_effective_switch`：旧代 FINISHED 保留，`current_run_id` 指向新代）
 - [x] 重判期间旧 effective 结果可读，新结果发布原子切换。（同上：重判中 `effective_run` 为旧代 AC，新代完成后切换并 `rejudging=false`）
 - [x] 重判最终 SE 时旧有效结果保留，页面标注失败与时间。（`test_rejudge_final_se_keeps_previous_effective`：current SE、effective 仍为初判 AC、`internal_error_code` 可诊断）
-- [x] 批量重判限量、限速、幂等，单项错误可追踪。P6 实现 `POST /admin/rejudge-batches`：默认上限 50、分钟限流、`rejudge.batch` 幂等、逐项 savepoint 与 `accepted/failed` 结果；`GET /admin/rejudge-batches/{id}` 查询进度；审计 `rejudge.batch` 与逐项 `submission.rejudge.batch`。回归 `test_batch_rejudge_success_partial_idempotency_and_progress`、`test_batch_rejudge_limit_and_duplicate_validation`。
+- [x] 批量重判限量、限速、幂等，单项错误可追踪。P6-R 修订后由 `test_batch_replay_precedes_rate_limit`、`test_batch_concurrent_same_key_creates_one_batch`、`test_batch_ids_out_of_bigint_range_rejected_before_writes` 在真实 PostgreSQL 17.6／Redis 7.4 验证：限流配额用尽后同键同内容返回原 200 且不新增行、不多计限流；同键异内容 409；新 key 429 且无批次/run/outbox/审计；并发同键两次 200、同一批次；`0`、负值、超 `bigint`、非数字 422 且无写入与限流消耗；最大合法编号按单项 `NOT_FOUND` 处理，已存在编号正常重判（generation 2）。单项失败码 `NOT_FOUND`/`REJUDGE_IN_PROGRESS`/`REJUDGE_CONFLICT` 与逐项审计沿用 P6 回归。
 
 ## A3R、A4R P3 审阅后修订
 
@@ -496,6 +496,8 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 ## A7 维护与恢复
 
+以下为 `de25635` 原交付记录。独立复核发现的失败边界见 A7R，P6 收尾以 A7R 和 A4 相关条目的实测为准。
+
 - [x] 管理后台能追踪队列、任务、SE 和沙箱健康。`GET /admin/overview` 返回待判/排队/运行/重试/未投递/最久等待/未确认 SE/最近 SE/go-judge 探测；`GET /admin/judge-runs` 按 state/verdict/submission/contest 过滤；前端 `/admin/ops` 展示概览、SE、批量重判、重建与审计。回归 `test_overview_reports_queue_se_and_judge`、`test_audit_logs_and_judge_runs_filters`。
 - [x] 管理写操作记录操作者、对象、时间、原因和必要摘要。批次写 `rejudge.batch` 与逐项 `submission.rejudge.batch`；重建写 `rankings.rebuild`；`GET /admin/audit-logs` 可按 action/actor/object/时间过滤。回归 `test_batch_rejudge_success_partial_idempotency_and_progress`、`test_rebuild_practice_and_contest_standings`。
 - [x] 日志可通过 request/submission/run 关联，秘密字段脱敏。HTTP 响应含 `X-Request-Id`，结构化日志含 `request_id/run_id/submission_id/attempt/outcome`；`docs/OPERATIONS.md` §2.2 列出事件与脱敏边界；日志不输出密码、会话令牌、CSRF、源码、隐藏测试数据或存储路径。
@@ -506,6 +508,36 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 - [x] 管理重判任务、孤立文件清理和会话清理可重复执行。批量重判同键幂等重放不新增 run；`cleanup --dry-run` → 1/1/1，实跑 → 1/1/1，再次运行 → 0/0/0；`gc-test-data --dry-run` 可执行。
 - [x] 测试集、日志、审计记录和备份保留期限明确。`AUDIT_RETENTION_DAYS=180`、`JUDGE_LOG_RETENTION_DAYS=30`、`SESSION_RETENTION_DAYS=30`、`ORPHAN_GRACE_HOURS=24`、`BACKUP_RETENTION_DAYS=14`，见 `.env.example` 与 `docs/OPERATIONS.md` §6。
 - [x] 记录实际 RPO/RTO，解释与初始目标的差异。实测数据集（2 用户/1 题/1 测试集/1 比赛/1 提交）：备份 1s、恢复 1s（墙钟 2.7s）、榜单重建各 1.9s、恢复后 API 验证 0.34s；小数据集 RTO 约数秒，正式环境按数据体积估算；单机备份频率决定 RPO（建议每日 + 变更前）。
+
+## A7R P6 审阅后补修
+
+修订基线为 `de25635`。实施步骤与执行 Prompt 见 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md)。
+
+### A7R.1 备份一致性与逐文件校验
+
+- [x] dump、迁移版本、计数和文件清单来自同一快照。备份与 GC 或内容变更有经同步点验证的互斥规则。`app/backup/create.py`：先取 `storage_write_lock`，在 `REPEATABLE READ READ ONLY` 事务中 `pg_export_snapshot()`，同一事务查询计数/迁移版本/测试集与测试点，`pg_dump --snapshot` 使用同一快照。`test_backup_uses_one_snapshot_and_verifies_each_file` 断言 manifest 计数等于备份前数据库计数、逐文件元数据等于数据库行与文件事实；`test_backup_blocks_gc_until_archive_is_published` 用 `OJ_BACKUP_TEST_SYNC_DIR` 同步点证明 GC 在锁内阻塞、备份归档含 GC 删除前的整套内容、释放后 GC 才删除行与目录；`test_concurrent_backups_with_same_stamp_keep_one_completed_dir` 验证并发/重用时间戳只留一个完成目录。
+- [x] 每个测试点的输入及答案按数据库记录核对存在性、字节数、SHA256。合法零字节文件通过，缺文件或哈希错误拒绝。备份失败保护此前的完成目录。`tests/test_p6r_backup.py::test_backup_uses_one_snapshot_and_verifies_each_file` 含一个合法零字节答案；`test_backup_fails_on_missing_case_file_and_keeps_previous` 验证删除测试点后 exit 1、`stage=verify`、不生成完成目录、`.incomplete-*` 留痕、历史备份产物哈希仍一致。归档写完后重新逐成员核对集合/字节/哈希（`archive.verify_archive`）。内容目录去重（多套件共用 `storage_key`）按套件 ID 计数，`tests_unit/test_backup_manifest.py::test_verify_files_counts_shared_storage_key_per_suite` 覆盖。
+
+### A7R.2 恢复与重试
+
+- [x] 归档在隔离暂存区完成解包和逐文件验证。目录存在但测试点缺失、归档不可解包、查询失败均正常返回失败，目标库与数据目录可以安全重试。`restore.py` 顺序为 manifest → 隔离解包（拒绝绝对路径/`..`/链接/重复成员）→ 暂存库核对转储事实 → 空目标预检 → `pg_restore --single-transaction` → 同卷原子发布 → 复核。`test_restore_rejects_missing_case_files_then_retry_succeeds`、`test_restore_rejects_unpackable_archive_before_target`、`test_restore_rejects_file_hash_mismatch_before_target` 均在目标库 0 表、目标目录未创建时失败，随后同一目标用正常备份恢复成功；`test_restore_fails_when_target_database_missing` 验证预检查询失败非零退出并清理一次性校验库；`test_restore_resumes_after_database_and_publish_failures` 覆盖 `database` 前失败、`database_restored` 后失败与 `publish` 前失败的续跑。
+- [x] 在独立目标实演一次坏备份失败再用正常备份恢复。记录阶段、退出码、目标状态与耗时。恢复后题目、比赛、提交和源码可读，榜单可重建，历史提交可发起同版本重判。2026-11-21 演练（隔离 PostgreSQL 17.6/Redis 7.4，3 用户/2 题/2 套件/4 测试点/1 比赛/3 提交）：坏备份 `stage=verify` exit 1（目标 0 表、无目录，3.22 s），同一目标换正常备份 exit 0（2.25 s）；恢复 3.29 s，榜单重建与源库 entries 逐字段一致，3 条源码一致，历史提交创建 generation 2 且 `problem_version_id` 相同。详见 `docs/OPERATIONS.md` §7.4 与 `test_restore_rebuilds_cache_and_rejudges`。
+
+### A7R.3 凭据脱敏
+
+- [x] 备份和恢复的连接、转储、查询和恢复失败只输出脱敏的阶段信息。用虚构凭据验证 stdout、stderr 和清单均不含密码或完整连接字符串。连接参数以 `-h/-p/-U/-d` 传递、密码仅走 `PGPASSWORD`；子进程输出经 `Redactor` 替换密码（含 URL 编码）与完整连接串；清单只保留 host/port/database。`test_scripts_do_not_leak_credentials` 用虚构凭据触发备份与恢复失败，断言 stdout/stderr 无密码、无用户名、无完整 URL 且保留 `stage=precheck`；`test_backup_uses_one_snapshot_and_verifies_each_file` 断言清单无 `oj:oj@` 与 `database_url`；`tests_unit/test_backup_manifest.py::test_pg_target_and_redactor_hide_credentials` 覆盖编码密码。
+
+### A7R.4 批量重判幂等
+
+- [x] 在真实 PostgreSQL／Redis 上，限额耗尽后同键同内容返回原 200、同键不同内容 409、新 key 429。并发同键只创建一份批次及其 run、outbox 和审计。服务端顺序改为幂等查询 → 事务锁复查 → 运行时上限 → 分钟限流。`test_batch_replay_precedes_rate_limit`（限流 1/分钟：重放 200 且响应相同、六表行数与 Redis 计数不变；异哈希 409；新 key 429 且无新行）与 `test_batch_concurrent_same_key_creates_one_batch`（两次 200、同一批次，仅 1 份 run/outbox/批次/批次项与 2 条审计）在 PostgreSQL 17.6 + Redis 7.4 通过。
+
+### A7R.5 批量编号边界
+
+- [x] 正 bigint 上限内的编号保持单项业务处理，越界、0、负值返回 422。有效与越界编号混合时无部分落库和限流消耗。通过后回填 A4。`_parse_submission_ids` 在任何业务查询、批次写入与 `enforce_rate_limit` 之前校验 `1..9223372036854775807`，0/负值/超限/非整数字段级 422。`test_batch_ids_out_of_bigint_range_rejected_before_writes` 覆盖 0、-1、`2^63`、超大数字、小数与非数字；混排请求整批 422，六表行数不变且限流键不存在；最大合法值返回单项 `NOT_FOUND`，已存在编号正常生成 generation 2。
+
+### A7R.6 交付
+
+- [x] 目标栈正常恢复、失败后重试、后端全量与静态门禁有实测记录。运维手册、API 契约与实施状态同步，P6-R 提交可回退，P7 等待独立复核。`pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → 22 项通过（14 + 8），`tests_unit` 20 项通过；后端全量 `pytest -q tests tests_unit` → 321 passed、27 skipped，静态门禁全绿，详见 `IMPLEMENTATION_STATUS.md`。`OPERATIONS.md` §7、`API_CONTRACT.md` §1.7/§10.6、本文件与实施状态已同步；P6-R 提交以 `de25635` 为父，可回退。
 
 ## A8 联调与性能
 

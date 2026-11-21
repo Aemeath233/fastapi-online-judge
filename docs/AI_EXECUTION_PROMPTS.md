@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-当前入口为 [第 8 节 P6 运维管理 Prompt](#8-p6-运维管理-prompt)，以 A7 验收。P5-R 已通过独立复核，A6R 与 A4 的比赛截止重放证据已回填。P5 补修历史见 `P5_REMEDIATION_PLAN.md`、`P5_REMEDIATION_FOLLOWUP.md` 和 `IMPLEMENTATION_STATUS.md`。
+当前入口为 [P6-R 完整执行 Prompt](P6_REMEDIATION_PLAN.md#8-完整执行-prompt)，基线为 `de25635`。按 A7R 验收，并补齐 A4 批量重判的限流重放与编号边界证据。P6-R 通过独立复核后进入第 9 节 P7。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
@@ -267,6 +267,8 @@ P5 业务交付版本为 `b625864`，收尾补修已通过 A6R。验收记录见
 
 更新实施状态，验收依据为 A7。
 ```
+
+P6 交付版本为 `de25635`。审阅后补修见 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md)，第 8 节可直接转发。
 
 ## 9. P7 联调、压测与交付 Prompt
 

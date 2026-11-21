@@ -146,56 +146,143 @@ go-judge 编译缓存由沙箱 TTL 清理；应用不直接删除沙箱文件。
 
 ## 7. 备份与恢复
 
-### 7.1 备份
+入口不变：`deploy/backup/backup.sh` 与 `deploy/backup/restore.sh`。P6-R 起脚本委托
+`backend/app/backup/`（`python -m app.backup create|restore`），由它复用仓库的
+`storage_write_lock`、配置与存储路径语义；脚本只负责定位解释器（`PYTHON_BIN`，
+默认 `uv run --frozen python`）与传递环境变量。需要 PostgreSQL 客户端
+（`pg_dump`/`pg_restore`/`psql`/`pg_isready`）在 `PATH` 中，且备份机可读私有测试数据卷。
+
+### 7.1 备份（同一快照 + 逐文件校验）
 
 ```bash
 export DATABASE_URL='postgresql+psycopg://oj:***@127.0.0.1:5432/oj'
 export TEST_DATA_DIR='/srv/oj/testdata'
 export BACKUP_ROOT='/srv/oj/backups'
 export BACKUP_RETENTION_DAYS=14
+export BACKUP_STAMP=20261121T041350Z          # 可选；默认 UTC 时间戳
 bash deploy/backup/backup.sh
 ```
 
-产物：`db.dump`（`pg_dump -Fc`）、`testdata.tar.gz`、`manifest.json`（SHA256、字节数、alembic 版本、git commit、表计数、耗时）。备份前检查数据库可达与测试数据目录存在；备份后可另存到异机/对象存储。
+执行顺序（`app/backup/create.py`）：
 
-### 7.2 恢复到新环境
+1. 先取 `storage_write_lock`（PostgreSQL 会话级 advisory lock，命名空间
+   `STORAGE_LOCK_NAMESPACE`）。GC、内容落位与发布使用同一把锁，因此备份期间测试数据
+   不会被删除或替换；备份自身再用 `pg_try_advisory_lock` 串行化，第二个备份立即失败。
+2. 在 `REPEATABLE READ READ ONLY` 事务中 `pg_export_snapshot()`，同一事务内查询表计数、
+   `alembic_version`、`test_suites` 与 `test_cases`；`pg_dump --snapshot=<id>` 用**同一
+   快照**导出。事务在转储与查询期间保持打开；连接中断即整轮失败。
+3. 按 `test_cases` 逐条核对测试数据卷中的输入与答案：存在、普通文件（拒绝符号链接）、
+   字节数与 SHA256 一致；合法零字节文件按 0 字节与空内容哈希处理。套件目录与
+   `manifest.json` 存在只是第一步。内容目录按哈希去重，多个测试集行可共用同一
+   `storage_key`，计数按套件 ID。
+4. 只归档快照引用的内容目录（含草稿套件），随后重新读取归档逐成员核对集合、字节数与
+   SHA256；全部通过后才把 `manifest.json` 写入暂存目录。
+5. 一次 `os.replace` 把暂存目录发布为 `$BACKUP_ROOT/<stamp>`；失败时留在
+   `.incomplete-<stamp>-*` 并写 `FAILED.json`（阶段、脱敏原因），历史完成目录不受影响。
+   保留清理只删除名称形如时间戳且带 `manifest.json` 的目录，不碰未完成目录。
+
+产物（`format_version: 2`）：
+
+| 文件 | 内容 |
+| --- | --- |
+| `db.dump` | `pg_dump -Fc`，来自导出快照 |
+| `testdata.tar.gz` | `testdata/<storage_key>/...`，仅快照引用的内容目录 |
+| `manifest.json` | 快照方式、安全目标标识（host/port/database）、`alembic_version`、git commit、表计数、逐测试点 `{storage_key, case_key, kind, path, bytes, sha256}`、产物 SHA256/字节数、耗时 |
+
+清单不含连接串、用户名或密码；v1 清单仍可被恢复读取（逐文件校验改以转储事实为准）。
+
+### 7.2 恢复到新环境（先校验、后落地）
 
 ```bash
-# 1) 新环境创建空库（示例）
+# 1) 新环境创建空库（示例）；恢复角色需要 CREATEDB 以便建立一次性校验库
 createdb -h 127.0.0.1 -U oj oj_restored
 # 2) 恢复
-export BACKUP_DIR='/srv/oj/backups/20261120T041500Z'
+export BACKUP_DIR='/srv/oj/backups/20261121T041350Z'
 export TARGET_DATABASE_URL='postgresql+psycopg://oj:***@127.0.0.1:5432/oj_restored'
 export TARGET_TEST_DATA_DIR='/srv/oj-restored/testdata'
 bash deploy/backup/restore.sh
 ```
 
-脚本会校验清单 SHA256、检查目标库为空（非空需 `--force`）、`pg_restore --single-transaction`、解包测试数据、核对 `test_suites.storage_key` 对应内容目录存在。恢复后：
+阶段（状态写入 `<TARGET_TEST_DATA_DIR>.restore-state.json`，只前进不回退）：
+
+| 阶段 | 动作 | 失败后目标状态 |
+| --- | --- | --- |
+| `manifest` | 清单结构、两个产物的字节数与 SHA256 | 未改动 |
+| `extract` | 解包到目标同卷的隔离暂存目录；只接受普通文件/目录，拒绝绝对路径、`..`、链接与重复成员 | 未改动 |
+| `verify` | 把转储恢复到一次性暂存库，按 `test_suites`/`test_cases` 逐文件核对字节数与 SHA256（v2 清单的逐文件元数据再交叉核对）；校验库随后 `DROP ... WITH (FORCE)` | 未改动 |
+| `precheck` | 目标库为空（`public` 表数为 0）且目标目录为空 | 未改动 |
+| `database_restored` | `pg_restore --single-transaction --exit-on-error` 写入目标库 | 事务回滚，目标库保持空 |
+| `files_published` | 同卷原子改名发布测试数据；`--force` 时旧目录改名为 `<dir>.replaced-*` 保留 | 数据库已恢复，目录未发布 |
+| `complete` | 用目标库事实复核表计数、迁移版本与逐文件完整性 | — |
+
+重试语义：
+
+- `database_restored` 之后失败：对**同一目标**重跑同一备份会跳过数据库恢复，直接发布
+  文件并继续核对（输出 `resumed from stage=database_restored`）。
+- `verified` 或更早失败：目标未被改动，可直接重跑（也可换另一份备份）。
+- 目标已完成同一备份：拒绝并提示；需要重做时加 `--force`。
+- 目标存在**另一份**备份的未完成恢复（`database_restored`/`files_published`）：拒绝，
+  避免混用；确认覆盖用 `--force`。
+- `--force` 语义：允许非空目标库（`pg_restore --clean --if-exists`）与非空数据目录
+  （旧目录改名保留），但清单、解包与逐文件校验仍在改动目标之前完成；校验失败不会
+  触碰目标。
+
+恢复后的缓存重建显式指向恢复环境（不要复用生产 Redis）：
 
 ```bash
-DATABASE_URL="$TARGET_DATABASE_URL" TEST_DATA_DIR="$TARGET_TEST_DATA_DIR" \
-  uv run --frozen python -m app.cli rebuild-rankings
-DATABASE_URL="$TARGET_DATABASE_URL" TEST_DATA_DIR="$TARGET_TEST_DATA_DIR" \
-  uv run --frozen python -m app.cli rebuild-contest-standings <contest_id>
+export DATABASE_URL="$TARGET_DATABASE_URL"
+export TEST_DATA_DIR="$TARGET_TEST_DATA_DIR"
+export REDIS_URL='redis://127.0.0.1:6379/9'      # 隔离实例或独立 DB
+uv run --frozen python -m app.cli rebuild-rankings
+uv run --frozen python -m app.cli rebuild-contest-standings <contest_id>
 ```
 
-### 7.3 目标与实测
+`rebuild-rankings` / `rebuild-contest-standings` 会覆盖对应缓存；恢复环境的 Redis 必须
+独立（演练使用 `127.0.0.1:16379/9`）。历史提交的重判走管理入口或
+`submission_service.create_rejudge_run`，生成 `generation+1` 且沿用原
+`problem_version_id`。
+
+### 7.3 凭据处理
+
+- 连接参数解析后以 `-h/-p/-U/-d` 传参，密码只通过子进程的 `PGPASSWORD` 环境变量传递，
+  不出现在命令行、清单或交付日志。
+- 子进程 stdout/stderr 在进入异常或输出前统一替换密码（含 URL 编码形式）与完整连接串；
+  失败信息保留阶段名与 `host:port/database` 短标识，便于定位。
+- 备份产物包含源码与私有测试数据，备份根目录与文件权限按现有运维要求限制。
+
+### 7.4 目标与实测
 
 - 初始目标：RPO 24 小时、RTO 4 小时。
 - 单机全量备份的 RPO 取决于备份频率；建议每日至少一次，重要变更前额外备份。
-- 恢复耗时受数据库大小、测试数据体积与磁盘影响。
+- 恢复耗时受数据库大小、测试数据体积与磁盘影响；`verify` 阶段需要额外一次数据库恢复
+  与逐文件哈希，时间约为目标库恢复的 1–2 倍。
 
-**2026-11-20 演练实测**（隔离 PostgreSQL 17.6 + Redis 7.4，Windows 本机；数据集：2 用户、1 题、1 测试集、1 场比赛、1 条 AC 提交）：
+**2026-11-21 演练**（隔离 PostgreSQL 17.6 + Redis 7.4，Windows 本机；数据集：3 用户、
+2 题、2 测试集（4 测试点、含 1 个零字节答案）、1 场比赛、3 条提交，源库 2 个内容目录）：
 
-| 步骤 | 命令/结果 | 耗时 |
+| 步骤 | 命令与结果 | 耗时 |
 | --- | --- | --- |
-| 备份 | `backup.sh`：db.dump 81,147 B、testdata.tar.gz 448 B，清单校验通过 | 1 s |
-| 恢复 | `restore.sh`：校验 SHA256、`pg_restore --single-transaction`、解包、核对 `storage_key` | 1 s（命令墙钟 2.7 s） |
-| 榜单重建 | `rebuild-rankings` / `rebuild-contest-standings 1` | 各 1.9 s |
-| 恢复后 API 验证 | 题目、比赛、提交详情、源码、比赛榜均 200；提交 AC、榜单 solved=1 | 0.34 s |
+| 备份 | `backup.sh`：`db.dump` 81,973 B、`testdata.tar.gz` 803 B；manifest 计数 3/2/3/1/2/4，逐文件 8 条校验通过 | 0.65 s（墙钟 1.98 s） |
+| 恢复 | `restore.sh` 到新库 `oj_p6r_rehearsal_restored` + 新目录：校验、暂存库核对、`pg_restore --single-transaction`、发布、复核全部通过 | 3.29 s（墙钟 4.68 s） |
+| 榜单重建 | `rebuild_practice_cache` 2 条、`rebuild_contest_standings` 2 条，与源库 entries 完全一致 | 含于下行的 0.24 s |
+| 恢复后读取 | 题目 slug/标题、3 条提交源码、比赛榜 entries 与源库逐字段一致 | 0.24 s（墙钟 1.60 s） |
+| 同版本重判 | 恢复库历史提交创建 `generation 2`，`problem_version_id` 与提交绑定版本一致，状态 `QUEUED` | 含于上方 |
+| 坏备份 | 缺测试点文件的归档（SHA256 自洽）：exit 1，`stage=verify`，目标库 0 张表、目标目录未创建 | 3.22 s |
+| 安全重试 | 同一空目标换正常备份：exit 0，3 用户/2 题/3 提交/2 套件/4 测试点 | 2.25 s（墙钟 3.59 s） |
 
-本次数据集很小，RTO 约数秒；实际 RTO 按数据库/测试数据体积与磁盘吞吐估算。单机备份频率决定 RPO（建议每日至少一次，重要变更前额外备份）。
+数据集很小，RTO 为秒级仅证明流程；正式环境按数据库与测试数据体积、磁盘吞吐和
+`verify` 阶段的额外恢复估算。备份与恢复的失败注入、并发 GC 互斥、`--force` 覆盖与
+凭据脱敏由 `backend/tests/test_p6r_backup.py` 在目标栈复跑。
+
+### 7.5 已知限制
+
+- 备份需要 `uv`/Python 运行环境与 PostgreSQL 客户端；备份机必须能读私有测试数据卷，
+  且与数据库使用同一 `STORAGE_LOCK_NAMESPACE`（否则无法与 GC 互斥）。
+- 恢复的 `verify` 阶段需要目标角色具备 `CREATEDB`（创建一次性校验库）。若不允许，
+  应预先提供一个可用的校验库并扩展脚本，而不是跳过逐文件核对。
+- 归档与数据库均未加密；备份根目录的访问控制由部署环境负责。
 
 ## 8. 变更记录
 
 - 2026-11-20：P6 初版；管理概览、审计、批量重判、榜单重建、清理与备份恢复脚本。
+- 2026-11-21：P6-R；备份改为同一快照（`storage_write_lock` + `pg_export_snapshot` + `pg_dump --snapshot`），逐测试点校验与原子发布；恢复改为隔离解包、暂存库核对、阶段状态与同目标重试；脚本输出与清单去除凭据；批量重判改为先幂等后限流并校验正 bigint 编号。

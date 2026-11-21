@@ -68,6 +68,7 @@ select = ["E", "F", "I", "UP", "B"]
 "tests/test_p5_remediation.py" = ["F401", "F811"]
 "tests/test_p5_worker.py" = ["F811"]
 "tests/test_admin_ops.py" = ["F401", "F811"]
+"tests/test_p6r_backup.py" = ["F401", "F811"]
 
 [tool.mypy]
 python_version = "3.12"

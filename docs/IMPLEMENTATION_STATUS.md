@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-20。P6 运维管理已完成并交付，等待独立复核。P7 待开始。
+最后更新为 2026-11-21。P6-R 补修已实现并交付，等待独立复核。P7 待开始。
 
 ## 当前进度
 
@@ -14,10 +14,10 @@
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
-| P6 运维管理 | ✅ 完成（2026-11-20，含备份恢复实演） | A7（已逐项回填） |
+| P6 运维管理 | ✅ P6-R 修订完成（2026-11-21） | A7（原交付）、A7R（已逐项回填）、A4 批量重判条目 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P6 已交付、等待独立复核**。复核通过后按 [P7 联调、压测与交付 Prompt](AI_EXECUTION_PROMPTS.md#9-p7-联调压测与交付-prompt) 进入 A8。
+当前阶段为 **P6-R 补修完成、等待独立复核**。修订基线 `de25635`，方案见 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md)。A7R 与 A4 批量重判条目已按实测回填；复核通过后进入 P7。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1091,3 +1091,68 @@ A4 的比赛截止重放和 A6R 已回填。A4 的批量重判条目由 P6 完�
 ### 下一步
 
 P6 交付等待独立复核；通过后进入 P7 联调、压测与交付（A8）。
+
+## P6 独立复核与补修入口（2026-11-21）
+
+复核基线为 `de25635`，父提交 `ac77937`。在目标隔离 PostgreSQL／Redis 栈复跑后端全量及单测，294 通过、27 跳过。前端 56 通过，Ruff、格式检查、mypy、前端类型检查和构建均通过。
+
+用真实脚本和替身数据库命令确认，只有目录而无测试点的归档可通过恢复，无法解包时脚本已写完数据库，连接失败会在 stderr 打印带虚构密码的 URL。用真实隔离数据库和 Redis 确认，限额耗尽后的同键同内容重放返回 429，合法与越界编号混合时报 500。上次的正常恢复记录保留在 A7。
+
+修订步骤、回归预期与完整 Prompt 见 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md)。当前验收项为 A7R 和 A4 的批量重判条目。
+
+## P6-R 补修交付（2026-11-21）
+
+基线 `de25635`（父提交 `ac77937`）。按 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md) 第 8 节完成 R1–R5，验收依据为 A7R 与 A4 批量重判条目。
+
+### 已完成改动
+
+| 编号 | 交付 | 位置 |
+| --- | --- | --- |
+| R1 | 同一快照 + 逐测试点校验 + 原子发布：`storage_write_lock` → `REPEATABLE READ READ ONLY` 导出快照 → `pg_dump --snapshot` → 同事务查询计数/迁移版本/测试点 → 逐文件核对存在性、字节数、SHA256（允许零字节）→ 归档回读校验 → 一次改名发布；失败留在 `.incomplete-*` 并写 `FAILED.json`，保留清理只删带清单的完成目录；并发备份用 advisory try-lock 串行化 | `backend/app/backup/{pg,manifest,archive,create}.py`、`deploy/backup/backup.sh` |
+| R2 | 恢复顺序与重试：清单校验 → 隔离解包（拒绝绝对路径/`..`/链接/重复成员）→ 一次性暂存库按转储事实逐文件核对 → 空目标预检 → `pg_restore --single-transaction` → 同卷原子发布 → 复核；阶段状态写入 `<dir>.restore-state.json`，`database_restored` 后失败可对同一目标续跑；`--force` 覆盖非空库/目录并保留旧目录；v1 清单仍可恢复 | `backend/app/backup/restore.py`、`deploy/backup/restore.sh` |
+| R3 | 凭据脱敏：连接参数走 `-h/-p/-U/-d`，密码只经 `PGPASSWORD`；子进程 stdout/stderr 经 `Redactor` 替换密码（含 URL 编码）与完整连接串；清单改为 `{host, port, database}`，无用户名/密码/URL | `backend/app/backup/pg.py`、`manifest.py` |
+| R4 | 批量重判顺序：结构校验 → 幂等查询（同哈希 200、异哈希 409）→ 事务锁复查 → 运行时上限 → 分钟限流；重放不消耗配额，只有新批次计费并在提交后失效缓存 | `backend/app/services/ops.py` |
+| R5 | 编号范围：每个 `submission_ids` 元素在业务查询、批次写入与限流计数前校验 `1..9223372036854775807`；越界/0/负值/非整数 422，混排整批拒绝且无写入 | `backend/app/services/ops.py` |
+| 入口 | `python -m app.backup create\|restore`；脚本只负责解释器与环境变量（默认 `uv run --frozen --quiet python`） | `backend/app/backup/__main__.py` |
+| 回归 | 脚本级 14 项（快照一致、GC 互斥、并发同戳、缺文件/不可解包/哈希不符、续跑、`--force`、跨备份状态、目标库缺失、v1 兼容、脱敏、恢复后重建与重判）；API 3 项（重放先于限流、并发同键、bigint 边界）；纯逻辑 10 项 | `backend/tests/test_p6r_backup.py`、`backend/tests/test_admin_ops.py`、`backend/tests_unit/test_backup_manifest.py` |
+| 文档 | OPERATIONS §7 重写（快照/锁/格式/阶段/重试/脱敏/RPO-RTO）、API_CONTRACT §1.7/§10.6、A7R 与 A4 回填 | `docs/OPERATIONS.md`、`docs/API_CONTRACT.md`、`docs/ACCEPTANCE_CHECKLIST.md` |
+
+### 实际验证
+
+环境：本机独立 PostgreSQL 17.6 + Redis 7.4（`127.0.0.1:15432/16379`），测试库 `oj_test`；PostgreSQL 客户端通过 `OJ_PG_BIN` 注入。WSL/Docker 仍被安全策略拦截，未使用 `compose.test.yml`；已关闭的 PostgreSQL 16/Redis 5 回退栈保持关闭。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端静态 | `ruff check .` → All checks passed；`ruff format --check .` → 107 files；`mypy app` → Success，74 source files |
+| 后端全量 + 单测 | `pytest -q tests tests_unit --basetemp=<独立目录>` → **321 passed、27 skipped，396.07 s** |
+| P6-R 定向 | `pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → **22 passed，139.75 s**（14 + 8） |
+| 纯逻辑 | `pytest -q tests_unit` → **20 passed，1.32 s** |
+| 前端 | `pnpm test` → 56 passed；`type-check` 通过；`vite build` ✓ 1.98 s（Monaco 体积告警仍在）；本轮无前端改动 |
+| 脚本默认解释器 | 不设 `PYTHON_BIN` 时 `backup.sh` 经 `uv run --frozen --quiet python` 正常完成（0.81 s） |
+
+### 恢复演练（2026-11-21）
+
+数据集：3 用户、2 题、2 测试集（4 测试点，含 1 个零字节答案）、1 场比赛、3 条提交；源库 2 个内容目录、9 KB 测试数据。
+
+| 步骤 | 结果 | 耗时 |
+| --- | --- | --- |
+| 备份 | `db.dump` 81,973 B、`testdata.tar.gz` 803 B；清单计数 3/2/3/1/2/4，8 条逐文件校验通过 | 0.65 s（墙钟 1.98 s） |
+| 恢复 | 新库 + 新目录：清单/解包/暂存库核对/单事务恢复/发布/复核全部通过 | 3.29 s（墙钟 4.68 s） |
+| 榜单与重判 | 练习榜 2、比赛榜 2，entries 与源库逐字段一致；3 条源码一致；历史提交 generation 2 且版本一致 | 0.24 s（墙钟 1.60 s） |
+| 坏备份 | 缺测试点文件的归档：exit 1，`stage=verify`，目标库 0 表、无目标目录 | 3.22 s |
+| 安全重试 | 同一空目标换正常备份：exit 0，全部计数与文件核对通过 | 2.25 s（墙钟 3.59 s） |
+
+详细阶段、`--force` 语义与 RPO/RTO 说明见 `docs/OPERATIONS.md` §7.2–7.4。
+
+### 已知限制与待验项
+
+- 目标栈为本机独立实例，未在 Linux/CI 目标机复跑；WSL 被安全策略拦截，`deploy/compose.test.yml` 未参与本轮验证。
+- 恢复后的“同版本重判”只创建 `QUEUED` run 并核对版本，不执行真实沙箱；真实 go-judge 判题沿用 P5/A6R 证据（go-judge 端口 5050 未启动，27 项真实沙箱用例按标记跳过）。
+- `verify` 阶段需要目标角色具备 `CREATEDB`（一次性校验库）；未提供跳过开关，避免降低校验强度。
+- 备份耗时随数据库与测试数据体积增长；本次数据集很小，RTO 秒级仅证明流程，正式环境需按体积估算（`verify` 额外一次数据库恢复）。
+- `tests/test_p6r_backup.py` 依赖 PostgreSQL 客户端与 `STORAGE_LOCK_NAMESPACE` 一致；缺失 `pg_dump` 时按 skip 处理。
+- 前端 `/admin/ops` 本轮无改动，浏览器走查仍留到 P7。
+
+### 下一步
+
+P6-R 等待独立复核；通过后进入 P7 联调、压测与交付（A8）。

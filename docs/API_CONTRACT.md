@@ -133,6 +133,7 @@
   - 练习与比赛提交即使源码相同，也因 `scope` 不同而互不冲突；重判哈希由 `submission_id` 与 `reason` 决定。
 - 相同 `scope` 下相同键 + 相同 `request_hash`：返回**原受理结果**，状态码同为 202，响应体与首次一致（同一 `submission_id`、原 `submitted_at`）。幂等重放**不重新校验比赛窗口、配额或语言当前状态**，但重新执行身份、会话、CSRF 与当前访问权限检查 [定稿，回应方案 §7.1 的 202/200 二选一]。初查、取得并发保护后的复查与写入冲突回滚后的处理共用同一授权判定；比赛取消时重放返回 409 `CONTEST_CANCELLED`，权限不足时不泄露原受理信息。
 - 相同 `scope` 下相同键 + 不同内容：409 `IDEMPOTENCY_KEY_CONFLICT`。
+- **管理端批量重判的判定顺序 [P6-R]**：`scope=rejudge.batch` 的幂等查询先于运行时批量上限与分钟限流；重放不消耗限流计数，配额用尽时仍返回原 200（§10.6）。
 - 缺少键：422 `IDEMPOTENCY_KEY_REQUIRED`。
 - 提交按钮网络重试必须复用同一键（前端约定，A5 验收）。
 
@@ -842,6 +843,10 @@ worst_case_seconds =
 `POST /admin/rejudge-batches`，头：`X-CSRF-Token`、`Idempotency-Key`（必填，`scope=rejudge.batch`）。
 
 请求体：`{"submission_ids": string[], "reason": string | null}`。`submission_ids` 非空、去重、单次上限 `BATCH_REJUDGE_MAX_ITEMS`（默认 50），超限或重复 → 422 `VALIDATION_ERROR`；`reason` 非空时 1–200 字符。管理端另有分钟级限流（默认 10 次/分钟）→ 429 `RATE_LIMITED`。
+
+**编号范围 [P6-R]**：`submission_ids` 的每个元素必须规范化后落在 PostgreSQL `bigint` 正数范围 `1..9223372036854775807`。`0`、负值、超出上限、非十进制整数一律 422 `VALIDATION_ERROR`，`details.fields` 指向 `submission_ids`；该校验发生在任何业务查询、批次写入与限流计数之前，合法与越界混排时整批拒绝、无部分落库、不消耗限流配额。范围内的不存在编号仍按单项 `NOT_FOUND` 处理（部分成功语义不变）。
+
+**处理顺序 [P6-R]**：结构校验（含编号范围）→ 按 `(admin, rejudge.batch, key)` 查幂等记录（同哈希 200 返回原 JSON，异哈希 409 `IDEMPOTENCY_KEY_CONFLICT`）→ 取得每管理员、每作用域事务锁后复查 → 运行时批量上限 `BATCH_REJUDGE_MAX_ITEMS` → 分钟限流 → 创建新批次。**重放不执行运行时上限与限流**：配额已用尽时同键同内容重放仍为 200，且不新增批次、run、outbox、审计或限流计数；只有真正的新批次才计费并推进缓存代次。并发同键请求在锁内复查后复用同一批次，两次均返回 200。
 
 行为：按提交 ID 升序逐条加锁，保持 submission → run 锁序；逐条复用 §10.3 的重判规则。每项独立 savepoint，失败项记录 `NOT_FOUND`、`REJUDGE_IN_PROGRESS` 或 `REJUDGE_CONFLICT`，成功项创建 `generation+1` 的 `QUEUED` run 并写 outbox。批次、逐项结果、审计与幂等记录同事务提交；提交后按受影响比赛推进榜单代次。
 

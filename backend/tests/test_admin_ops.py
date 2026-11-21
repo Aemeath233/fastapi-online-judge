@@ -1,14 +1,24 @@
-"""P6 运维：概览、审计、评测运行查询、受限批量重判与榜单重建（A7）。"""
+"""P6 运维：概览、审计、评测运行查询、受限批量重判与榜单重建（A7/A7R）。"""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import func, select
 
 from app.core.db import session_scope
-from app.models import AuditLog, JudgeRun, RejudgeBatch, RejudgeBatchItem, Submission
+from app.core.redis_client import get_redis
+from app.models import (
+    AuditLog,
+    JudgeRun,
+    OutboxEvent,
+    RejudgeBatch,
+    RejudgeBatchItem,
+    Submission,
+    User,
+)
 from app.schemas.ops import JudgeProbe
 from app.services import ops
 from tests.conftest import get_csrf, write
@@ -25,6 +35,8 @@ from tests.test_contests import (
 
 pytestmark = pytest.mark.asyncio
 
+MAX_BIGINT = 2**63 - 1
+
 
 @pytest.fixture(autouse=True)
 def relax_limits(monkeypatch):
@@ -35,13 +47,29 @@ def relax_limits(monkeypatch):
     monkeypatch.setattr(submission_service.settings, "submit_pending_limit", 50)
 
 
-async def _counts() -> tuple[int, int, int, int]:
+async def _counts() -> tuple[int, int, int, int, int, int]:
+    """提交、run、批次、批次项、outbox、审计的行数快照。"""
     async with session_scope() as db:
-        submissions = (await db.execute(select(func.count()).select_from(Submission))).scalar_one()
-        runs = (await db.execute(select(func.count()).select_from(JudgeRun))).scalar_one()
-        batches = (await db.execute(select(func.count()).select_from(RejudgeBatch))).scalar_one()
-        items = (await db.execute(select(func.count()).select_from(RejudgeBatchItem))).scalar_one()
-    return int(submissions), int(runs), int(batches), int(items)
+        values = []
+        for model in (
+            Submission,
+            JudgeRun,
+            RejudgeBatch,
+            RejudgeBatchItem,
+            OutboxEvent,
+            AuditLog,
+        ):
+            values.append((await db.execute(select(func.count()).select_from(model))).scalar_one())
+    return tuple(int(value) for value in values)  # type: ignore[return-value]
+
+
+async def _admin_id() -> int:
+    async with session_scope() as db:
+        return (await db.execute(select(User.id).where(User.username == "root"))).scalar_one()
+
+
+def _rate_key(actor_id: int) -> str:
+    return f"rl:admin:batch-rejudge:{actor_id}"
 
 
 async def test_overview_reports_queue_se_and_judge(admin, users, monkeypatch):
@@ -213,3 +241,143 @@ async def test_rebuild_practice_and_contest_standings(admin, users):
             .all()
         )
         assert len(actions) == 2
+
+
+# ---------- A7R.4 批量重判幂等与限流顺序 ----------
+
+
+async def test_batch_replay_precedes_rate_limit(admin, users, monkeypatch):
+    """限额用尽后：同键同内容仍返回原 200，异内容 409，新 key 才 429（A7R.4）。"""
+    problem = await publish_flow(admin, slug="p6r-replay-limit")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-10))
+    await register_all(contest["id"], ["alice"])
+    submission, _ = await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="AC", minute=1
+    )
+    monkeypatch.setattr(ops.settings, "batch_rejudge_per_minute", 1)
+    actor_id = await _admin_id()
+    rate_key = _rate_key(actor_id)
+
+    headers = await get_csrf(admin)
+    headers["Idempotency-Key"] = "p6r-replay-key"
+    payload = {"submission_ids": [str(submission)], "reason": "R4 回归"}
+    first = await admin.post("/api/v1/admin/rejudge-batches", headers=headers, json=payload)
+    assert first.status_code == 200, first.text
+    assert await get_redis().get(rate_key) == "1"
+
+    # 同键同内容：配额已用尽也不报 429，且不重复计数、不新增任何行。
+    before = await _counts()
+    replay = await admin.post("/api/v1/admin/rejudge-batches", headers=headers, json=payload)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+    assert await _counts() == before
+    assert await get_redis().get(rate_key) == "1"
+
+    # 同键异内容：409，同样在限流之前判定。
+    conflict = await admin.post(
+        "/api/v1/admin/rejudge-batches",
+        headers=headers,
+        json={"submission_ids": [str(submission)], "reason": "不同内容"},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+    assert await _counts() == before
+    assert await get_redis().get(rate_key) == "1"
+
+    # 新 key：429，且没有新批次、run、outbox 或审计记录。
+    fresh = await get_csrf(admin)
+    fresh["Idempotency-Key"] = "p6r-replay-key-new"
+    limited = await admin.post(
+        "/api/v1/admin/rejudge-batches",
+        headers=fresh,
+        json={"submission_ids": [str(submission)], "reason": "新请求"},
+    )
+    assert limited.status_code == 429
+    assert limited.json()["code"] == "RATE_LIMITED"
+    assert await _counts() == before
+
+
+async def test_batch_concurrent_same_key_creates_one_batch(admin, users, monkeypatch):
+    """两个并发的同键同内容请求：两次 200、同一批次，只落库一份（A7R.4）。"""
+    problem = await publish_flow(admin, slug="p6r-concurrent")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-10))
+    await register_all(contest["id"], ["alice"])
+    submission, _ = await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="WA", minute=1
+    )
+    monkeypatch.setattr(ops.settings, "batch_rejudge_per_minute", 10)
+    headers = await get_csrf(admin)
+    headers["Idempotency-Key"] = "p6r-concurrent-key"
+    payload = {"submission_ids": [str(submission)], "reason": "并发同键"}
+    before = await _counts()
+
+    url = "/api/v1/admin/rejudge-batches"
+    first, second = await asyncio.gather(
+        admin.post(url, headers=headers, json=payload),
+        admin.post(url, headers=headers, json=payload),
+    )
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert first.json() == second.json()
+    after = await _counts()
+    # submissions 不变；新增 1 个 run、1 个批次、1 个批次项、1 个 outbox，
+    # 审计为批次级 1 条 + 逐项 1 条。
+    assert after[0] == before[0]
+    assert after[1] == before[1] + 1
+    assert after[2] == before[2] + 1
+    assert after[3] == before[3] + 1
+    assert after[4] == before[4] + 1
+    assert after[5] == before[5] + 2
+
+
+# ---------- A7R.5 批量提交编号边界 ----------
+
+
+async def test_batch_ids_out_of_bigint_range_rejected_before_writes(admin, users, monkeypatch):
+    """越界/0/负值在任何业务写入与限流计数前返回 422（A7R.5）。"""
+    problem = await publish_flow(admin, slug="p6r-range")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-10))
+    await register_all(contest["id"], ["alice"])
+    submission, _ = await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="AC", minute=1
+    )
+    monkeypatch.setattr(ops.settings, "batch_rejudge_per_minute", 10)
+    actor_id = await _admin_id()
+    rate_key = _rate_key(actor_id)
+    before = await _counts()
+
+    url = "/api/v1/admin/rejudge-batches"
+    headers = await get_csrf(admin)
+    headers["Idempotency-Key"] = "p6r-range-invalid"
+    for value in ("0", "-1", str(MAX_BIGINT + 1), "99999999999999999999999", "abc", "1.5"):
+        response = await admin.post(url, headers=headers, json={"submission_ids": [value]})
+        assert response.status_code == 422, (value, response.text)
+        body = response.json()
+        assert body["code"] == "VALIDATION_ERROR"
+        assert body["details"]["fields"][0]["field"] == "submission_ids"
+
+    # 合法与越界混排：整批拒绝，无部分落库、无限流消耗。
+    mixed = await admin.post(
+        url, headers=headers, json={"submission_ids": [str(submission), str(MAX_BIGINT + 1)]}
+    )
+    assert mixed.status_code == 422, mixed.text
+    assert mixed.json()["code"] == "VALIDATION_ERROR"
+    assert await _counts() == before
+    assert await get_redis().get(rate_key) is None
+
+    # 最大合法值本身仍按业务存在性处理（单项 NOT_FOUND），不是 422。
+    max_headers = await get_csrf(admin)
+    max_headers["Idempotency-Key"] = "p6r-range-max"
+    max_valid = await admin.post(
+        url, headers=max_headers, json={"submission_ids": [str(MAX_BIGINT)]}
+    )
+    assert max_valid.status_code == 200, max_valid.text
+    assert max_valid.json()["items"][0]["error_code"] == "NOT_FOUND"
+    assert await get_redis().get(rate_key) == "1"
+
+    # 已存在的合法提交正常重判。
+    ok_headers = await get_csrf(admin)
+    ok_headers["Idempotency-Key"] = "p6r-range-ok"
+    accepted = await admin.post(url, headers=ok_headers, json={"submission_ids": [str(submission)]})
+    assert accepted.status_code == 200, accepted.text
+    item = accepted.json()["items"][0]
+    assert (item["status"], item["generation"]) == ("accepted", 2)
