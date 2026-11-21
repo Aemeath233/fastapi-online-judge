@@ -26,7 +26,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.backup.create import prune_backups
 from app.backup.pg import PgTarget
+from app.backup.restore import DIR_MARKER
 from app.core.db import session_scope
 from app.models import Contest, Submission
 from app.models import TestCase as CaseModel
@@ -667,7 +669,9 @@ async def test_restore_rebuilds_cache_and_rejudges(admin, users, tmp_path, targe
 import asyncio, json
 from sqlalchemy import select
 from app.core.db import session_scope
+from app.backup.create import prune_backups
 from app.backup.pg import PgTarget
+from app.backup.restore import DIR_MARKER
 from app.models import Contest, Submission, User
 from app.services import contest_standings, rankings
 from app.services.submission_service import create_rejudge_run
@@ -894,15 +898,16 @@ async def test_restore_fails_when_target_database_missing(admin, users, tmp_path
     assert int(leftovers) == 0
 
 
-async def test_restore_refuses_other_backup_unfinished_state(
+async def test_restore_unverifiable_state_keeps_nonempty_guard(
     admin, users, tmp_path, target_database
 ):
-    """目标存在另一份备份的未完成恢复时拒绝混用；--force 才覆盖（A7R.2）。"""
-    backup, _, _ = await _prepared_backup(admin, users, tmp_path)
+    """旧版/身份不符的状态不得放宽非空保护，只能显式 --force 覆盖（A7R.7）。"""
+    backup, counts, facts = await _prepared_backup(admin, users, tmp_path)
     name, url = await target_database("stale")
     target_dir = (tmp_path / "target-stale" / "testdata").resolve()
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     state_path = Path(str(target_dir) + ".restore-state.json")
+    # P6-R 首版状态：没有 state_version / attempt_id，无法核实任何阶段
     state_path.write_text(
         json.dumps(
             {
@@ -915,15 +920,24 @@ async def test_restore_refuses_other_backup_unfinished_state(
         ),
         encoding="utf-8",
     )
+    engine = create_async_engine(url, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("create table unrelated_business_row (id int)"))
+    finally:
+        await engine.dispose()
 
     refused = await _restore(backup, url, target_dir)
     assert refused.returncode != 0
-    assert "另一份备份的未完成恢复" in refused.stderr
+    assert "目标库非空" in refused.stderr
     assert not target_dir.exists()
+    # 旧状态没有被当成当前尝试的证据，也没有被静默放宽
+    current = json.loads(state_path.read_text(encoding="utf-8"))
+    assert current.get("state_version") != 2
 
     forced = await _restore(backup, url, target_dir, "--force")
     assert forced.returncode == 0, forced.stdout + forced.stderr
-    assert target_dir.is_dir()
+    await _assert_restored(url, target_dir, counts, facts)
 
 
 async def test_restore_accepts_v1_manifest(admin, users, tmp_path, target_database):
@@ -945,3 +959,275 @@ async def test_restore_accepts_v1_manifest(admin, users, tmp_path, target_databa
     restored = await _restore(legacy, url, target_dir)
     assert restored.returncode == 0, restored.stdout + restored.stderr
     await _assert_restored(url, target_dir, counts, facts)
+
+
+# ---------- A7R.7 R6 恢复身份 / R7 提交后断点 / R8 保留清理 ----------
+
+
+async def _set_nickname(username: str, nickname: str) -> None:
+    async with session_scope() as db:
+        await db.execute(
+            text("update users set nickname = :nickname where username = :username"),
+            {"nickname": nickname, "username": username},
+        )
+
+
+async def _nickname(url: str, username: str) -> str:
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            return (
+                await conn.execute(
+                    text("select nickname from users where username = :username"),
+                    {"username": username},
+                )
+            ).scalar_one()
+    finally:
+        await engine.dispose()
+
+
+async def _marker_row(url: str) -> dict[str, str] | None:
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "select attempt_id::text, restored_at::text "
+                        "from public.oj_restore_marker limit 1"
+                    )
+                )
+            ).first()
+    finally:
+        await engine.dispose()
+    return {"attempt_id": row[0], "restored_at": row[1]} if row else None
+
+
+def _state_of(target_dir: Path) -> dict:
+    resolved = target_dir.resolve()
+    return json.loads(Path(str(resolved) + ".restore-state.json").read_text(encoding="utf-8"))
+
+
+async def _backup_pair(admin, users, tmp_path) -> tuple[Path, Path, dict, list]:
+    """同计数、同测试文件、仅昵称不同的 A/B 两份真实备份（R6）。"""
+    problem = await publish_flow(admin, slug=f"p6r-ab-{uuid4().hex[:6]}")
+    contest = await make_contest(admin, [problem], start_delta=timedelta(minutes=-10))
+    await register_all(contest["id"], ["alice"])
+    await seed_contest_submission(
+        contest=contest, label="A", username="alice", verdict="AC", minute=2
+    )
+    counts = await db_counts()
+    facts = await case_facts()
+    root = tmp_path / "backups"
+
+    await _set_nickname("alice", "A 昵称")
+    first = await create_backup(root, "20260103T000000Z")
+    assert first.returncode == 0, first.stdout + first.stderr
+    await _set_nickname("alice", "B 昵称")
+    second = await create_backup(root, "20260103T000100Z")
+    assert second.returncode == 0, second.stdout + second.stderr
+
+    backup_a = root / "20260103T000000Z"
+    backup_b = root / "20260103T000100Z"
+    manifest_a = json.loads((backup_a / "manifest.json").read_text(encoding="utf-8"))
+    manifest_b = json.loads((backup_b / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest_a["counts"] == manifest_b["counts"]
+    assert manifest_a["testdata"]["files"] == manifest_b["testdata"]["files"]
+    assert manifest_a["files"]["db.dump"]["sha256"] != manifest_b["files"]["db.dump"]["sha256"]
+    return backup_a, backup_b, counts, facts
+
+
+async def test_restore_state_isolated_between_attempts(admin, users, tmp_path, target_database):
+    """A 已恢复后 B 以 --force 在写库前失败：状态归 B，普通重试保护 A 的数据（R6）。"""
+    backup_a, backup_b, counts, facts = await _backup_pair(admin, users, tmp_path)
+    _, url = await target_database("ab")
+    target_dir = tmp_path / "target-ab" / "testdata"
+
+    first = await _restore(backup_a, url, target_dir)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert await _nickname(url, "alice") == "A 昵称"
+    marker_a = await _marker_row(url)
+    assert marker_a is not None
+
+    # B 明确覆盖，但在写库前失败：状态身份应切到 B，数据仍是 A
+    failed = await _restore(backup_b, url, target_dir, "--force", OJ_BACKUP_FAULT_STAGE="database")
+    assert failed.returncode != 0
+    assert "stage=database" in failed.stderr
+    state = _state_of(target_dir)
+    assert state["state_version"] == 2
+    assert (
+        state["backup"]["db.dump"]
+        == (
+            json.loads((backup_b / "manifest.json").read_text(encoding="utf-8"))["files"][
+                "db.dump"
+            ]["sha256"]
+        )
+    )
+    assert state["stage"] == "verified"
+    assert await _nickname(url, "alice") == "A 昵称"
+    assert await _marker_row(url) == marker_a
+
+    # 普通重试：状态身份是 B，但数据库标记属于 A，不得跳过非空保护
+    refused = await _restore(backup_b, url, target_dir)
+    assert refused.returncode != 0
+    assert "目标库非空" in refused.stderr
+    assert await _nickname(url, "alice") == "A 昵称"
+    assert await _marker_row(url) == marker_a
+
+    # 再次显式覆盖：必须实际写入 B 的业务数据
+    forced = await _restore(backup_b, url, target_dir, "--force")
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    assert await _nickname(url, "alice") == "B 昵称"
+    assert (await _marker_row(url) or {}).get("attempt_id") != (marker_a or {}).get("attempt_id")
+    await _assert_restored(url, target_dir, counts, facts)
+
+
+async def test_restore_resumes_after_database_commit_without_state(
+    admin, users, tmp_path, target_database
+):
+    """数据库已提交、状态未落盘：同一备份续跑且不重复写库（R7）。"""
+    backup, counts, facts = await _prepared_backup(admin, users, tmp_path)
+    _, url = await target_database("commit")
+    target_dir = tmp_path / "target-commit" / "testdata"
+
+    failed = await _restore(backup, url, target_dir, OJ_BACKUP_FAULT_STAGE="after_database_commit")
+    assert failed.returncode != 0
+    assert "stage=after_database_commit" in failed.stderr
+    state = _state_of(target_dir)
+    assert state["stage"] == "verified"
+    marker = await _marker_row(url)
+    assert marker is not None and marker["attempt_id"] == state["attempt_id"]
+    assert not target_dir.exists()
+
+    resumed = await _restore(backup, url, target_dir)
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert "resumed from stage=database_restored" in resumed.stdout
+    # 恢复标记未被重写：说明数据库恢复没有重复执行
+    assert await _marker_row(url) == marker
+    await _assert_restored(url, target_dir, counts, facts)
+
+
+async def test_restore_resumes_after_publish_without_state(admin, users, tmp_path, target_database):
+    """目录已改名、状态未落盘：识别已发布目录并跳过重复发布（R7）。"""
+    backup, counts, facts = await _prepared_backup(admin, users, tmp_path)
+    _, url = await target_database("publish2")
+    target_dir = (tmp_path / "target-publish2" / "testdata").resolve()
+
+    failed = await _restore(backup, url, target_dir, OJ_BACKUP_FAULT_STAGE="after_publish")
+    assert failed.returncode != 0
+    assert "stage=after_publish" in failed.stderr
+    state = _state_of(target_dir)
+    assert state["stage"] == "database_restored"
+    assert target_dir.is_dir()
+    dir_marker = (target_dir / DIR_MARKER).read_text(encoding="utf-8")
+    assert json.loads(dir_marker)["attempt_id"] == state["attempt_id"]
+
+    resumed = await _restore(backup, url, target_dir)
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert "resumed from stage=files_published" in resumed.stdout
+    # 已发布目录没有被再次改名或覆盖
+    assert (target_dir / DIR_MARKER).read_text(encoding="utf-8") == dir_marker
+    assert not [p for p in target_dir.parent.iterdir() if ".replaced-" in p.name]
+    await _assert_restored(url, target_dir, counts, facts)
+
+
+async def test_restore_refuses_unrelated_non_empty_target(admin, users, tmp_path, target_database):
+    """无关非空目标按原规则拒绝，--force 才覆盖（R7 对照）。"""
+    backup, counts, facts = await _prepared_backup(admin, users, tmp_path)
+    _, url = await target_database("foreign")
+    target_dir = tmp_path / "target-foreign" / "testdata"
+    engine = create_async_engine(url, isolation_level="AUTOCOMMIT")
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("create table foreign_data (id int primary key)"))
+            await conn.execute(text("insert into foreign_data values (1)"))
+    finally:
+        await engine.dispose()
+
+    refused = await _restore(backup, url, target_dir)
+    assert refused.returncode != 0
+    assert "目标库非空" in refused.stderr
+    assert not target_dir.exists()
+
+    forced = await _restore(backup, url, target_dir, "--force")
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    await _assert_restored(url, target_dir, counts, facts)
+
+
+async def test_prune_only_removes_owned_expired_backups(admin, users, tmp_path):
+    """自动清理只删除归属可验证且到期的完成备份（R8）。"""
+    current, _, _ = await _prepared_backup(admin, users, tmp_path)
+    root = current.parent
+    expired = "20251201T000000Z"
+    old = root / expired
+    shutil.copytree(current, old)
+
+    junk = root / "20251202T000000Z"
+    junk.mkdir()
+    (junk / "manifest.json").write_text('{"hello": "not a backup"}', encoding="utf-8")
+    (junk / "db.dump").write_bytes(b"x")
+    (junk / "testdata.tar.gz").write_bytes(b"y")
+
+    broken = root / "20251203T000000Z"
+    shutil.copytree(current, broken)
+    (broken / "manifest.json").write_text("not json", encoding="utf-8")
+
+    missing = root / "20251204T000000Z"
+    shutil.copytree(current, missing)
+    (missing / "testdata.tar.gz").unlink()
+
+    legacy = root / "20251205T000000Z"
+    shutil.copytree(current, legacy)
+    legacy_manifest = json.loads((legacy / "manifest.json").read_text(encoding="utf-8"))
+    legacy_manifest["format_version"] = 1
+    legacy_manifest.pop("tool", None)
+    legacy_manifest.pop("snapshot", None)
+    (legacy / "manifest.json").write_text(
+        json.dumps(legacy_manifest, ensure_ascii=False), encoding="utf-8"
+    )
+
+    staging = root / ".incomplete-20251206T000000Z-deadbeef"
+    staging.mkdir()
+    (staging / "manifest.json").write_text("{}", encoding="utf-8")
+
+    expired_at = time.time() - 10 * 86400
+    for path in (old, junk, broken, missing, legacy, staging):
+        os.utime(path, (expired_at, expired_at))
+
+    removed = prune_backups(root, 7, keep=current)
+    assert removed == 1
+    assert not old.exists()
+    for path in (junk, broken, missing, legacy, staging, current):
+        assert path.exists(), path
+
+    # 当前备份即使过期也受保护
+    os.utime(current, (expired_at, expired_at))
+    assert prune_backups(root, 7, keep=current) == 0
+    assert current.exists()
+
+    # 非正保留期不清理
+    assert prune_backups(root, 0, keep=current) == 0
+    assert prune_backups(root, -1, keep=current) == 0
+
+
+async def test_prune_skips_linked_expired_backup(admin, users, tmp_path):
+    """链接或目录联接不能被当成可清理的真实子目录（R8）。"""
+    current, _, _ = await _prepared_backup(admin, users, tmp_path)
+    root = current.parent
+    link = root / "20251207T000000Z"
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link), str(current)],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            os.symlink(current, link, target_is_directory=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        pytest.skip(f"当前平台不允许创建链接或目录联接：{exc}")
+
+    expired_at = time.time() - 10 * 86400
+    os.utime(current, (expired_at, expired_at))
+    assert prune_backups(root, 7, keep=current) == 0
+    assert link.exists()

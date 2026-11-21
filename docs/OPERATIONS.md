@@ -179,7 +179,10 @@ bash deploy/backup/backup.sh
    SHA256；全部通过后才把 `manifest.json` 写入暂存目录。
 5. 一次 `os.replace` 把暂存目录发布为 `$BACKUP_ROOT/<stamp>`；失败时留在
    `.incomplete-<stamp>-*` 并写 `FAILED.json`（阶段、脱敏原因），历史完成目录不受影响。
-   保留清理只删除名称形如时间戳且带 `manifest.json` 的目录，不碰未完成目录。
+   保留清理只删除**归属可验证**且到期的完成备份：目录名形如时间戳、真实路径就在
+   备份根下、清单为 v2 且 `tool.name == "app.backup"`、两个产物都是普通文件且字节数
+   与清单一致。`.incomplete-*`、v1/自定义目录、清单损坏、产物缺失、符号链接或目录
+   联接、以及本次发布目录一律保留；`BACKUP_RETENTION_DAYS` 为零或负值时不清理。
 
 产物（`format_version: 2`）：
 
@@ -211,21 +214,47 @@ bash deploy/backup/restore.sh
 | `extract` | 解包到目标同卷的隔离暂存目录；只接受普通文件/目录，拒绝绝对路径、`..`、链接与重复成员 | 未改动 |
 | `verify` | 把转储恢复到一次性暂存库，按 `test_suites`/`test_cases` 逐文件核对字节数与 SHA256（v2 清单的逐文件元数据再交叉核对）；校验库随后 `DROP ... WITH (FORCE)` | 未改动 |
 | `precheck` | 目标库为空（`public` 表数为 0）且目标目录为空 | 未改动 |
-| `database_restored` | `pg_restore --single-transaction --exit-on-error` 写入目标库 | 事务回滚，目标库保持空 |
-| `files_published` | 同卷原子改名发布测试数据；`--force` 时旧目录改名为 `<dir>.replaced-*` 保留 | 数据库已恢复，目录未发布 |
-| `complete` | 用目标库事实复核表计数、迁移版本与逐文件完整性 | — |
+| `verified` | 本次尝试的身份与阶段落盘，并立即回读核对 | 未改动 |
+| `database_restored` | `pg_restore` 生成 SQL，`psql -1` 单事务恢复并在**同一事务**写入 `public.oj_restore_marker` | 整库事务回滚，目标库不变 |
+| `files_published` | 暂存目录写入尝试标记后同卷原子改名；`--force` 时旧目录改名为 `<dir>.replaced-*` 保留 | 数据库已恢复，目录未发布 |
+| `complete` | 用目标库事实复核业务计数、迁移版本与逐文件完整性 | — |
 
-重试语义：
+#### 7.2.1 状态身份、断点与 `--force`
 
-- `database_restored` 之后失败：对**同一目标**重跑同一备份会跳过数据库恢复，直接发布
-  文件并继续核对（输出 `resumed from stage=database_restored`）。
-- `verified` 或更早失败：目标未被改动，可直接重跑（也可换另一份备份）。
-- 目标已完成同一备份：拒绝并提示；需要重做时加 `--force`。
-- 目标存在**另一份**备份的未完成恢复（`database_restored`/`files_published`）：拒绝，
-  避免混用；确认覆盖用 `--force`。
-- `--force` 语义：允许非空目标库（`pg_restore --clean --if-exists`）与非空数据目录
-  （旧目录改名保留），但清单、解包与逐文件校验仍在改动目标之前完成；校验失败不会
-  触碰目标。
+状态文件 `state_version: 2` 绑定三件事：**备份身份**（`db.dump` 与 `testdata.tar.gz`
+的已验 SHA256）、**目标身份**（`host:port/database` 与解析后的数据目录）、**本次恢复
+尝试**（随机 UUID）。只有三者都匹配才继承阶段；P6-R 首版（v1）状态没有尝试身份，
+一律按安全路径处理。
+
+断点证据：
+
+- 数据库恢复与 `oj_restore_marker` 在同一事务提交。重试时读取标记，只有 `attempt_id`
+  与状态文件一致才跳过写库；表数、迁移版本或文件哈希相同**不**作为数据库身份证据。
+- 文件发布前把 `.oj-restore-attempt` 写入暂存目录，随原子改名一起进入目标目录。状态
+  停在 `database_restored` 时，只有该文件的 `attempt_id` 一致才跳过发布。
+- 标记的读写边界：`oj_restore_marker` 由恢复工具创建/替换（每次恢复只保留一行），
+  应用从不读取；它可能随之后的备份进入转储，但旧行不会被当成当前尝试的证据。
+  `.oj-restore-attempt` 只在恢复流程读取，不进入测试数据归档；验收后可删除，删除后
+  再遇到中断只能按 `--force` 重做。
+
+| 中断位置 | 重试行为 |
+| --- | --- |
+| 数据库写入前或事务回滚 | 空目标可正常重试；任何非空目标仍走覆盖保护 |
+| 数据库已提交、`database_restored` 未落盘 | 凭同一尝试的标记跳过写库并继续发布（`resumed from stage=database_restored`） |
+| 目录已原子发布、`files_published` 未落盘 | 凭目录标记跳过改名（`resumed from stage=files_published`），不重复覆盖 |
+| 状态或标记身份不符、无法核实 | 不继承阶段，按目标是否非空判断；需要覆盖时 `--force` |
+| 已完成同一备份 | 拒绝；重做加 `--force` |
+
+`--force` 语义：
+
+- 总是开始**新的尝试**（新的 UUID），不继承任何旧阶段；允许非空目标库
+  （`pg_restore --clean --if-exists`）与非空数据目录（旧目录改名保留）。
+- 清单、解包与逐文件校验仍在改动目标之前完成；校验失败不会触碰目标。
+- 新尝试在执行到 `verified` 之前不写状态文件，因此“写库前失败”不会把旧尝试的进度
+  挂到新备份名下。
+
+无法核实的状态如何继续：确认目标库与目录确实是要保留的数据时，不要重试；确实要覆盖
+时显式加 `--force`，并按保留期清理 `<dir>.replaced-*`。不要手工改写状态文件来跳过阶段。
 
 恢复后的缓存重建显式指向恢复环境（不要复用生产 Redis）：
 
@@ -263,12 +292,17 @@ uv run --frozen python -m app.cli rebuild-contest-standings <contest_id>
 | 步骤 | 命令与结果 | 耗时 |
 | --- | --- | --- |
 | 备份 | `backup.sh`：`db.dump` 81,973 B、`testdata.tar.gz` 803 B；manifest 计数 3/2/3/1/2/4，逐文件 8 条校验通过 | 0.65 s（墙钟 1.98 s） |
-| 恢复 | `restore.sh` 到新库 `oj_p6r_rehearsal_restored` + 新目录：校验、暂存库核对、`pg_restore --single-transaction`、发布、复核全部通过 | 3.29 s（墙钟 4.68 s） |
+| 恢复 | `restore.sh` 到新库 `oj_p6r_rehearsal_restored` + 新目录：校验、暂存库核对、单事务恢复（含标记）、发布、复核全部通过 | 3.29 s（墙钟 4.68 s） |
 | 榜单重建 | `rebuild_practice_cache` 2 条、`rebuild_contest_standings` 2 条，与源库 entries 完全一致 | 含于下行的 0.24 s |
 | 恢复后读取 | 题目 slug/标题、3 条提交源码、比赛榜 entries 与源库逐字段一致 | 0.24 s（墙钟 1.60 s） |
 | 同版本重判 | 恢复库历史提交创建 `generation 2`，`problem_version_id` 与提交绑定版本一致，状态 `QUEUED` | 含于上方 |
 | 坏备份 | 缺测试点文件的归档（SHA256 自洽）：exit 1，`stage=verify`，目标库 0 张表、目标目录未创建 | 3.22 s |
 | 安全重试 | 同一空目标换正常备份：exit 0，3 用户/2 题/3 提交/2 套件/4 测试点 | 2.25 s（墙钟 3.59 s） |
+
+**2026-11-21 P6-R 收尾复跑**（同一数据集，`psql -1` + 标记路径）：恢复到
+`oj_p6r_r2_restored` 内部 2.46 s（墙钟 3.70 s）；`public.oj_restore_marker` 与
+`.oj-restore-attempt` 的尝试标识一致，业务计数与逐文件校验通过。R6 状态串用、R7
+提交后断点与 R8 保留清理由 `tests/test_p6r_backup.py` 的失败注入复跑。
 
 数据集很小，RTO 为秒级仅证明流程；正式环境按数据库与测试数据体积、磁盘吞吐和
 `verify` 阶段的额外恢复估算。备份与恢复的失败注入、并发 GC 互斥、`--force` 覆盖与
@@ -278,11 +312,17 @@ uv run --frozen python -m app.cli rebuild-contest-standings <contest_id>
 
 - 备份需要 `uv`/Python 运行环境与 PostgreSQL 客户端；备份机必须能读私有测试数据卷，
   且与数据库使用同一 `STORAGE_LOCK_NAMESPACE`（否则无法与 GC 互斥）。
-- 恢复的 `verify` 阶段需要目标角色具备 `CREATEDB`（创建一次性校验库）。若不允许，
-  应预先提供一个可用的校验库并扩展脚本，而不是跳过逐文件核对。
+- 恢复的 `verify` 阶段需要目标角色具备 `CREATEDB`（创建一次性校验库）；`database`
+  阶段需要目标库 `public` 模式的 CREATE 权限（写恢复标记表）。若不允许，应调整角色
+  权限而不是跳过校验或标记。
+- 临时空间：`verify` 会建一次性库，`database` 阶段在暂存目录生成 `restore.sql`
+  （文本体积与数据库相当）并保留解包后的测试数据；成功后才删除。失败时暂存目录
+  留在 `<dir>.oj-restore-*`，排查后按保留要求清理。
+- 同一目标的并发恢复尚未串行化；操作者需保证同一时间只有一个恢复进程。
 - 归档与数据库均未加密；备份根目录的访问控制由部署环境负责。
 
 ## 8. 变更记录
 
 - 2026-11-20：P6 初版；管理概览、审计、批量重判、榜单重建、清理与备份恢复脚本。
 - 2026-11-21：P6-R；备份改为同一快照（`storage_write_lock` + `pg_export_snapshot` + `pg_dump --snapshot`），逐测试点校验与原子发布；恢复改为隔离解包、暂存库核对、阶段状态与同目标重试；脚本输出与清单去除凭据；批量重判改为先幂等后限流并校验正 bigint 编号。
+- 2026-11-21：P6-R 收尾；恢复状态绑定备份/目标/尝试，数据库恢复与 `oj_restore_marker` 同事务提交，发布目录写 `.oj-restore-attempt`，按真实完成边界续跑；备份保留清理只处理归属可验证且到期的完成备份。

@@ -208,3 +208,37 @@ def test_pg_target_and_redactor_hide_credentials():
     assert "p%40ss-word" not in cleaned
     assert "postgresql+psycopg://" not in cleaned
     assert "connect failed" in cleaned
+
+
+def _state_payload(**overrides) -> dict:
+    from app.backup.restore import STATE_VERSION
+
+    payload = {
+        "state_version": STATE_VERSION,
+        "attempt_id": "11111111-2222-3333-4444-555555555555",
+        "backup": {"db.dump": "a" * 64, "testdata.tar.gz": "b" * 64},
+        "target": {"database": "db.local:5432/oj", "dir": "/srv/oj/testdata"},
+        "stage": "database_restored",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_state_identity_requires_attempt_and_both_artifacts():
+    """状态只在同尝试、同备份（两个产物）、同目标时可继承（A7R.7/R6）。"""
+    from app.backup.restore import _state_matches
+
+    backup = {"db.dump": "a" * 64, "testdata.tar.gz": "b" * 64}
+    target = {"database": "db.local:5432/oj", "dir": "/srv/oj/testdata"}
+
+    assert _state_matches(_state_payload(), backup, target)
+    # 仅归档变化即视为另一份备份
+    other_archive = {"db.dump": "a" * 64, "testdata.tar.gz": "c" * 64}
+    assert not _state_matches(_state_payload(), other_archive, target)
+    # 目标目录或数据库不同
+    assert not _state_matches(_state_payload(), backup, {**target, "dir": "/srv/other/testdata"})
+    assert not _state_matches(_state_payload(), backup, {**target, "database": "db.local:5432/oj2"})
+    # 没有可核实的尝试身份或版本不符
+    assert not _state_matches(_state_payload(attempt_id="not-a-uuid"), backup, target)
+    assert not _state_matches(_state_payload(state_version=1), backup, target)
+    assert not _state_matches(None, backup, target)

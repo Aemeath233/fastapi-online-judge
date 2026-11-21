@@ -1,10 +1,17 @@
-"""恢复编排：隔离校验 -> 单库事务恢复 -> 文件发布 -> 引用核对（A7R.2）。
+"""恢复编排：隔离校验 -> 单库事务恢复 -> 文件发布 -> 引用核对（A7R.2/A7R.7）。
 
 顺序刻意如此：清单、归档解包与逐文件校验都发生在**改动目标之前**。逐文件
 校验依据是转储本身（先恢复到一次性暂存库取事实），因此旧版 v1 备份同样适用。
 
-每个阶段成功后写入目标旁的状态文件；数据库恢复与文件发布之间失败时，可用同一
-备份对同一目标直接重试（``db.dump`` 事务已回滚），也可换用另一份备份。
+状态与断点（A7R.7）：
+
+- 状态文件绑定「备份身份 + 目标身份 + 本次恢复尝试」，只有三者都匹配时才允许
+  继承阶段；``--force`` 总是开始新尝试，不继承旧阶段。
+- 数据库恢复与恢复标记在同一事务提交：``pg_restore`` 先生成 SQL，再由 ``psql -1``
+  执行整份脚本，末尾写入 ``oj_restore_marker``。提交后即使状态文件未落盘，重试
+  也能凭标记核实“这次尝试的数据库已提交”，从而跳过重复写库。
+- 文件发布前把尝试标记写入暂存目录，随原子改名一起进入目标目录；目录已改名而
+  状态未落盘时，凭该标记跳过重复发布。
 """
 
 from __future__ import annotations
@@ -12,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 from datetime import UTC, datetime
@@ -39,6 +47,14 @@ from app.backup.pg import (
 )
 from app.core.config import get_settings
 
+#: 状态文件版本；v1（P6-R 首版）没有尝试身份，只按安全路径处理
+STATE_VERSION = 2
+#: 恢复标记表：由恢复工具创建，应用不读取
+MARKER_TABLE = "public.oj_restore_marker"
+#: 发布目录内的尝试标记（不会进入测试数据归档）
+DIR_MARKER = ".oj-restore-attempt"
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
 #: 状态文件中可持久化的阶段（只前进，不回退）
 STAGE_ORDER = (
     "manifest",
@@ -52,6 +68,7 @@ STAGE_ORDER = (
 )
 _STAGE_RANK = {name: index for index, name in enumerate(STAGE_ORDER)}
 _STAGE_RANK["start"] = -1
+
 _FACTS_SQL = """
 select json_build_object(
   'alembic_version', (select version_num from alembic_version limit 1),
@@ -87,6 +104,23 @@ select json_build_object(
 )::text
 """
 
+#: 读取本次尝试的数据库标记；表不存在时返回空对象（不报错）
+_MARKER_SQL = """
+select case
+  when to_regclass('public.oj_restore_marker') is null then '{}'
+  else coalesce((
+    select json_build_object(
+      'attempt_id', attempt_id::text,
+      'dump', backup_dump_sha256,
+      'archive', backup_archive_sha256,
+      'restored_at', restored_at
+    )::text
+    from public.oj_restore_marker
+    limit 1
+  ), '{}')
+end
+"""
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -117,6 +151,70 @@ def _maybe_fail(stage: str) -> None:
     """测试用故障注入：仅在 APP_ENV=test 且显式设置时生效。"""
     if os.environ.get("OJ_BACKUP_FAULT_STAGE") == stage and get_settings().app_env == "test":
         raise BackupError(stage, f"故障注入：{stage}")
+
+
+def _backup_identity(manifest: dict[str, Any]) -> dict[str, str]:
+    """备份身份：两个已校验产物的 SHA256（归档变化即视为另一份备份）。"""
+    files = manifest["files"]
+    return {
+        "db.dump": str(files["db.dump"]["sha256"]),
+        "testdata.tar.gz": str(files["testdata.tar.gz"]["sha256"]),
+    }
+
+
+def _target_identity(target: PgTarget, target_dir: Path) -> dict[str, str]:
+    return {"database": target.label, "dir": str(target_dir)}
+
+
+def _state_matches(
+    state: dict[str, Any] | None, backup_id: dict[str, str], target_id: dict[str, str]
+) -> bool:
+    if not isinstance(state, dict):
+        return False
+    if state.get("state_version") != STATE_VERSION:
+        return False
+    if state.get("backup") != backup_id or state.get("target") != target_id:
+        return False
+    attempt = state.get("attempt_id")
+    return isinstance(attempt, str) and bool(_UUID_RE.match(attempt))
+
+
+def _read_db_marker(target: PgTarget, *, redactor: Redactor) -> dict[str, Any] | None:
+    """读取目标库的恢复标记；库不存在、无表或查询失败都按“无标记”处理。"""
+    try:
+        payload = psql_json(target, _MARKER_SQL, redactor=redactor, stage="precheck", timeout=120)
+    except BackupError:
+        return None
+    if not isinstance(payload, dict) or not payload:
+        return None
+    attempt = payload.get("attempt_id")
+    return payload if isinstance(attempt, str) and _UUID_RE.match(attempt) else None
+
+
+def _read_dir_marker(target_dir: Path) -> dict[str, Any] | None:
+    path = target_dir / DIR_MARKER
+    if not is_regular_file(path):
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("state_version") != STATE_VERSION:
+        return None
+    attempt = payload.get("attempt_id")
+    return payload if isinstance(attempt, str) and _UUID_RE.match(attempt) else None
+
+
+def _write_dir_marker(root: Path, *, attempt_id: str, backup_id: dict[str, str]) -> None:
+    payload = {
+        "state_version": STATE_VERSION,
+        "attempt_id": attempt_id,
+        "backup": backup_id,
+        "published_at": _now(),
+    }
+    (root / DIR_MARKER).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def _within(root: Path, relative: str) -> Path:
@@ -272,6 +370,66 @@ def _target_tables(target: PgTarget, *, redactor: Redactor) -> int:
         raise BackupError("precheck", "目标库表数量查询结果无效") from None
 
 
+def _restore_database(
+    target: PgTarget,
+    dump_path: Path,
+    *,
+    attempt_id: str,
+    backup_id: dict[str, str],
+    redactor: Redactor,
+    force: bool,
+    workdir: Path,
+) -> None:
+    """在单库事务内恢复并写入尝试标记（A7R.7）。
+
+    ``pg_restore`` 先生成 SQL 脚本，再把标记 SQL 追加到末尾，由 ``psql -1``
+    整份执行；任何语句失败都回滚，包括标记。这样“数据库已提交”与“标记可见”
+    是同一个原子事实，可供中断后的重试核实。
+    """
+    if not _UUID_RE.match(attempt_id):
+        raise BackupError("database", "恢复尝试标识格式无效")
+    script = workdir / "restore.sql"
+    args = ["pg_restore", "--no-owner", "--no-privileges"]
+    if force:
+        args += ["--clean", "--if-exists"]
+    args += ["--file", str(script), str(dump_path)]
+    run_tool(args, target=target, redactor=redactor, stage="database", timeout=7200)
+
+    marker_sql = f"""
+-- P6-R 恢复标记：与本次数据库恢复同一事务提交
+DROP TABLE IF EXISTS {MARKER_TABLE};
+CREATE TABLE {MARKER_TABLE} (
+    attempt_id uuid PRIMARY KEY,
+    backup_dump_sha256 text NOT NULL,
+    backup_archive_sha256 text NOT NULL,
+    restored_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO {MARKER_TABLE} (attempt_id, backup_dump_sha256, backup_archive_sha256)
+VALUES ('{attempt_id}', '{backup_id["db.dump"]}', '{backup_id["testdata.tar.gz"]}');
+"""
+    with script.open("a", encoding="utf-8") as handle:
+        handle.write(marker_sql)
+
+    run_tool(
+        [
+            "psql",
+            *target.client_args(),
+            "-X",
+            "-q",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-1",
+            "-f",
+            str(script),
+        ],
+        target=target,
+        redactor=redactor,
+        stage="database",
+        timeout=7200,
+        quiet=True,
+    )
+
+
 def _publish_dir(staging_root: Path, target_dir: Path, *, force: bool) -> Path | None:
     """把已校验的测试数据目录发布到目标位置（同卷原子改名）。"""
     target_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -293,6 +451,25 @@ def _publish_dir(staging_root: Path, target_dir: Path, *, force: bool) -> Path |
     return replaced
 
 
+def _resolve_resume(
+    state: dict[str, Any] | None,
+    backup_id: dict[str, str],
+    target_id: dict[str, str],
+    db_marker: dict[str, Any] | None,
+    dir_marker: dict[str, Any] | None,
+) -> str | None:
+    """只有同一备份、同一目标、同一次尝试的持久证据才能续跑（A7R.7）。"""
+    if not _state_matches(state, backup_id, target_id):
+        return None
+    assert state is not None  # _state_matches 已校验
+    attempt = str(state["attempt_id"])
+    if not db_marker or db_marker.get("attempt_id") != attempt:
+        return None
+    if dir_marker and dir_marker.get("attempt_id") == attempt:
+        return "files_published"
+    return "database_restored"
+
+
 async def restore_backup(
     *,
     backup_dir: str,
@@ -309,53 +486,63 @@ async def restore_backup(
     marks: dict[str, str] = {}
     started = time.perf_counter()
     staging = target_dir.parent / f".oj-restore-{uuid4().hex[:8]}"
-    manifest_sha = ""
-    last_stage = "start"
-    # 命中"另一份备份未完成/已完成"而拒绝时不得覆盖原状态记录
-    persist_allowed = False
+    attempt_id = ""
+    attempt_committed = False
+    high_water = "start"
+    created_at = _now()
+    backup_id: dict[str, str] = {}
+    target_id = _target_identity(target, target_dir)
 
     def mark(stage: str) -> None:
-        nonlocal last_stage
         timings[stage] = round(time.perf_counter() - started, 2)
         marks[stage] = _now()
-        last_stage = stage
 
     def persist(stage: str | None, error: BackupError | None = None) -> None:
-        """记录进度；阶段只前进不回退（以状态文件为准），失败原因始终写入。
-
-        ``stage=None`` 表示只更新错误信息，保留已到达的阶段。
-        """
-        current = _read_state(state_path) or {}
-        current_stage = str(current.get("stage") or "start")
-        if stage is None or _STAGE_RANK.get(stage, -1) <= _STAGE_RANK.get(current_stage, -1):
-            stage = current_stage
-        _write_state(
-            state_path,
-            {
-                "backup_id": manifest_sha,
-                "backup_dir": str(backup_path),
-                "target": target.label,
-                "target_dir": str(target_dir),
-                "stage": stage,
-                "staging_dir": None if stage == "complete" else str(staging),
-                "updated_at": _now(),
-                "error": None
-                if error is None
-                else {"stage": error.stage, "message": error.message, "hint": error.hint},
-            },
-        )
+        """写入本次尝试的状态；阶段只前进不回退，写后立即回读核对。"""
+        nonlocal high_water
+        write_stage = stage or high_water
+        if _STAGE_RANK.get(write_stage, -1) < _STAGE_RANK.get(high_water, -1):
+            write_stage = high_water
+        else:
+            high_water = write_stage
+        payload = {
+            "state_version": STATE_VERSION,
+            "attempt_id": attempt_id,
+            "backup": backup_id,
+            "target": target_id,
+            "backup_dir": str(backup_path),
+            "stage": write_stage,
+            "staging_dir": None if write_stage == "complete" else str(staging),
+            "created_at": created_at,
+            "updated_at": _now(),
+            "error": None
+            if error is None
+            else {"stage": error.stage, "message": error.message, "hint": error.hint},
+        }
+        _write_state(state_path, payload)
+        written = _read_state(state_path)
+        if (
+            not written
+            or written.get("attempt_id") != attempt_id
+            or written.get("stage") != write_stage
+        ):
+            raise BackupError("state", "恢复状态写入后校验失败")
 
     try:
         manifest = load_manifest(backup_path)
-        manifest_sha = str(manifest["files"]["db.dump"]["sha256"])
+        backup_id = _backup_identity(manifest)
         require_tools(("pg_restore", "psql"), "precheck")
         for name in PRODUCT_FILES:
             verify_product_file(backup_path, name, manifest["files"][name], stage="manifest")
         mark("manifest")
 
         state = _read_state(state_path)
-        resume = _resume_stage(state, manifest_sha, target.label, target_dir, force)
-        persist_allowed = True
+        if (
+            not force
+            and _state_matches(state, backup_id, target_id)
+            and str((state or {}).get("stage")) == "complete"
+        ):
+            raise BackupError("precheck", "该目标已完成同一备份的恢复", hint="如需重做请加 --force")
 
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
@@ -373,6 +560,19 @@ async def restore_backup(
                 raise BackupError("verify", "备份清单的迁移版本与转储不一致")
         mark("verify")
 
+        db_marker = await asyncio.to_thread(_read_db_marker, target, redactor=redactor)
+        dir_marker = _read_dir_marker(target_dir)
+        resume = _resolve_resume(state, backup_id, target_id, db_marker, dir_marker)
+        if force:
+            resume = None
+        if resume is not None and state is not None:
+            attempt_id = str(state["attempt_id"])
+            created_at = str(state.get("created_at") or created_at)
+            high_water = resume
+        else:
+            attempt_id = str(uuid4())
+            high_water = "start"
+
         if resume is None:
             tables = await asyncio.to_thread(_target_tables, target, redactor=redactor)
             if tables and not force:
@@ -381,37 +581,41 @@ async def restore_backup(
                     f"目标库非空（{tables} 张表）",
                     hint="确认覆盖请加 --force",
                 )
+        if resume != "files_published":
             if target_dir.exists() and any(target_dir.iterdir()) and not force:
                 raise BackupError("precheck", "目标测试数据目录非空", hint="确认覆盖请加 --force")
         mark("precheck")
+
         persist("verified")
+        attempt_committed = True
         _maybe_fail("verified")
 
-        if resume in (None, "verified"):
+        if resume not in ("database_restored", "files_published"):
             _maybe_fail("database")
-            args = ["pg_restore", *target.client_args(), "--single-transaction", "--exit-on-error"]
-            args += ["--no-owner", "--no-privileges"]
-            if force:
-                args += ["--clean", "--if-exists"]
-            args.append(str(backup_path / "db.dump"))
             await asyncio.to_thread(
-                run_tool,
-                args,
-                target=target,
+                _restore_database,
+                target,
+                backup_path / "db.dump",
+                attempt_id=attempt_id,
+                backup_id=backup_id,
                 redactor=redactor,
-                stage="database",
-                timeout=7200,
+                force=force,
+                workdir=staging,
             )
         mark("database")
+        _maybe_fail("after_database_commit")
         persist("database_restored")
         _maybe_fail("database_restored")
 
+        replaced: Path | None = None
         if resume != "files_published":
             _maybe_fail("publish")
+            _write_dir_marker(root, attempt_id=attempt_id, backup_id=backup_id)
             replaced = await asyncio.to_thread(_publish_dir, root, target_dir, force=force)
             if replaced is not None:
                 marks["replaced_dir"] = str(replaced)
         mark("publish")
+        _maybe_fail("after_publish")
         persist("files_published")
 
         final_facts = await asyncio.to_thread(
@@ -438,6 +642,7 @@ async def restore_backup(
             "backup_dir": str(backup_path),
             "target": target.label,
             "target_dir": str(target_dir),
+            "attempt_id": attempt_id,
             "counts": final_facts["counts"],
             "test_suites": len(final_facts["suites"]),
             "test_cases": len(final_facts["cases"]),
@@ -450,43 +655,17 @@ async def restore_backup(
             "replaced_dir": marks.get("replaced_dir"),
         }
     except BackupError as exc:
-        if persist_allowed:
-            persist(None, exc)
+        if attempt_committed:
+            try:
+                persist(None, exc)
+            except BackupError:
+                pass
         raise
     except Exception as exc:  # 非预期异常：保留阶段状态，便于安全重试
-        wrapped = BackupError(last_stage or "internal", redactor(f"{type(exc).__name__}: {exc}"))
-        if persist_allowed:
-            persist(None, wrapped)
+        wrapped = BackupError("internal", redactor(f"{type(exc).__name__}: {exc}"))
+        if attempt_committed:
+            try:
+                persist(None, wrapped)
+            except BackupError:
+                pass
         raise wrapped from None
-
-
-def _resume_stage(
-    state: dict[str, Any] | None,
-    manifest_sha: str,
-    target_label: str,
-    target_dir: Path,
-    force: bool,
-) -> str | None:
-    if force or not state:
-        return None
-    same_target = state.get("target") == target_label and state.get("target_dir") == str(target_dir)
-    if not same_target:
-        return None
-    stage = str(state.get("stage"))
-    if state.get("backup_id") != manifest_sha:
-        if stage in ("database_restored", "files_published"):
-            raise BackupError(
-                "precheck",
-                "目标存在另一份备份的未完成恢复",
-                hint="确认覆盖请加 --force，或按状态文件中的阶段说明先清理",
-            )
-        return None
-    if stage == "complete":
-        raise BackupError(
-            "precheck",
-            "该目标已完成同一备份的恢复",
-            hint="如需重做请加 --force",
-        )
-    if stage in ("database_restored", "files_published"):
-        return stage
-    return None

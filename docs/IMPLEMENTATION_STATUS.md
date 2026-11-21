@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-21。P6-R 补修已实现并交付，等待独立复核。P7 待开始。
+最后更新为 2026-11-21。P6-R 收尾补修已实现并交付，等待独立复核。P7 待开始。
 
 ## 当前进度
 
@@ -14,10 +14,10 @@
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
-| P6 运维管理 | ✅ P6-R 修订完成（2026-11-21） | A7（原交付）、A7R（已逐项回填）、A4 批量重判条目 |
+| P6 运维管理 | ✅ P6-R 收尾修订完成（2026-11-21） | A7（原交付）、A7R.1–A7R.7（已逐项回填）、A4 批量重判条目 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P6-R 补修完成、等待独立复核**。修订基线 `de25635`，方案见 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md)。A7R 与 A4 批量重判条目已按实测回填；复核通过后进入 P7。
+当前阶段为 **P6-R 收尾补修完成、等待独立复核**。收尾基线 `06589c9`，见 [P6-R 收尾方案与执行 Prompt](P6_REMEDIATION_FOLLOWUP.md)。A7R.7 与既有 A7R.1–A7R.6、A4 证据已按实测回填；复核通过后进入 P7。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1155,4 +1155,68 @@ P6 交付等待独立复核；通过后进入 P7 联调、压测与交付（A8�
 
 ### 下一步
 
-P6-R 等待独立复核；通过后进入 P7 联调、压测与交付（A8）。
+第一轮交付后进入独立复核，结果见下方记录。
+
+## P6-R 独立复核与收尾入口
+
+复核版本为 `06589c9`。在 WSL2 Docker 隔离 PostgreSQL 17、Redis 7 环境运行备份恢复与批量重判定向回归 22 项，另用 3 项临时探针复现缺陷。后端纯逻辑 20 项、前端 Vitest 56 项通过，后端 Ruff、格式检查、mypy、前端类型检查和备份脚本 `bash -n` 通过。本次独立复核没有重跑后端全量或真实沙箱。
+
+- 两份备份交叉中断时，`persist` 把前一次的阶段写入新备份状态。普通续跑误报成功，目标库保留旧备份昵称。
+- 数据库提交后写状态失败，续跑按非空目标拒绝。目录发布后的对应断点一并纳入回归。
+- 过期无关目录被保留策略选中，复核探针拦截了删除调用。
+
+已登记 A7R.7 五个待验项，并提供 [可转发执行 Prompt](P6_REMEDIATION_FOLLOWUP.md#6-完整执行-prompt)。收尾通过独立复核后进入 P7（A8）。
+
+## P6-R 收尾补修（2026-11-21）
+
+基线 `06589c9`（父提交 `de25635`）。按 [P6_REMEDIATION_FOLLOWUP.md](P6_REMEDIATION_FOLLOWUP.md) 完成 R6–R8，验收依据为 A7R.7；A7R.1–A7R.6 与 A4 的既有证据保留。
+
+### 修订前复现（`06589c9` 工作树，隔离 PostgreSQL 17.6 + 真实备份）
+
+| 编号 | 复现输入 | 修订前结果 |
+| --- | --- | --- |
+| R6 | A 恢复后以 `publish` 故障停在 `database_restored`；B（同计数/同测试文件、昵称不同）以 `--force` + `database` 故障在写库前失败 | 状态文件把 `database_restored` 连同 B 的 `backup_id` 写入（状态串用）；B 普通重试 exit 0 并发布 B 的文件，但目标库昵称仍是 A 的 `p6r_alice` |
+| R7 | 恢复完成（数据库已提交）后把状态阶段改写为 `verified`，模拟 `database_restored` 未落盘 | 同一备份普通重试 exit 1：`目标库非空（22 张表）` |
+| R8 | 过期、以数字开头、只有无关 `manifest.json` 的目录 | `prune_backups` 返回 `removed=1` 并删除该目录 |
+
+### 已完成改动
+
+| 编号 | 交付 | 位置 |
+| --- | --- | --- |
+| R6 | 状态 `state_version: 2` 绑定备份身份（两个已验产物 SHA256）、目标身份（`host:port/database` + 解析后目录）与随机尝试 UUID；只有三者匹配才继承阶段；`--force` 总是新尝试；首次状态写入放在预检之后、写库之前，并回读核对 | `backend/app/backup/restore.py` |
+| R7 | 数据库恢复改为 `pg_restore` 生成 SQL + `psql -1` 单事务执行，末尾写入 `public.oj_restore_marker`（与恢复同一提交）；发布前在暂存目录写 `.oj-restore-attempt` 并随原子改名进入目标；重试按标记核实同一尝试，跳过已完成的写库或发布；新增 `after_database_commit` / `after_publish` 故障点（仅测试环境） | `backend/app/backup/restore.py`、`backend/app/backup/pg.py` |
+| R8 | `prune_backups` 只清理「时间戳目录名 + 真实子目录 + v2 清单 + `tool.name=app.backup` + 目标标识 + 两个产物为普通文件且字节数一致」的到期备份；排除符号链接/目录联接、`keep`、`.incomplete-*`、v1/自定义、坏清单与缺产物；非正保留期不清理 | `backend/app/backup/create.py` |
+| 回归 | 新增 6 项脚本级（A/B 身份隔离、DB 提交后断点、发布后断点、无关非空目标、保留清理、链接清理）与 1 项状态身份纯逻辑；替换 1 项旧语义用例 | `backend/tests/test_p6r_backup.py`、`backend/tests_unit/test_backup_manifest.py` |
+| 文档 | OPERATIONS §7.1/§7.2/§7.2.1/§7.4/§7.5 更新状态身份、断点、标记边界、`--force` 与保留策略；A7R.7 回填 | `docs/OPERATIONS.md`、`docs/ACCEPTANCE_CHECKLIST.md` |
+
+### 实际验证
+
+环境：本机独立 PostgreSQL 17.6 + Redis 7.4（`127.0.0.1:15432/16379`），`OJ_PG_BIN` 注入客户端；WSL/Docker 仍被安全策略拦截，未使用 `compose.test.yml`；已关闭的 PostgreSQL 16/Redis 5 回退栈保持关闭。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端定向 | `pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → **28 passed，196.31 s**（20 + 8） |
+| 纯逻辑 | `pytest -q tests_unit` → **21 passed，1.38 s** |
+| 后端全量 | `pytest -q tests tests_unit --basetemp=<独立目录>` → **328 passed、27 skipped，435.29 s** |
+| 静态 | `ruff check .` → All checks passed；`ruff format --check .` → 107 files；`mypy app` → Success，74 source files；`bash -n` 两个备份脚本通过 |
+| 前端 | `pnpm test` → 56 passed；`type-check` 通过（本轮无前端改动） |
+
+### 断点与清理演练
+
+- 数据库提交后断点：`after_database_commit` 故障 → exit 1、状态 `verified`、标记尝试一致、目录未创建；普通重试 `resumed from stage=database_restored`，标记 `restored_at` 未变（未重复写库），业务计数与逐文件哈希通过。
+- 发布后断点：`after_publish` 故障 → exit 1、状态 `database_restored`、目录标记一致；普通重试 `resumed from stage=files_published`，目录标记未变、无 `.replaced-*`。
+- A/B 身份：B `--force` 写库前失败后状态归 B；普通重试被非空保护拒绝且 A 昵称不变；再次 `--force` 后昵称为 B。
+- 保留清理：同一临时根内只删除 1 个过期真实备份；当前（即使过期）、无关数字、坏清单、缺产物、v1、`.incomplete-*` 与目录联接均保留；保留期 0/-1 不清理。
+- 新恢复路径耗时：同一演练数据集恢复到新库内部 **2.46 s**（墙钟 3.70 s），`oj_restore_marker` 与 `.oj-restore-attempt` 尝试一致，23 张表（22 业务 + 标记）。
+
+### 已知限制与待验项
+
+- 恢复的 `database` 阶段改为 SQL 文本 + `psql -1`：暂存目录会生成与数据库文本体积相当的 `restore.sql`，`verify` 另建一次性库；需要预留临时空间（成功后才清理，失败时保留在 `<dir>.oj-restore-*`）。
+- 恢复角色需要目标库 `public` 模式的 CREATE 权限（写标记表）；`verify` 仍需 `CREATEDB`。
+- 同一目标的并发恢复尚未串行化，操作者需保证同时只有一个恢复进程。
+- 未在 Linux/CI 目标机复跑（WSL 被拦截）；真实 go-judge 未启动，恢复后的重判只创建 `QUEUED` run，沿用 P5/A6R 证据。
+- `tests/test_p6r_backup.py` 的链接用例在平台不允许建链/目录联接时跳过并给出原因（本机 Windows 目录联接可执行）。
+
+### 下一步
+
+P6-R 收尾等待独立复核；通过后进入 P7 联调、压测与交付（A8）。

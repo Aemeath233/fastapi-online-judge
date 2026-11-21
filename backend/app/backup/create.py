@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 from datetime import UTC, datetime
@@ -213,18 +214,75 @@ def _write_failure(staging: Path, exc: BackupError) -> None:
         pass
 
 
+_BACKUP_NAME_RE = re.compile(r"^\d{8}T\d{6}Z$")
+
+
+def _is_owned_completed_backup(path: Path, root: Path) -> bool:
+    """只有能证明由本工具产出的完成备份才允许自动清理（A7R.7/R8）。
+
+    识别依据：目录名形如时间戳、真实路径就在备份根下、非符号链接或目录联接、
+    清单为 v2 且由 ``app.backup`` 写出、两个产物都是普通文件且字节数与清单一致。
+    v1 与自定义目录只保证可恢复，不参与自动清理。
+    """
+    if not _BACKUP_NAME_RE.match(path.name):
+        return False
+    try:
+        if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+            return False
+        resolved = path.resolve()
+        root_resolved = root.resolve()
+        if resolved.parent != root_resolved or not resolved.is_dir():
+            return False
+    except OSError:
+        return False
+
+    manifest_path = resolved / "manifest.json"
+    if not is_regular_file(manifest_path):
+        return False
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    if data.get("format_version") != FORMAT_VERSION:
+        return False
+    tool = data.get("tool")
+    if not isinstance(tool, dict) or tool.get("name") != "app.backup":
+        return False
+    if not isinstance(data.get("target"), dict) or not data["target"].get("database"):
+        return False
+
+    files = data.get("files")
+    if not isinstance(files, dict):
+        return False
+    for name in ("db.dump", "testdata.tar.gz"):
+        meta = files.get(name)
+        if not isinstance(meta, dict) or not isinstance(meta.get("bytes"), int):
+            return False
+        artifact = resolved / name
+        if not is_regular_file(artifact):
+            return False
+        try:
+            if artifact.stat().st_size != meta["bytes"]:
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def prune_backups(root: Path, retention_days: int, keep: Path) -> int:
-    """只清理本工具已完成的备份目录；``.incomplete-*`` 与进行中的目录不动。"""
+    """只清理归属可验证且到期的完成备份；``incomplete``、v1 与无关目录保留。"""
     if retention_days <= 0 or not root.is_dir():
         return 0
     cutoff = time.time() - retention_days * 86400
     removed = 0
     for child in root.iterdir():
-        if child == keep or not child.is_dir():
-            continue
-        if not child.name[:1].isdigit() or not (child / "manifest.json").is_file():
+        if not _is_owned_completed_backup(child, root):
             continue
         try:
+            if child.resolve() == keep.resolve():
+                continue
             if child.stat().st_mtime >= cutoff:
                 continue
             shutil.rmtree(child)

@@ -513,6 +513,8 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 
 修订基线为 `de25635`。实施步骤与执行 Prompt 见 [P6_REMEDIATION_PLAN.md](P6_REMEDIATION_PLAN.md)。
 
+A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾补修，见 A7R.7。
+
 ### A7R.1 备份一致性与逐文件校验
 
 - [x] dump、迁移版本、计数和文件清单来自同一快照。备份与 GC 或内容变更有经同步点验证的互斥规则。`app/backup/create.py`：先取 `storage_write_lock`，在 `REPEATABLE READ READ ONLY` 事务中 `pg_export_snapshot()`，同一事务查询计数/迁移版本/测试集与测试点，`pg_dump --snapshot` 使用同一快照。`test_backup_uses_one_snapshot_and_verifies_each_file` 断言 manifest 计数等于备份前数据库计数、逐文件元数据等于数据库行与文件事实；`test_backup_blocks_gc_until_archive_is_published` 用 `OJ_BACKUP_TEST_SYNC_DIR` 同步点证明 GC 在锁内阻塞、备份归档含 GC 删除前的整套内容、释放后 GC 才删除行与目录；`test_concurrent_backups_with_same_stamp_keep_one_completed_dir` 验证并发/重用时间戳只留一个完成目录。
@@ -538,6 +540,22 @@ pnpm build                                       # 通过（Monaco chunk 2.29MB 
 ### A7R.6 交付
 
 - [x] 目标栈正常恢复、失败后重试、后端全量与静态门禁有实测记录。运维手册、API 契约与实施状态同步，P6-R 提交可回退，P7 等待独立复核。`pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → 22 项通过（14 + 8），`tests_unit` 20 项通过；后端全量 `pytest -q tests tests_unit` → 321 passed、27 skipped，静态门禁全绿，详见 `IMPLEMENTATION_STATUS.md`。`OPERATIONS.md` §7、`API_CONTRACT.md` §1.7/§10.6、本文件与实施状态已同步；P6-R 提交以 `de25635` 为父，可回退。
+
+### A7R.7 恢复状态与保留清理收尾
+
+代码基线为 `06589c9`。实施步骤与执行 Prompt 见 [P6_REMEDIATION_FOLLOWUP.md](P6_REMEDIATION_FOLLOWUP.md)。
+
+**修订前复现**（基线工作树 `06589c9`，隔离 PostgreSQL 17.6，真实备份）：
+
+- R6：A 恢复后以 `publish` 故障停在 `database_restored`；B 以 `--force` + `database` 故障在写库前失败，旧实现把 `database_restored` 连同 B 的 `backup_id` 写进状态；B 普通重试 exit 0 且发布了 B 的文件，但目标库昵称仍是 A 的 `p6r_alice`。
+- R7：恢复完成（数据库已提交）后把状态阶段改写为 `verified` 模拟 `database_restored` 未落盘；同一备份普通重试 exit 1，`目标库非空（22 张表）`。
+- R8：基线 `prune_backups` 对过期、以数字开头、只有无关 `manifest.json` 的目录返回 `removed=1` 并删除。
+
+- [x] 恢复状态绑定备份、目标和恢复尝试。两份同计数、业务数据不同的备份交叉中断时，状态不串用。普通重试保护旧库，明确覆盖后查询实际数据确认新备份已恢复。状态 `state_version: 2` 绑定两个已验产物的 SHA256、`host:port/database` 与解析后的数据目录、随机尝试 UUID；只有三者匹配才继承阶段，`--force` 总是新尝试。`test_restore_state_isolated_between_attempts`：A（昵称 A）恢复完成，B（同计数/同测试文件、昵称 B）以 `--force` 在写库前失败后状态身份为 B、阶段 `verified`；B 普通重试被 `目标库非空` 拒绝且昵称仍为 A；再次 `--force` 后昵称为 B、标记尝试变更。`tests_unit/test_backup_manifest.py::test_state_identity_requires_attempt_and_both_artifacts` 覆盖仅归档变化、目标目录/数据库差异、无尝试身份与 v1 状态。
+- [x] 数据库提交后、状态写入前中断时，同一备份可续跑并核对实际业务数据。不会重放已完成的数据库恢复，无关非空目标仍受保护。`pg_restore` 生成 SQL，`psql -1` 单事务执行并在末尾写入 `public.oj_restore_marker`（与恢复同一提交）。`test_restore_resumes_after_database_commit_without_state`：`after_database_commit` 故障后状态停在 `verified`、标记尝试与状态一致、目标目录未创建；普通重试输出 `resumed from stage=database_restored`，恢复标记 `restored_at` 未变化（未重复写库），业务计数与逐文件哈希通过。`test_restore_refuses_unrelated_non_empty_target` 验证无关非空库仍需 `--force`。
+- [x] 目录改名后、状态写入前中断时，同一备份可续跑，已发布目录不重复改名或覆盖，文件字节和哈希一致。发布前把 `.oj-restore-attempt` 写入暂存目录并随原子改名进入目标；`test_restore_resumes_after_publish_without_state`：`after_publish` 故障后状态为 `database_restored`、目录标记尝试与状态一致；普通重试输出 `resumed from stage=files_published`，目录标记内容未变、没有 `.replaced-*`，业务计数与逐文件哈希通过。
+- [x] 自动保留清理只选择归属可验证且到期的完成备份。当前、暂存、损坏、无关及链接重定向目录受保护，非正保留期不清理。`prune_backups` 只接受时间戳目录名 + 真实子目录 + v2 清单 + `tool.name=app.backup` + 目标标识 + 两个产物为普通文件且字节数一致，删除前排除符号链接/目录联接与 `keep`。`test_prune_only_removes_owned_expired_backups` 在同一临时根构造过期真实备份、当前备份、无关数字目录、损坏清单、缺产物、v1 目录与 `.incomplete-*`：只删除过期真实备份；当前备份过期也受保护；保留期 0/-1 不清理。`test_prune_skips_linked_expired_backup` 用目录联接（Windows）或符号链接（POSIX）验证不删除，平台不允许建链时跳过并记录原因。
+- [x] 真实 PostgreSQL 定向回归、后端全量和静态门禁有实测记录，`docs/OPERATIONS.md` §7 和实施状态已更新，提交可回退。定向、全量与静态结果见 `IMPLEMENTATION_STATUS.md`；`OPERATIONS.md` §7.1/§7.2/§7.2.1/§7.4/§7.5 已同步状态身份、断点、标记边界、`--force` 与保留策略。
 
 ## A8 联调与性能
 

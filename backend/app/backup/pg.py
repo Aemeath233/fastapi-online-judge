@@ -141,8 +141,13 @@ def run_tool(
     stage: str,
     timeout: int = 3600,
     check: bool = True,
+    quiet: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """同步执行客户端命令（调用方放在线程中，避免阻塞异步快照事务）。"""
+    """同步执行客户端命令（调用方放在线程中，避免阻塞异步快照事务）。
+
+    ``quiet=True`` 把标准输出写入空设备：恢复脚本里的 ``setval`` 等查询结果
+    不属于诊断信息，也不应进入日志；错误仍从 stderr 读取并脱敏。
+    """
     executable = shutil.which(args[0])
     if executable is None:
         raise BackupError(stage, f"缺少命令：{args[0]}")
@@ -150,7 +155,8 @@ def run_tool(
         completed = subprocess.run(  # noqa: S603 - 参数为固定工具名与已校验的目标参数
             [executable, *args[1:]],
             env=target.child_env(),
-            capture_output=True,
+            stdout=subprocess.DEVNULL if quiet else subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
