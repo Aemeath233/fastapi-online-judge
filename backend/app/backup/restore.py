@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -26,7 +25,7 @@ import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from uuid import uuid4
 
 from app.backup.archive import extract_archive
@@ -56,6 +55,15 @@ MARKER_TABLE = "public.oj_restore_marker"
 #: 发布目录内的尝试标记（不会进入测试数据归档）
 DIR_MARKER = ".oj-restore-attempt"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+class DirIdentity(TypedDict):
+    """目录对象的文件系统身份（设备号 + inode/文件索引）。"""
+
+    kind: str
+    device: int
+    inode: int
+
 
 #: 状态文件中可持久化的阶段（只前进，不回退）
 STAGE_ORDER = (
@@ -219,34 +227,43 @@ def _write_dir_marker(root: Path, *, attempt_id: str, backup_id: dict[str, str])
     )
 
 
-def _dir_fingerprint(path: Path) -> str:
-    """目录身份：优先用本工具写入的尝试标记，否则用顶层条目形态摘要。
+def _dir_object_identity(path: Path) -> DirIdentity | None:
+    """目录对象的文件系统身份：设备号 + inode / 文件索引（A7R.7）。
 
-    ``--force`` 尝试把“授权覆盖的原目录”记入状态；重试时只有当前目录仍是同一个
-    目录（指纹一致）才继续发布，避免把无关目录当成获准覆盖的旧目录。
+    用于 ``--force`` 覆盖授权：只有同一个目录对象才能在中断后自动替换。符号链接、
+    读取失败，或文件系统不提供稳定标识（``st_dev``/``st_ino`` 为 0）时返回 ``None``，
+    调用方不得据此授权自动替换。
     """
-    marker = _read_dir_marker(path)
-    if marker:
-        return f"attempt:{marker['attempt_id']}"
-    parts: list[str] = []
     try:
-        children = sorted(path.iterdir(), key=lambda item: item.name)
+        info = path.lstat()
     except OSError:
-        return "error"
-    for child in children:
-        try:
-            info = child.lstat()
-        except OSError:
-            continue
-        if stat.S_ISDIR(info.st_mode):
-            kind = "dir"
-        elif stat.S_ISREG(info.st_mode):
-            kind = "file"
-        else:
-            kind = "other"
-        parts.append(f"{child.name}\x00{kind}\x00{info.st_size}")
-    digest = hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
-    return f"tree:{digest}"
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        return None
+    device, inode = int(info.st_dev), int(info.st_ino)
+    if device <= 0 or inode <= 0:
+        return None
+    return {"kind": "fs-object", "device": device, "inode": inode}
+
+
+def _stored_identity(value: Any) -> DirIdentity | None:
+    """从状态文件还原身份；旧版字符串摘要与结构不符的值一律返回 ``None``。"""
+    if not isinstance(value, dict) or value.get("kind") != "fs-object":
+        return None
+    device, inode = value.get("device"), value.get("inode")
+    if not isinstance(device, int) or isinstance(device, bool):
+        return None
+    if not isinstance(inode, int) or isinstance(inode, bool):
+        return None
+    return {"kind": "fs-object", "device": device, "inode": inode}
+
+
+def _identity_matches(stored: Any, current: DirIdentity | None) -> bool:
+    """只有本版本记录的文件系统身份且与当前目录一致才算授权。"""
+    identity = _stored_identity(stored)
+    if identity is None or current is None:
+        return False
+    return identity["device"] == current["device"] and identity["inode"] == current["inode"]
 
 
 def _within(root: Path, relative: str) -> Path:
@@ -462,14 +479,31 @@ VALUES ('{attempt_id}', '{backup_id["db.dump"]}', '{backup_id["testdata.tar.gz"]
     )
 
 
-def _publish_dir(staging_root: Path, target_dir: Path, *, force: bool) -> Path | None:
-    """把已校验的测试数据目录发布到目标位置（同卷原子改名）。"""
+def _publish_dir(
+    staging_root: Path,
+    target_dir: Path,
+    *,
+    force: bool,
+    expected_identity: DirIdentity | None = None,
+) -> Path | None:
+    """把已校验的测试数据目录发布到目标位置（同卷原子改名）。
+
+    覆盖非空目录时必须在改名瞬间复核目录对象身份；身份不符或无法核实一律拒绝，
+    避免把已被替换的目录当成获准覆盖的原目录（A7R.7）。
+    """
     target_dir.parent.mkdir(parents=True, exist_ok=True)
     replaced: Path | None = None
     if target_dir.exists():
         if any(target_dir.iterdir()):
             if not force:
                 raise BackupError("publish", "目标测试数据目录非空", hint="确认覆盖请加 --force")
+            current = _dir_object_identity(target_dir)
+            if expected_identity is None or not _identity_matches(expected_identity, current):
+                raise BackupError(
+                    "publish",
+                    "目标测试数据目录与原覆盖授权不符",
+                    hint="确认目录后重新 --force",
+                )
             replaced = target_dir.with_name(f"{target_dir.name}.replaced-{uuid4().hex[:8]}")
             os.replace(target_dir, replaced)
         else:
@@ -524,7 +558,7 @@ async def restore_backup(
     created_at = _now()
     backup_id: dict[str, str] = {}
     target_id = _target_identity(target, target_dir)
-    overwrite_dir: str | None = None
+    overwrite_dir: DirIdentity | None = None
 
     def mark(stage: str) -> None:
         timings[stage] = round(time.perf_counter() - started, 2)
@@ -600,17 +634,25 @@ async def restore_backup(
         if force:
             resume = None
 
-        # --force 覆盖非空目录时，把“原目录身份”记入本次尝试；普通重试凭它继续发布。
-        overwrite_identity: str | None = None
+        # --force 覆盖非空目录时，记录“原目录对象”的文件系统身份；普通重试凭它继续发布。
+        # 无法取得稳定身份（读取失败、符号链接、文件系统不提供 inode）时拒绝登记授权。
+        overwrite_identity: DirIdentity | None = None
         if force and target_dir.exists() and any(target_dir.iterdir()):
-            overwrite_identity = _dir_fingerprint(target_dir)
+            overwrite_identity = _dir_object_identity(target_dir)
+            if overwrite_identity is None:
+                raise BackupError(
+                    "precheck",
+                    "无法记录目标测试数据目录的文件系统身份，不能登记覆盖授权",
+                    hint="请先手工移走目标目录后重试",
+                )
 
         if resume is not None and state is not None:
             attempt_id = str(state["attempt_id"])
             created_at = str(state.get("created_at") or created_at)
             high_water = resume
+            # 只继承本版本的文件系统身份；旧版字符串摘要不具备授权资格。
             stored = state.get("overwrite_dir")
-            overwrite_dir = stored if isinstance(stored, str) and stored else None
+            overwrite_dir = _stored_identity(stored)
         else:
             attempt_id = str(uuid4())
             high_water = "start"
@@ -629,14 +671,21 @@ async def restore_backup(
             dir_nonempty = target_dir.exists() and any(target_dir.iterdir())
             if dir_nonempty and not publish_force:
                 authorized = (state or {}).get("overwrite_dir")
-                if (
-                    resume == "database_restored"
-                    and isinstance(authorized, str)
-                    and authorized
-                    and _dir_fingerprint(target_dir) == authorized
-                ):
-                    # 同一次 --force 尝试已获准覆盖这个原目录：继续发布并保留旧目录
+                if resume == "database_restored" and isinstance(authorized, dict):
+                    if not _identity_matches(authorized, _dir_object_identity(target_dir)):
+                        raise BackupError(
+                            "precheck",
+                            "目标测试数据目录与原覆盖授权不符",
+                            hint="确认目录后重新 --force",
+                        )
+                    # 同一次 --force 尝试已获准覆盖这个目录对象：继续发布并保留旧目录
                     publish_force = True
+                elif authorized is not None:
+                    raise BackupError(
+                        "precheck",
+                        "目标测试数据目录的覆盖授权无法核实",
+                        hint="确认目录后重新 --force",
+                    )
                 else:
                     raise BackupError(
                         "precheck", "目标测试数据目录非空", hint="确认覆盖请加 --force"
@@ -668,7 +717,13 @@ async def restore_backup(
         if resume != "files_published":
             _maybe_fail("publish")
             _write_dir_marker(root, attempt_id=attempt_id, backup_id=backup_id)
-            replaced = await asyncio.to_thread(_publish_dir, root, target_dir, force=publish_force)
+            replaced = await asyncio.to_thread(
+                _publish_dir,
+                root,
+                target_dir,
+                force=publish_force,
+                expected_identity=overwrite_dir if publish_force else None,
+            )
             if replaced is not None:
                 marks["replaced_dir"] = str(replaced)
         mark("publish")

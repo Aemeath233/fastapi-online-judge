@@ -18,7 +18,16 @@ from app.backup.pg import BackupError
 
 FORMAT_VERSION = 2
 PRODUCT_FILES = ("db.dump", "testdata.tar.gz")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# 只接受完整的 64 位小写十六进制；用 fullmatch，避免 ``$`` 容忍尾随换行。
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _sha256_value(meta: dict[str, Any], name: str, *, stage: str) -> str:
+    """字段必须是字符串且完整匹配 64 位小写十六进制。"""
+    value = meta.get("sha256")
+    if not isinstance(value, str) or _SHA256_RE.fullmatch(value) is None:
+        raise BackupError(stage, f"{name} 的 SHA256 格式无效")
+    return value
 
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -46,7 +55,7 @@ def verify_product_file(backup_dir: Path, name: str, meta: dict[str, Any], *, st
     if not is_regular_file(path):
         raise BackupError(stage, f"备份产物缺失或不是普通文件：{name}")
     expected_bytes = int(meta.get("bytes", -1))
-    expected_sha = str(meta.get("sha256", ""))
+    expected_sha = _sha256_value(meta, name, stage=stage)
     actual_bytes = path.stat().st_size
     if actual_bytes != expected_bytes:
         raise BackupError(stage, f"{name} 字节数不符（清单 {expected_bytes}，实际 {actual_bytes}）")
@@ -81,8 +90,7 @@ def load_manifest(backup_dir: Path) -> dict[str, Any]:
         meta = files.get(name)
         if not isinstance(meta, dict):
             raise BackupError("manifest", f"备份清单缺少产物：{name}")
-        if not _SHA256_RE.match(str(meta.get("sha256", ""))):
-            raise BackupError("manifest", f"{name} 的 SHA256 格式无效")
+        _sha256_value(meta, name, stage="manifest")
         if not isinstance(meta.get("bytes"), int) or meta["bytes"] < 0:
             raise BackupError("manifest", f"{name} 的字节数无效")
     return data

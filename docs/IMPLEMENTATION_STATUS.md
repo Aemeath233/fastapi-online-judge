@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-21。P6-R 最后一轮补修已实现并交付，等待独立复核。P7 待开始。
+最后更新为 2026-11-21。P6-R 边界补修已实现并交付，等待独立复核。P7 待开始。
 
 ## 当前进度
 
@@ -14,10 +14,10 @@
 | P3 真实判题闭环 | ✅ 完成（2026-11-06，含审阅后 P3-R1–R4 修订） | A3、A4、A3R/A4R（已逐项回填） |
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
-| P6 运维管理 | ✅ P6-R 收尾修订完成（2026-11-21，含最后一轮补修） | A7（原交付）、A7R.1–A7R.7（已逐项回填）、A4 批量重判条目 |
+| P6 运维管理 | ✅ P6-R 收尾修订完成（2026-11-21，含覆盖身份与 SHA256 边界补修） | A7（原交付）、A7R.1–A7R.7（已逐项回填）、A4 批量重判条目 |
 | P7 联调、压测与交付 | ⬜ 未开始 | A8 |
 
-当前阶段为 **P6-R 收尾补修完成、等待独立复核**。收尾基线 `06589c9`，见 [P6-R 收尾方案与执行 Prompt](P6_REMEDIATION_FOLLOWUP.md)。A7R.7 与既有 A7R.1–A7R.6、A4 证据已按实测回填；复核通过后进入 P7。
+当前阶段为 **P6-R 边界补修完成、等待独立复核**。本轮基线 `259c6b5`，收尾方案见 [P6-R 收尾方案与执行 Prompt](P6_REMEDIATION_FOLLOWUP.md)。A7R.7 与既有 A7R.1–A7R.6、A4 证据已按实测回填；复核通过后进入 P7。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1261,9 +1261,59 @@ P6-R 收尾等待独立复核；通过后进入 P7 联调、压测与交付（A8
 ### 已知限制与待验项
 
 - 与上一轮相同：恢复需要 `CREATEDB`（校验库）与目标库 `public` CREATE（标记表）；SQL 文本恢复需预留约一份数据库文本的暂存空间；同一目标的并发恢复未串行化。
-- 覆盖授权以目录身份为凭据（目录内尝试标记或顶层条目摘要），不校验目录内容哈希；被整体替换但身份标记被一并复制的极端情况不在防护范围。
+- 该轮覆盖授权以目录内尝试标记或顶层条目摘要为凭据，不校验目录内容哈希；已由下一轮（`259c6b5` 之后）的文件系统对象身份取代。
 - 未在 Linux/CI 目标机复跑；真实 go-judge 未启动，恢复后的重判只创建 `QUEUED` run，沿用 P5/A6R 证据。
 
 ### 下一步
 
 P6-R 最后一轮补修等待独立复核；通过后进入 P7 联调、压测与交付（A8）。
+
+## P6-R 边界补修（2026-11-21）
+
+基线 `259c6b5`（父提交 `5b1d6a4`）。补齐覆盖授权的对象身份与清单 SHA256 严格性，验收依据为 A7R.7；A7R.1–A7R.6 与 A4 既有证据保留。
+
+### 修订前复现（`259c6b5` 工作树，隔离 PostgreSQL 17.6 + 真实备份）
+
+| 场景 | 复现输入 | 修订前结果 |
+| --- | --- | --- |
+| 覆盖对象身份 | 无本工具标记的目录先 `--force` 恢复 B，并在 `after_database_commit` 中断；把原目录整体移走，放入无标记复制件（顶层文件同名同大小，`alpha.bin` 内容不同） | 状态 `overwrite_dir` 为顶层摘要 `tree:3bfc04eb…`；复制件的旧版摘要与原目录完全相同，普通重试 **exit 0** 并把冒充目录改名为 `.replaced-82f54a9d`；数据库标记未重写 |
+| SHA256 严格性 | 过期备份的两个产物 `sha256` 改为 64 位合法十六进制 + 尾随换行 | `prune_backups` 仍视为有效归属，返回 `removed=1` 并删除该目录（`re.match` 的 `$` 接受结尾换行） |
+
+### 已完成改动
+
+| 交付 | 位置 |
+| --- | --- |
+| 覆盖授权绑定目录对象：`_dir_object_identity` 取 `st_dev` + `st_ino`（Windows 为卷序列号与文件索引），状态 `overwrite_dir = {kind: "fs-object", device, inode}`；只有本版本结构且与当前目录一致才授权。`_publish_dir` 在改名瞬间再次核对身份。首次 `--force` 无法取得稳定身份时直接拒绝登记。旧版 `tree:`/`attempt:` 字符串、结构不符、读取失败或 `st_dev`/`st_ino` 为 0 一律不授权 | `backend/app/backup/restore.py` |
+| SHA256 严格校验：`_sha256_value` 要求字段为字符串且 `fullmatch` 完整匹配 64 位小写十六进制；`load_manifest` 与 `verify_product_file` 共用。尾随换行、大写、长度不符与非字符串均判为无效 | `backend/app/backup/manifest.py` |
+| 回归：新增冒充目录拒绝、真实入口尾随换行清单保留两项脚本级用例；单测新增 SHA256 严格性参数化（10 组）与目录对象身份用例 | `backend/tests/test_p6r_backup.py`、`backend/tests_unit/test_backup_manifest.py` |
+| 文档 | OPERATIONS §7.1/§7.2.1/§7.4/§7.5 更新身份授权与 SHA256 规则；A7R.7 增补边界证据 | `docs/OPERATIONS.md`、`docs/ACCEPTANCE_CHECKLIST.md`、`docs/IMPLEMENTATION_STATUS.md` |
+
+### 实际验证
+
+环境：本机独立 PostgreSQL 17.6 + Redis 7.4（`127.0.0.1:15432/16379`），`OJ_PG_BIN` 注入客户端；WSL/Docker 仍被安全策略拦截，未使用 `compose.test.yml`；演练栈随后已停止，旧的 PostgreSQL 16/Redis 5 回退栈保持关闭。
+
+| 检查 | 命令与结果 |
+| --- | --- |
+| 后端定向 | `pytest -q tests/test_p6r_backup.py tests/test_admin_ops.py` → **33 passed，265.98 s**（25 + 8） |
+| 纯逻辑 | `pytest -q tests_unit` → **33 passed，1.78 s** |
+| 后端全量 | `pytest -q tests tests_unit` → **345 passed、27 skipped，526.95 s** |
+| 静态 | `ruff check .` → All checks passed；`ruff format --check .` → 107 files；`mypy app` → Success，74 source files；`bash -n` 两个备份脚本通过 |
+| 前端 | `pnpm test` → 56 passed；`type-check` 通过（本轮无前端改动） |
+
+关键实测：
+
+- 冒充目录：普通重试 exit 1，`stage=precheck: 目标测试数据目录与原覆盖授权不符`；冒充目录与被移走原目录的逐文件字节/SHA256 全部未变，无 `.replaced-*`，数据库标记与昵称仍为 B。
+- 正常续跑：原目录未被替换时普通重试 exit 0，输出 `resumed from stage=database_restored`；数据库标记 `attempt_id` 与 `restored_at` 不变，昵称为 B，旧目录以 `.replaced-*` 保留。
+- 尾随换行：真实 `backup.sh` 在含正常过期备份与尾随换行清单目录的根上 exit 0，输出 `pruned 1 expired backup(s)`；只删除正常过期备份，尾随换行目录保留，新备份发布成功。
+- 单元：`test_manifest_sha256_requires_strict_lowercase_hex` 10 组参数全部通过；`test_dir_object_identity_is_bound_to_the_directory_object` 验证复制件身份不同、字符串摘要不授权、符号链接/缺失路径返回 `None`。
+
+### 已知限制与待验项
+
+- 覆盖身份依赖文件系统提供稳定 `st_dev`/`st_ino`；网络盘或特殊文件系统返回 0 时首次 `--force` 拒绝登记，需要先手工移走目标目录。
+- 身份只证明「同一个目录对象」，不校验目录内容；在同一目录对象内就地改写内容（未替换目录）不在防护范围。
+- 恢复仍需 `CREATEDB`（校验库）与目标库 `public` CREATE（标记表）；SQL 文本恢复需预留约一份数据库文本的暂存空间；同一目标并发恢复未串行化。
+- 未在 Linux/CI 目标机复跑；真实 go-judge 未启动，恢复后的重判只创建 `QUEUED` run，沿用 P5/A6R 证据。
+
+### 下一步
+
+P6-R 边界补修等待独立复核；通过后进入 P7 联调、压测与交付（A8）。

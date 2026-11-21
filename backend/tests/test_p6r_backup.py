@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -28,7 +29,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.backup.create import prune_backups
 from app.backup.pg import PgTarget
-from app.backup.restore import DIR_MARKER
+from app.backup.restore import DIR_MARKER, _dir_object_identity, _identity_matches
 from app.core.db import session_scope
 from app.models import Contest, Submission
 from app.models import TestCase as CaseModel
@@ -851,53 +852,6 @@ async def test_restore_fails_when_target_database_missing(admin, users, tmp_path
     assert int(leftovers) == 0
 
 
-async def test_concurrent_backups_with_same_stamp_keep_one_completed_dir(admin, users, tmp_path):
-    """并发或重用时间戳：只允许一个完成目录，另一个明确失败（A7R.1）。"""
-    await publish_flow(admin, slug="p6r-same-stamp")
-    root = tmp_path / "backups"
-    env = script_env(BACKUP_ROOT=str(root), BACKUP_STAMP="20260101T000030Z")
-    first, second = await asyncio.gather(
-        run_script(BACKUP_SH, env, timeout=180),
-        run_script(BACKUP_SH, env, timeout=180),
-    )
-    codes = sorted([first.returncode, second.returncode])
-    assert codes == [0, 1], (first.stdout + first.stderr, second.stdout + second.stderr)
-    completed = root / "20260101T000030Z"
-    assert completed.is_dir()
-    manifest = json.loads((completed / "manifest.json").read_text(encoding="utf-8"))
-    for name, meta in manifest["files"].items():
-        assert sha256_file(completed / name) == meta["sha256"]
-    failed = first if first.returncode else second
-    assert "备份目录已存在" in failed.stderr or "另一个备份正在进行" in failed.stderr
-
-
-async def test_restore_fails_when_target_database_missing(admin, users, tmp_path):
-    """目标库不存在时预检查询失败必须非零退出，且清理一次性暂存库（A7R.2）。"""
-    backup, _, _ = await _prepared_backup(admin, users, tmp_path)
-    base = make_url(os.environ["TEST_DATABASE_URL"])
-    absent = f"oj_test_p6r_absent_{uuid4().hex[:8]}"
-    url = base.set(database=absent).render_as_string(hide_password=False)
-    target_dir = tmp_path / "target-absent" / "testdata"
-
-    failed = await _restore(backup, url, target_dir)
-    assert failed.returncode != 0
-    assert "stage=precheck" in failed.stderr
-    assert not target_dir.exists()
-
-    engine = create_async_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    try:
-        async with engine.connect() as conn:
-            leftovers = (
-                await conn.execute(
-                    text("select count(*) from pg_database where datname like :pattern"),
-                    {"pattern": f"{absent[:40]}_verify_%"},
-                )
-            ).scalar_one()
-    finally:
-        await engine.dispose()
-    assert int(leftovers) == 0
-
-
 async def test_restore_unverifiable_state_keeps_nonempty_guard(
     admin, users, tmp_path, target_database
 ):
@@ -1255,7 +1209,7 @@ async def test_restore_forced_overwrite_resumes_after_database_commit(
     assert "stage=after_database_commit" in failed.stderr
     state = _state_of(target_dir)
     assert state["stage"] == "verified"
-    assert state["overwrite_dir"] == f"attempt:{dir_marker_a['attempt_id']}"
+    assert _identity_matches(state["overwrite_dir"], _dir_object_identity(target_dir))
     assert await _nickname(url, "alice") == "B 昵称"
     marker_b = await _marker_row(url)
     assert marker_b is not None and marker_b["attempt_id"] != (marker_a or {}).get("attempt_id")
@@ -1305,10 +1259,112 @@ async def test_restore_forced_overwrite_resume_rejects_changed_directory(
 
     refused = await _restore(backup_b, url, target_dir)
     assert refused.returncode != 0
-    assert "目标测试数据目录非空" in refused.stderr
+    assert "覆盖授权" in refused.stderr
     # 无关目录未被覆盖，数据库标记未变
     assert (target_dir / "unrelated.txt").read_text(encoding="utf-8") == "foreign"
     assert await _marker_row(url) == marker_b
+
+
+async def test_restore_forced_overwrite_resume_rejects_imposter_directory(
+    admin, users, tmp_path, target_database
+):
+    """顶层文件同名同大小但目录对象不同：普通重试必须拒绝，不能授权替换（A7R.7）。"""
+    _, backup_b, _, _ = await _backup_pair(admin, users, tmp_path)
+    _, url = await target_database("imposter")
+    target_dir = (tmp_path / "target-imposter" / "testdata").resolve()
+    # 无本工具标记的外部目录：旧实现只能取顶层名称/类型/大小作为摘要
+    target_dir.mkdir(parents=True)
+    (target_dir / "alpha.bin").write_bytes(b"AAAA")
+    (target_dir / "beta.bin").write_bytes(b"BBB")
+
+    failed = await _restore(
+        backup_b, url, target_dir, "--force", OJ_BACKUP_FAULT_STAGE="after_database_commit"
+    )
+    assert failed.returncode != 0
+    assert "stage=after_database_commit" in failed.stderr
+    state = _state_of(target_dir)
+    assert state["stage"] == "verified"
+    assert isinstance(state["overwrite_dir"], dict)
+    assert state["overwrite_dir"]["kind"] == "fs-object"
+    assert await _nickname(url, "alice") == "B 昵称"
+    marker_b = await _marker_row(url)
+    assert marker_b is not None
+
+    # 原目录整体移走，放入无标记复制件：顶层文件同名同大小，内容不同
+    original = target_dir.parent / "original-dir"
+    os.replace(target_dir, original)
+    shutil.copytree(original, target_dir)
+    target_dir.joinpath("alpha.bin").write_bytes(b"ZZZZ")
+    assert (target_dir / "alpha.bin").stat().st_size == (original / "alpha.bin").stat().st_size
+    assert (target_dir / "beta.bin").read_bytes() == (original / "beta.bin").read_bytes()
+    assert not (target_dir / DIR_MARKER).exists()
+    # 旧版只比较顶层名称/类型/大小，两者完全一致，因此必须靠目录对象身份区分
+    assert _legacy_dir_digest(original) == _legacy_dir_digest(target_dir)
+    assert _dir_object_identity(original) != _dir_object_identity(target_dir)
+
+    before = _tree_snapshot(target_dir)
+    original_before = _tree_snapshot(original)
+
+    refused = await _restore(backup_b, url, target_dir)
+    assert refused.returncode != 0
+    assert "覆盖授权" in refused.stderr, refused.stderr
+    # 冒充目录、被移走的原目录、数据库标记都没有被改动
+    assert _tree_snapshot(target_dir) == before
+    assert _tree_snapshot(original) == original_before
+    assert not any(".replaced-" in path.name for path in target_dir.parent.iterdir())
+    assert await _marker_row(url) == marker_b
+    assert await _nickname(url, "alice") == "B 昵称"
+
+
+def _tree_snapshot(root: Path) -> dict[str, tuple[int, str]]:
+    return {
+        path.relative_to(root).as_posix(): (path.stat().st_size, sha256_file(path))
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _legacy_dir_digest(path: Path) -> str:
+    """259c6b5 之前的顶层形态摘要，仅用于证明该摘要会被冒充目录命中。"""
+    parts: list[str] = []
+    for child in sorted(path.iterdir(), key=lambda item: item.name):
+        info = child.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            kind = "dir"
+        elif stat.S_ISREG(info.st_mode):
+            kind = "file"
+        else:
+            kind = "other"
+        parts.append(f"{child.name}\x00{kind}\x00{info.st_size}")
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+async def test_backup_entry_keeps_trailing_newline_sha_manifest(admin, users, tmp_path):
+    """64 位合法字符加尾随换行不是合法 SHA256，真实备份入口不得清理该目录（A7R.7）。"""
+    old, _, _ = await _prepared_backup(admin, users, tmp_path)
+    root = old.parent
+    expired = time.time() - 10 * 86400
+    os.utime(old, (expired, expired))
+    manifest = json.loads((old / "manifest.json").read_text(encoding="utf-8"))
+
+    trailing = root / "20251206T000000Z"
+    shutil.copytree(old, trailing)
+    trailing_manifest = json.loads(json.dumps(manifest))
+    for entry in trailing_manifest["files"].values():
+        value = entry["sha256"]
+        assert len(value) == 64 and set(value) <= set("0123456789abcdef")
+        entry["sha256"] = value + "\n"
+    (trailing / "manifest.json").write_text(
+        json.dumps(trailing_manifest, ensure_ascii=False), encoding="utf-8"
+    )
+    os.utime(trailing, (expired, expired))
+
+    created = await create_backup(root, "20260202T000000Z", BACKUP_RETENTION_DAYS="1")
+    assert created.returncode == 0, created.stdout + created.stderr
+    assert "pruned 1 expired backup(s)" in created.stdout
+    assert (root / "20260202T000000Z" / "manifest.json").is_file()
+    assert not old.exists()
+    assert trailing.exists(), "尾随换行的 SHA256 清单不应被视为可清理备份"
 
 
 async def test_backup_entry_skips_bad_manifests_when_pruning(admin, users, tmp_path):

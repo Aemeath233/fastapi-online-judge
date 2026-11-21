@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -73,6 +74,34 @@ def test_manifest_requires_both_products_and_valid_metadata(tmp_path):
     _write_manifest(tmp_path, unsupported)
     with pytest.raises(BackupError, match="不支持的备份格式版本"):
         load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ("a" * 64, True),
+        ("A" * 64, False),
+        ("a" * 64 + "\n", False),
+        ("a" * 63, False),
+        ("a" * 65, False),
+        ("g" * 64, False),
+        (123, False),
+        (["a" * 64], False),
+        (None, False),
+        (True, False),
+    ],
+)
+def test_manifest_sha256_requires_strict_lowercase_hex(tmp_path, value, accepted):
+    """SHA256 必须是字符串且完整匹配 64 位小写十六进制（A7R.7）。"""
+    _write_manifest(tmp_path, _manifest())
+    data = _manifest()
+    data["files"]["db.dump"]["sha256"] = value
+    _write_manifest(tmp_path, data)
+    if accepted:
+        assert load_manifest(tmp_path)["files"]["db.dump"]["sha256"] == value
+    else:
+        with pytest.raises(BackupError, match="SHA256 格式无效"):
+            load_manifest(tmp_path)
 
 
 def test_verify_product_file_detects_size_and_hash_mismatch(tmp_path):
@@ -251,25 +280,46 @@ def test_manifest_rejects_non_utf8_bytes(tmp_path):
         load_manifest(tmp_path)
 
 
-def test_dir_fingerprint_stable_and_uses_attempt_marker(tmp_path):
-    """目录身份对未变化目录稳定，内容变化即不同；尝试标记优先（覆盖授权）。"""
-    from app.backup.restore import DIR_MARKER, STATE_VERSION, _dir_fingerprint
+def test_dir_object_identity_is_bound_to_the_directory_object(tmp_path):
+    """覆盖授权只认文件系统目录对象；复制件、旧版摘要都不能授权替换（A7R.7）。"""
+    from app.backup.restore import _dir_object_identity, _identity_matches, _stored_identity
 
     root = tmp_path / "data"
     root.mkdir()
     (root / "content").mkdir()
     (root / "content" / "a.in").write_bytes(b"1 2\n")
-    first = _dir_fingerprint(root)
-    assert first == _dir_fingerprint(root)
-    assert first.startswith("tree:")
+    identity = _dir_object_identity(root)
+    assert identity is not None and identity["kind"] == "fs-object"
+    assert _identity_matches(identity, _dir_object_identity(root))
+    # 状态往返后仍是同一身份
+    assert _stored_identity(json.loads(json.dumps(identity))) == identity
 
-    (root / "extra.txt").write_text("x", encoding="utf-8")
-    assert _dir_fingerprint(root) != first
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    (clone / "content").mkdir()
+    (clone / "content" / "a.in").write_bytes(b"1 2\n")
+    clone_identity = _dir_object_identity(clone)
+    assert clone_identity is not None
+    assert clone_identity != identity
+    assert not _identity_matches(identity, clone_identity)
 
-    marker = {
-        "state_version": STATE_VERSION,
-        "attempt_id": "11111111-2222-3333-4444-555555555555",
-        "backup": {"db.dump": "a" * 64, "testdata.tar.gz": "b" * 64},
-    }
-    (root / DIR_MARKER).write_text(json.dumps(marker), encoding="utf-8")
-    assert _dir_fingerprint(root) == "attempt:11111111-2222-3333-4444-555555555555"
+    # 旧版字符串摘要（tree:/attempt:）、缺字段、类型不符都不授权
+    assert not _identity_matches(None, identity)
+    assert not _identity_matches("tree:" + "0" * 64, identity)
+    assert not _identity_matches("attempt:11111111-2222-3333-4444-555555555555", identity)
+    assert not _identity_matches({"kind": "fs-object"}, identity)
+    assert not _identity_matches({"kind": "fs-object", "device": True, "inode": 1}, identity)
+    assert _stored_identity("tree:" + "0" * 64) is None
+
+    # 非目录、链接或读取失败不能产生身份
+    file_path = tmp_path / "plain.txt"
+    file_path.write_text("x", encoding="utf-8")
+    assert _dir_object_identity(file_path) is None
+    assert _dir_object_identity(tmp_path / "missing") is None
+    link = tmp_path / "link"
+    try:
+        os.symlink(tmp_path, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        link = None
+    if link is not None:
+        assert _dir_object_identity(link) is None
