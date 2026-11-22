@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。P7-R 部署收尾通过定向独立验收，Windows 判题兼容补修完成 A8.7、A8.8 定向验证；发版前集中验证待执行。
+最后更新为 2026-11-22。Windows 判题 A8.8 通过独立复核；A10 账号管理与密码恢复完成定向验证，发版前集中验证待执行。
 
 ## 当前进度
 
@@ -16,9 +16,10 @@
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
-| Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过 | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
+| Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
+| 账号管理与密码恢复 | ✅ 完成 A10 定向验证（2026-11-22，基线 `db1b216`） | A10；完整 E2E/压测待发版候选 |
 
-当前阶段为 **Windows 判题执行边界补修已完成 A8.8 定向验证**。代码基线 `0d1853c`，补修见 [执行边界方案](WINDOWS_JUDGE_FOLLOWUP.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题原交付见 §13，A8.7 见 §14，A8.8 见 §15。发版前集中验证仍依据 A8。
+当前阶段为 **A10 账号管理与密码恢复已完成定向验证**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1534,3 +1535,20 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 | 回归/静态 | `tests_unit` **49 passed**；判题/Worker **37 passed、1 skipped**；真实 Linux AC **1 passed，2.06 s**；Ruff、格式、mypy 通过 |
 
 启动方式不变，`OJ_WINDOWS_PYTHON` 可直接使用含空格路径。Windows 仍无 cgroup/ulimit，只用于开发/本机验收；完整 E2E、压测、故障演练留到发版候选。回退方式为撤销本轮提交，无数据库迁移或部署拓扑变更。
+
+**独立复核（`db1b216`）**。原生 Windows go-judge v1.14.0 临时监听回环端口，`uv run --frozen python -m pytest -q -s tests/test_judge_windows.py` **3 passed，20.35 s**，含空格路径用例以 `sys.executable` 精确匹配得到 AC。`uv run --frozen python -m pytest -q tests_unit` **49 passed**，其中 Windows stderr 用例确认只下载 stdout，并尝试删除本次输入和两个输出缓存。`tests/test_judge_units.py`、`tests/test_judge_budget.py`、`tests/test_p5_worker.py` **37 passed、1 skipped，4.66 s**，跳过项需 Linux go-judge 和 `OJ_REAL_JUDGE=1`。Ruff、格式检查和 mypy 通过。临时 Windows 判题进程已停止。
+
+## A10 账号管理与密码恢复完成（2026-11-22）
+
+在 `db1b216` 上补齐浏览器入口，后端账号接口、令牌消费与会话撤销逻辑未改。
+
+| 检查 | 结果 |
+| --- | --- |
+| 管理入口 | 新增 `/admin/users`、管理员导航与守卫；搜索/分页/状态/角色/时间、禁用/启用、一次性凭据弹窗与迟到响应清理 |
+| 用户入口 | 登录页入口与公开 `/reset-password`；CSRF 写请求、422/204 处理、成功后清空表单/CSRF/用户态并跳登录 |
+| 路由 | `/reset-password` 加入 Nginx SPA 前缀；真实 Nginx 直开/刷新 200，未知静态路径 404 |
+| 前端 | `pnpm test` **12 files / 65 passed**；`pnpm type-check` 通过；`pnpm build` 成功 |
+| 后端 | `test_admin_accounts.py` + `test_p1_remediation.py` **20 passed，5.79 s**；`test_deploy_entrypoints.py` **5 passed** |
+| 浏览器 | 真实 Nginx + 隔离栈恢复库 + Playwright 三上下文 **PASS**；禁用/启用、旧会话失效、匿名重置、新旧密码、凭据重放 422、普通用户守卫与刷新/404；截图为脱敏证据 |
+
+限制：不含角色变更、独立撤销会话和邮件找回；完整 E2E、全量回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交，无数据库迁移或后端接口变更。

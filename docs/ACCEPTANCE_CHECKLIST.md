@@ -654,6 +654,8 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] Windows 运行时只下载 stdout。测试替身验证正确 stdout 仍获 AC，stderr 下载未调用，输入、stdout 与 stderr 缓存均尝试删除。新增 `test_windows_downloads_only_stdout_and_deletes_stderr_cache`，断言下载列表仅 `out-1`，删除集合为 `err-1`、`input-1`、`out-1`。详见 §15.2。
 - [x] 相关回归与静态检查有实测记录，Linux 共用路径冒烟通过，文档同步并有可回退提交。`tests_unit` **49 passed**；判题/Worker 定向 **37 passed、1 skipped**；真实 Linux AC 冒烟 **1 passed，2.06 s**；Ruff、`ruff format --check`、mypy 通过。
 
+**独立复核通过（`db1b216`）**。独立启动原生 Windows go-judge v1.14.0，`tests/test_judge_windows.py` **3 passed，20.35 s**。`tests_unit` **49 passed**（含 stderr 下载/清理回归），判题/Worker 定向 **37 passed、1 skipped**，Ruff、格式检查、mypy 通过。跳过项为真实 Linux Worker 集成用例，本轮沿用交付报告 §15.3 的 Linux AC 冒烟证据。
+
 ## A9 高优先级回归集合
 
 每次改动认证、版本、判题状态或比赛计分时，优先回归以下行为。
@@ -668,3 +670,12 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 8. 重判导致 AC 前移、后移与消失。
 9. 练习通过题数去重及榜单重建。
 10. Worker 与沙箱重启后的恢复。
+
+## A10 账号管理与密码恢复
+
+代码基线为 `db1b216`，见 [实施方案与 Prompt](ACCOUNT_MANAGEMENT_PLAN.md)。
+
+- [x] 管理员可搜索、分页、启用和禁用账号。禁用撤销既有会话，普通用户看不到管理入口，直接访问管理 API 为 404。新增 `/admin/users`、管理员导航与 `requiresAuth/requiresAdmin` 守卫；列表展示用户名、昵称、角色、状态、注册时间，搜索/清空回第一页，列表请求序号保证最新响应生效。禁用确认显示目标与“所有会话失效”，当前管理员行隐藏禁用；写请求走 `authStore.write`，同行提交防重复。浏览器实测禁用后用户旧会话被重定向登录，启用后旧密码可重新登录；普通用户无入口且直开被送回首页。后端 `tests/test_admin_accounts.py tests/test_p1_remediation.py` **20 passed，5.79 s**。详见交付报告 §16.1、§16.4。
+- [x] 令牌仅在当次管理弹窗展示，可复制，离开后清除，迟到响应无法恢复旧令牌。匿名重置使用现有 CSRF，一次性凭据成功后撤销旧会话。新密码可登录，已用凭据不可复用。凭据仅保存在当前组件引用；关闭、离页、卸载或会话失效时递增序号并清空，浏览器实测关闭后页面不含 token，URL 与浏览器存储不含凭据。用户重置走 `/reset-password` + `authStore.write`，204 后清空表单、CSRF 与用户态；422 显示“重置凭据无效或已过期”。浏览器实测旧会话失效、旧密码失败、新密码成功、重放 422。前端 Vitest 覆盖迟到响应、会话失效清除、422 与 204 清理。详见 §16.2。
+- [x] `/admin/users` 与 `/reset-password` 可经同源入口直开和刷新。既有 Nginx 路由边界保持，账号定向测试、前端测试和构建有实测记录。`/reset-password` 加入有限 SPA 前缀；真实 Nginx 1.27-alpine `nginx -t` 通过，两个新增 URL 直开/刷新 200、未知静态路径 404。`test_deploy_entrypoints.py` **5 passed**；`pnpm test` **65 passed**、`pnpm type-check` 与 `pnpm build` 通过。详见 §16.3。
+- [x] 一次同源浏览器走查覆盖管理员发放与用户重置，README、实施状态和实际证据同步，保留可回退提交。Playwright 三个独立上下文走通搜索/禁用/启用、旧会话失效、凭据展示与清除、匿名重置、旧会话再次失效、新旧密码切换、凭据重放 422、普通用户守卫与刷新/404；结果 **PASS**。脱敏截图见 §16.4。

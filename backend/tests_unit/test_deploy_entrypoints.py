@@ -41,7 +41,7 @@ def test_nginx_spa_fallback_matches_router_prefixes() -> None:
     extra = sorted(nginx - router)
     assert router == nginx, f"Nginx SPA 回退与前端路由不一致：缺少 {missing}，多余 {extra}"
     # 明确覆盖复核指出的页面，避免正则被整体改坏后误判
-    for prefix in ("contests", "submissions", "rankings", "profile", "users"):
+    for prefix in ("contests", "submissions", "rankings", "profile", "users", "reset-password"):
         assert prefix in nginx
 
 

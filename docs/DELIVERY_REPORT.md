@@ -5,7 +5,50 @@
 - 报告范围：A8.1 最终闭环、A8.2 压测方法、A8.3 交付模板
 - 结论：**本地同源闭环、权限边界、备份恢复与队列恢复已实测通过；真实 go-judge 沙箱与 Nginx 容器运行环境本轮不可用，属于上线阻断待验项。**
 
-> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13；Windows 判题兼容补修（2026-11-22，代码基线 `6f63166`）见 §14；Windows 执行边界补修（2026-11-22，代码基线 `0d1853c`）见 §15**；各环境与批次结果分别保留。
+> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13；Windows 判题兼容补修（2026-11-22，代码基线 `6f63166`）见 §14；Windows 执行边界补修（2026-11-22，代码基线 `0d1853c`）见 §15；账号管理与密码恢复（2026-11-22，代码基线 `db1b216`）见 §16**；各环境与批次结果分别保留。
+
+## 16. 账号管理与密码恢复（2026-11-22）
+
+代码基线 `db1b216`。本批只补浏览器操作入口，复用既有账号 API、CSRF、令牌消费与会话撤销逻辑，未改后端模型或接口。
+
+### 16.1 管理入口
+
+- 新增懒加载 `/admin/users`，沿用 `requiresAuth` + `requiresAdmin` 守卫和管理员导航；普通用户直开被送回首页，API 权限仍由服务端统一 404。
+- 列表使用 `GET /admin/users?page&page_size&q` 与生成的 `Page_User_`、`AdminUserActionResponse`、`AdminResetCredentialsResponse` 类型；展示用户名、昵称、角色、状态、注册时间，提供搜索、清空、分页、加载、空列表和失败重试。
+- 列表请求带序号，搜索/翻页后只有最新响应更新列表；用户 ID 从列表到写请求保持字符串。
+- 禁用/启用走 `authStore.write`；禁用确认包含目标用户名和“所有会话立即失效”，启用提示需重新登录；当前管理员行隐藏禁用入口；同一行提交期间按钮进入 loading/禁用，成功后局部更新状态，失败保留列表并提示重试。
+- 发放凭据确认后调用 `POST /admin/users/{id}/reset-credentials`；响应只在当前弹窗展示 `token` 与 `expires_at`，提供复制按钮与可手动选取的只读输入。关闭弹窗、离页、组件卸载或管理员会话失效时清空凭据并递增凭据序号，迟到响应不会重新展示；关闭后页面内不再保留 token。凭据不写入 URL、localStorage/sessionStorage 或日志。
+
+### 16.2 用户重置入口
+
+- 登录页新增“使用重置凭据”入口；新增公开 `/reset-password`，表单校验凭据 16–256 字符、新密码 8–128 字符，确认密码仅在前端比较，密码保留原始字符（不 trim）。
+- 通过 `authStore.write` 获取/刷新 CSRF 后调用 `POST /auth/reset-password/complete`；提交期间防重复。422 显示服务端“重置凭据无效或已过期”，网络错误统一提示，错误信息不回显凭据或密码。
+- 204 后清空敏感表单，调用 `invalidateSession` 作废在途恢复与 CSRF、清空 Pinia 用户，再跳转登录页。后端继续负责一次性令牌、全部会话撤销与禁用账号登录限制。
+
+### 16.3 路由与同源入口
+
+- `/admin/users` 沿用 Nginx `/admin` 前缀；`/reset-password` 加入有限 SPA 前缀列表，未知静态路径仍 404，`/api/` 继续反代。
+- 真实 Nginx 1.27-alpine 挂载新 `frontend/dist` 与 `deploy/nginx/oj.conf`，`nginx -t` 通过；`/login`、`/reset-password`、`/admin/users` 直开/刷新 200，`/definitely-unknown` 404，`/api/v1/health/live` 200。
+
+### 16.4 实测与证据
+
+| 检查 | 结果 |
+| --- | --- |
+| 前端 Vitest | `pnpm test` → **12 files / 65 passed**，新增 adminUsers composable 5 项、重置页 3 项、auth store 重置清理 1 项 |
+| 类型与构建 | `pnpm type-check` 通过；`pnpm build` 成功（Vite 8.3.6，2753 modules） |
+| 部署入口 | `pytest tests_unit/test_deploy_entrypoints.py` → **5 passed** |
+| 后端账号回归 | `pytest tests/test_admin_accounts.py tests/test_p1_remediation.py` → **20 passed，5.79 s** |
+| 同源浏览器 | 真实 Nginx + 既有隔离栈恢复库；Playwright Chrome 三个独立上下文走通，结果 **PASS** |
+
+浏览器走查顺序：登录页“使用重置凭据”入口可点击进入 `/reset-password` → 用户登录并打开个人页 → 管理员直开 `/admin/users` 搜索目标 → 当前管理员行无禁用入口 → 禁用后用户旧会话被重定向登录 → 启用后旧密码重新登录 → 发放凭据并确认仅弹窗展示、关闭后清除 → 独立匿名会话在 `/reset-password` 完成重置 → 刚登录的旧会话失效 → 旧密码失败/新密码成功 → 已用凭据重放返回 422 → 普通用户无“用户管理”入口且直开被送回首页 → 两个新增 URL 刷新可用、未知静态路径 404。
+
+脱敏截图：[管理员账号列表](evidence/a10/admin-users.png)、[重置密码页](evidence/a10/reset-password.png)、[新密码登录后的个人页](evidence/a10/user-profile.png)。截图不含凭据、密码或会话令牌。
+
+### 16.5 限制
+
+- 本批不含角色变更、独立“撤销会话”按钮和邮件找回；管理员只能发放凭据并由用户自行完成重置。
+- 完整 E2E、全量回归、压测、故障演练与 HTTPS 验证留到发版候选提交；浏览器走查使用既有隔离验收栈和临时测试账号，走查后已清理。
+- 回退：撤销本批次提交即可；无数据库迁移、无后端接口变更。
 
 ## 15. Windows 执行边界补修（2026-11-22）
 

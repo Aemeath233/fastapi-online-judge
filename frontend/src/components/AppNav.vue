@@ -28,6 +28,7 @@ async function onLogout() {
         <template v-if="store.isAuthenticated">
           <router-link v-if="store.isAdmin" to="/admin/problems">管理</router-link>
           <router-link v-if="store.isAdmin" to="/admin/contests">比赛管理</router-link>
+          <router-link v-if="store.isAdmin" to="/admin/users">用户管理</router-link>
           <router-link v-if="store.isAdmin" to="/admin/ops">运维</router-link>
           <router-link to="/profile">我的</router-link>
           <router-link to="/settings">设置</router-link>

@@ -1,7 +1,7 @@
 /** R6 回归：initSession 首次 CSRF 失败后必须释放 initPromise，下一次导航真正重试。 */
 
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as authApi from '@/api/auth'
 import type { User } from '@/api/auth'
@@ -23,6 +23,10 @@ const meOk: { user: User } = {
     created_at: '2026-11-06T00:00:00.000Z',
   },
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('initSession 失败后恢复（initPromise 释放回归）', () => {
   beforeEach(() => {
@@ -57,5 +61,36 @@ describe('initSession 失败后恢复（initPromise 释放回归）', () => {
     expect(authApi.getMe).toHaveBeenCalledTimes(1)
     expect(store.sessionStatus).toBe('authenticated')
     expect(store.user?.username).toBe('alice')
+  })
+})
+
+describe('一次性凭据重置后的会话清理', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('携带 CSRF 提交 token 与新密码，204 后清空用户、CSRF 与在途状态', async () => {
+    const store = useAuthStore()
+    store.user = meOk.user
+    store.sessionStatus = 'authenticated'
+    store.csrfToken = 'csrf-reset-1'
+    const fetchMock = vi.fn().mockResolvedValue({ status: 204 })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await store.resetPassword('t'.repeat(16), 'brand-new-pass')
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/api/v1/auth/reset-password/complete')
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>)['X-CSRF-Token']).toBe('csrf-reset-1')
+    expect(JSON.parse(String(init.body))).toEqual({
+      token: 't'.repeat(16),
+      new_password: 'brand-new-pass',
+    })
+    expect(store.user).toBeNull()
+    expect(store.csrfToken).toBeNull()
+    expect(store.sessionStatus).toBe('anonymous')
   })
 })

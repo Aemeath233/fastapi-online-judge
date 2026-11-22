@@ -152,6 +152,20 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStatus.value = 'anonymous'
   }
 
+  /** 匿名一次性凭据重置；成功后服务端撤销全部会话，本地同步清空会话与 CSRF。 */
+  async function resetPassword(token: string, newPassword: string): Promise<void> {
+    await write((csrf) =>
+      apiFetch<void>('/auth/reset-password/complete', {
+        method: 'POST',
+        body: { token, new_password: newPassword },
+        csrf,
+      }),
+    )
+    invalidateSession()
+    user.value = null
+    sessionStatus.value = 'anonymous'
+  }
+
   async function updateNickname(nickname: string): Promise<MeResponse> {
     const resp = await write((csrf) =>
       apiFetch<MeResponse>('/users/me', { method: 'PATCH', body: { nickname }, csrf }),
@@ -173,6 +187,7 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     logout,
     changePassword,
+    resetPassword,
     updateNickname,
   }
 })

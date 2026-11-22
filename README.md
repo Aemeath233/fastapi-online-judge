@@ -49,6 +49,16 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 健康检查：`GET /api/v1/health/live`、`GET /api/v1/health/ready`。go-judge 未启动时 API 仍可用，提交会按基础设施重试并最终 `SE`，`/admin/judge-health` 显示不可用。
 
+### 账号管理与密码恢复
+
+管理员登录后打开 `/admin/users`，可按用户名搜索、分页查看角色与状态、禁用或启用账号，并发放一次性密码重置凭据。
+
+- 禁用账号会立即撤销该账号的全部会话；重新启用后用户需要重新登录。当前管理员自己的行不显示“禁用”入口。
+- 发放凭据需要确认目标账号；凭据只在当前弹窗展示一次，可主动复制后通过安全渠道转交。关闭弹窗、离开页面或管理员会话失效后凭据即清除，不写入 URL、浏览器存储或日志。
+- 用户打开 `/reset-password`，粘贴凭据并设置新密码。凭据一次性使用，成功后旧密码与全部旧会话立即失效；已用、过期或无效凭据返回 422，页面可更换凭据后重试。
+- 账号仍处于禁用状态时，登录返回 `ACCOUNT_DISABLED`；需先由管理员启用。
+- 同等的命令行能力：`uv run python -m app.cli disable-user`、`enable-user`、`issue-reset-token`；管理员初始化使用 `init-admin`。
+
 ### 判题执行模式（Windows 原生 / Linux 镜像）
 
 编译命令、工作路径、环境变量、产物名与输出收集集中在 `backend/app/judge/execution.py`，平台与 Windows 工具路径由现有 `Settings` 从 `backend/.env` 或进程环境读取（进程环境优先）。默认 `linux`：Windows Worker 连接 WSL2/Linux 沙箱无需额外配置；Windows 原生判题必须显式设置 `OJ_JUDGE_PLATFORM=windows`。

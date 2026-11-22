@@ -8,6 +8,11 @@ const router = createRouter({
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
     { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue') },
     { path: '/register', name: 'register', component: () => import('@/views/RegisterView.vue') },
+    {
+      path: '/reset-password',
+      name: 'reset-password',
+      component: () => import('@/views/ResetPasswordView.vue'),
+    },
     { path: '/problems', name: 'problems', component: () => import('@/views/ProblemsView.vue') },
     {
       path: '/problems/:slug',
@@ -94,6 +99,12 @@ const router = createRouter({
       path: '/admin/contests/:id',
       name: 'admin-contest-detail',
       component: () => import('@/views/admin/AdminContestDetailView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true },
+    },
+    {
+      path: '/admin/users',
+      name: 'admin-users',
+      component: () => import('@/views/admin/AdminUsersView.vue'),
       meta: { requiresAuth: true, requiresAdmin: true },
     },
     {
