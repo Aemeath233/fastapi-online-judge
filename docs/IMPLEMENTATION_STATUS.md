@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。Windows 判题 A8.8 通过独立复核；A10 账号管理与密码恢复完成定向验证，发版前集中验证待执行。
+最后更新为 2026-11-22。Windows 判题 A8.8 通过独立复核，A10 账号管理与密码恢复完成 A10R 定向补修；发版前集中验证待执行。
 
 ## 当前进度
 
@@ -17,9 +17,9 @@
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
-| 账号管理与密码恢复 | ✅ 完成 A10 定向验证（2026-11-22，基线 `db1b216`） | A10；完整 E2E/压测待发版候选 |
+| 账号管理与密码恢复 | ✅ A10 已交付（`8a135d1`），A10R 定向补修完成 | A10、A10R；完整 E2E/压测待发版候选 |
 
-当前阶段为 **A10 账号管理与密码恢复已完成定向验证**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16。发版前集中验证仍依据 A8。
+当前阶段为 **A10R 管理页生命周期补修完成**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 交付见 §16，A10R 见 §17。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1552,3 +1552,17 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 | 浏览器 | 真实 Nginx + 隔离栈恢复库 + Playwright 三上下文 **PASS**；禁用/启用、旧会话失效、匿名重置、新旧密码、凭据重放 422、普通用户守卫与刷新/404；截图为脱敏证据 |
 
 限制：不含角色变更、独立撤销会话和邮件找回；完整 E2E、全量回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交，无数据库迁移或后端接口变更。
+
+**独立复核（`8a135d1`）**。`pnpm test` 65 项通过、`pnpm type-check` 通过。`tests/test_admin_accounts.py`、`tests/test_p1_remediation.py`、`tests_unit/test_deploy_entrypoints.py` 共 25 项通过。三个临时定向用例分别观察到首屏发出 0 次列表请求、离页后确认仍发 1 次凭据请求、禁用成功后旧列表把状态改回 `active`。本轮复核采用组件与替身测试，原同源浏览器结果保留于交付报告。下一步按 A10R 修复三项。
+
+## A10R 管理页生命周期补修完成（2026-11-22）
+
+| 检查 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 首屏自动查询 | 组件挂载后 `listAdminUsers` **0 次**，显示空状态 | 挂载即请求第 1 页并展示账号；失败有重试 |
+| 离页生命周期 | 确认框挂起离页后仍发出写请求；迟到响应可更新页面 | `deactivate()` 递增生命周期，确认后/CSRF 后/响应后校验；离页或会话变化不发请求、不更新 |
+| 旧列表覆盖 | 禁用成功后被先前的列表响应改回 `active` | 写成功作废旧列表读取，状态保持 `disabled` |
+
+- 定向 Vitest 修复前 **5 failed / 5 passed**，修复后 **10 passed**；全量 `pnpm test` **13 files / 70 passed**，`pnpm type-check` 与 `pnpm build` 通过。
+- 真实 Nginx + 隔离栈恢复库浏览器走查：首屏自动加载 **20 行**；打开禁用确认后离页，未发出写请求、目标账号保持 `active`；结果 **PASS**。
+- 后端接口与既有账号/部署 25 项回归未变。完整 E2E、压测、故障演练与 HTTPS 留到发版候选；回退方式为撤销本轮提交。

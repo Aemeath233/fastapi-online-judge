@@ -99,6 +99,23 @@ describe('useAdminUsers 列表查询', () => {
     expect(view.filters.page).toBe(2)
   })
 
+  it('写成功后的旧列表响应不回退已确认状态', async () => {
+    const oldList = deferred<ReturnType<typeof page>>()
+    mocks.list.mockReturnValueOnce(oldList.promise)
+    mocks.disable.mockResolvedValue({ user_id: '2', status: 'disabled' })
+    const view = useAdminUsers()
+    view.items.value = [user()]
+
+    const loading = view.load()
+    await flushPromises()
+    await view.toggleStatus(view.items.value[0])
+    expect(view.items.value[0].status).toBe('disabled')
+
+    oldList.resolve(page([user({ status: 'active' })]))
+    await loading
+    expect(view.items.value[0].status).toBe('disabled')
+  })
+
   it('搜索与清空回到第一页，并传递去除首尾空白的 q', async () => {
     mocks.list.mockResolvedValue(page([]))
     const view = useAdminUsers()
@@ -149,6 +166,39 @@ describe('useAdminUsers 写操作', () => {
 
     expect(view.credential.value).toBeNull()
     expect(view.credentialVisible.value).toBe(false)
+  })
+
+  it('确认弹窗等待期间离页，确认后不再发出写请求', async () => {
+    const pending = deferred<string>()
+    mocks.confirm.mockReturnValue(pending.promise)
+    const view = useAdminUsers()
+
+    const request = view.toggleStatus(user())
+    await flushPromises()
+    view.deactivate()
+    pending.resolve('confirm')
+    await request
+
+    expect(mocks.disable).not.toHaveBeenCalled()
+    expect(mocks.success).not.toHaveBeenCalled()
+  })
+
+  it('写请求已发出后离页，迟到结果不更新页面', async () => {
+    const pending = deferred<{ user_id: string; status: 'disabled' }>()
+    mocks.disable.mockReturnValue(pending.promise)
+    const view = useAdminUsers()
+    view.items.value = [user()]
+
+    const request = view.toggleStatus(view.items.value[0])
+    await flushPromises()
+    expect(mocks.disable).toHaveBeenCalledTimes(1)
+
+    view.deactivate()
+    pending.resolve({ user_id: '2', status: 'disabled' })
+    await request
+
+    expect(view.items.value[0].status).toBe('active')
+    expect(mocks.success).not.toHaveBeenCalled()
   })
 
   it('发放成功仅展示一次，会话失效后立即清除', async () => {

@@ -21,6 +21,8 @@ export interface CredentialDisplay {
 
 type PendingAction = { userId: string; action: 'status' | 'reset' }
 
+class OperationCancelled extends Error {}
+
 export function useAdminUsers() {
   const store = useAuthStore()
 
@@ -32,8 +34,26 @@ export function useAdminUsers() {
 
   // 列表请求序号：搜索/翻页后只允许最新响应更新列表。
   let loadSeq = 0
+  // 页面生命周期：离页、卸载或管理员会话变化后，未发出的写操作作废。
+  let lifecycleSeq = 0
+  const active = ref(true)
+
+  function isSessionActive(adminId: string | null): boolean {
+    return (
+      active.value &&
+      store.isAuthenticated &&
+      store.isAdmin &&
+      store.user?.id === adminId
+    )
+  }
+
+  function invalidateListReads(): void {
+    loadSeq += 1
+    loading.value = false
+  }
 
   async function load(): Promise<void> {
+    if (!active.value) return
     const seq = ++loadSeq
     loading.value = true
     errorMessage.value = ''
@@ -43,14 +63,14 @@ export function useAdminUsers() {
         page_size: filters.pageSize,
         q: filters.q.trim() || undefined,
       })
-      if (seq !== loadSeq) return
+      if (!active.value || seq !== loadSeq) return
       items.value = data.items
       total.value = data.total
     } catch (error) {
-      if (seq !== loadSeq) return
+      if (!active.value || seq !== loadSeq) return
       errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
     } finally {
-      if (seq === loadSeq) loading.value = false
+      if (active.value && seq === loadSeq) loading.value = false
     }
   }
 
@@ -93,6 +113,9 @@ export function useAdminUsers() {
 
   async function toggleStatus(row: AdminUser): Promise<void> {
     if (pending.value) return
+    const adminId = store.user?.id ?? null
+    if (!isSessionActive(adminId)) return
+    const lifecycle = lifecycleSeq
     const disabling = row.status === 'active'
     if (disabling && isSelf(row)) return
     try {
@@ -110,17 +133,26 @@ export function useAdminUsers() {
     } catch {
       return
     }
-    if (pending.value) return
+    if (pending.value || !isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
     pending.value = { userId: row.id, action: 'status' }
     try {
-      const result = await store.write((csrf) =>
-        disabling ? disableUser(row.id, csrf) : enableUser(row.id, csrf),
-      )
+      const result = await store.write((csrf) => {
+        // 确认或获取 CSRF 期间离页/会话变化时，不再发出写请求。
+        if (!isSessionActive(adminId) || lifecycle !== lifecycleSeq) {
+          return Promise.reject(new OperationCancelled())
+        }
+        return disabling ? disableUser(row.id, csrf) : enableUser(row.id, csrf)
+      })
+      if (!isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
+      // 作废提交前启动的列表读取，避免旧状态覆盖刚确认的结果。
+      invalidateListReads()
       updateStatus(result.user_id, result.status)
       ElMessage.success(
         disabling ? '账号已禁用，相关会话已失效' : '账号已启用，该用户需要重新登录',
       )
     } catch (error) {
+      if (error instanceof OperationCancelled) return
+      if (!isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
       ElMessage.error(errorText(error, disabling ? '禁用失败，请重试' : '启用失败，请重试'))
     } finally {
       pending.value = null
@@ -142,12 +174,24 @@ export function useAdminUsers() {
     clearCredential()
   }
 
+  /** 离页、卸载或管理员会话变化：作废未发出的写操作和所有迟到响应。 */
+  function deactivate(): void {
+    active.value = false
+    lifecycleSeq += 1
+    pending.value = null
+    loading.value = false
+    clearCredential()
+  }
+
   function onSessionChange(authenticated: boolean): void {
-    if (!authenticated) clearCredential()
+    if (!authenticated) deactivate()
   }
 
   async function issueReset(row: AdminUser): Promise<void> {
     if (pending.value) return
+    const adminId = store.user?.id ?? null
+    if (!isSessionActive(adminId)) return
+    const lifecycle = lifecycleSeq
     try {
       await ElMessageBox.confirm(
         `确定向账号「${row.username}」发放一次性重置凭据？凭据仅在下一步展示一次。`,
@@ -161,12 +205,27 @@ export function useAdminUsers() {
     } catch {
       return
     }
-    if (pending.value) return
+    if (pending.value || !isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
     const seq = ++credentialSeq
     pending.value = { userId: row.id, action: 'reset' }
     try {
-      const result = await store.write((csrf) => issueResetCredentials(row.id, csrf))
-      if (seq !== credentialSeq || !store.isAuthenticated) return
+      const result = await store.write((csrf) => {
+        if (
+          !isSessionActive(adminId) ||
+          lifecycle !== lifecycleSeq ||
+          seq !== credentialSeq
+        ) {
+          return Promise.reject(new OperationCancelled())
+        }
+        return issueResetCredentials(row.id, csrf)
+      })
+      if (
+        !isSessionActive(adminId) ||
+        lifecycle !== lifecycleSeq ||
+        seq !== credentialSeq
+      ) {
+        return
+      }
       credential.value = {
         username: row.username,
         token: result.token,
@@ -174,7 +233,12 @@ export function useAdminUsers() {
       }
       credentialVisible.value = true
     } catch (error) {
-      if (seq === credentialSeq && store.isAuthenticated) {
+      if (error instanceof OperationCancelled) return
+      if (
+        isSessionActive(adminId) &&
+        lifecycle === lifecycleSeq &&
+        seq === credentialSeq
+      ) {
         ElMessage.error(errorText(error, '发放失败，请重试'))
       }
     } finally {
@@ -212,6 +276,7 @@ export function useAdminUsers() {
     issueReset,
     clearCredential,
     onCredentialClosed,
+    deactivate,
     onSessionChange,
     copyCredential,
   }

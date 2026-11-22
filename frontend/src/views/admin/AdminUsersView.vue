@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 
 import { useAdminUsers } from '@/composables/adminUsers'
@@ -24,13 +24,21 @@ const {
   issueReset,
   clearCredential,
   onCredentialClosed,
-  onSessionChange,
+  deactivate,
   copyCredential,
 } = useAdminUsers()
 
-watch(() => store.isAuthenticated, onSessionChange)
-onBeforeRouteLeave(() => clearCredential())
-onBeforeUnmount(() => clearCredential())
+onMounted(load)
+watch(
+  () => [store.isAuthenticated, store.user?.id, store.user?.role] as const,
+  (current, previous) => {
+    const sessionChanged =
+      previous[0] && (current[1] !== previous[1] || current[2] !== previous[2])
+    if (!current[0] || sessionChanged) deactivate()
+  },
+)
+onBeforeRouteLeave(() => deactivate())
+onBeforeUnmount(() => deactivate())
 
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
