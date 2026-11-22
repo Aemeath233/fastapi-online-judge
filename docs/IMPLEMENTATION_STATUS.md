@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。Windows 判题 A8.8 通过独立复核，A10 账号管理与密码恢复完成 A10R 定向补修；发版前集中验证待执行。
+最后更新为 2026-11-22。Windows 判题 A8.8 通过独立复核，A10R 全部五项补修完成；发版前集中验证待执行。
 
 ## 当前进度
 
@@ -17,9 +17,9 @@
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
-| 账号管理与密码恢复 | ✅ A10 已交付（`8a135d1`），A10R 定向补修完成 | A10、A10R；完整 E2E/压测待发版候选 |
+| 账号管理与密码恢复 | ✅ A10 已交付（`8a135d1`），A10R 五项补修完成 | A10、A10R；完整 E2E/压测待发版候选 |
 
-当前阶段为 **A10R 管理页生命周期补修完成**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 交付见 §16，A10R 见 §17。发版前集中验证仍依据 A8。
+当前阶段为 **A10R 页码与导航恢复补修完成**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 原三项见 §17，页码与导航见 §18。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1566,3 +1566,17 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 - 定向 Vitest 修复前 **5 failed / 5 passed**，修复后 **10 passed**；全量 `pnpm test` **13 files / 70 passed**，`pnpm type-check` 与 `pnpm build` 通过。
 - 真实 Nginx + 隔离栈恢复库浏览器走查：首屏自动加载 **20 行**；打开禁用确认后离页，未发出写请求、目标账号保持 `active`；结果 **PASS**。
 - 后端接口与既有账号/部署 25 项回归未变。完整 E2E、压测、故障演练与 HTTPS 留到发版候选；回退方式为撤销本轮提交。
+
+**独立复核（`75ece9c`）**。`pnpm test` 70 项通过，`pnpm type-check` 通过。两个临时用例失败：禁用成功作废第 2 页的在途查询，页码为 2 时仍显示第 1 页账号；真实 Vue Router 加载目标组件失败并留在账号页后，点击搜索未发出新请求。以上为组件和受控响应证据，浏览器与构建沿用 §17 的交付记录。按 A10R 剩余两项处理。
+
+## A10R 分页与导航恢复完成（2026-11-22）
+
+| 检查 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 第 2 页刷新 | 写成功丢弃第 2 页在途 GET，页码 2 仍显示第 1 页账号 | 写成功按已提交搜索词与当前页码重新读取；第 2 页显示第 2 页账号，旧 GET 被丢弃，未提交搜索词不参与 |
+| 导航失败恢复 | 懒加载失败后仍停留本页，但 `active=false`，搜索不再请求 | `onError`/`afterEach` 失败时 `reactivate()`；搜索恢复、新写操作可执行，旧请求/凭据仍失效 |
+| 成功离页 | 正常卸载 | 仍由 `deactivate()` 保护，失败监听移除，不恢复已离开页面 |
+
+- 新增用例修复前 **3 failed / 11 passed**，修复后 **14 passed**；全量 `pnpm test` **13 files / 74 passed**，`pnpm type-check` 与 `pnpm build` 通过。
+- 新增真实 Vue Router 内存历史用例覆盖懒加载抛错、失败后搜索/新写操作、成功离页；分页用例覆盖 POST 与第 2 页 GET 的先后竞态及同页旧响应回归。
+- 后端接口未变，A10 的 25 项账号/部署回归与 §17 浏览器证据沿用。完整 E2E、压测、故障演练与 HTTPS 留到发版候选；回退方式为撤销本轮提交。

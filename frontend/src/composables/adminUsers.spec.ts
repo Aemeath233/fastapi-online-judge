@@ -101,7 +101,9 @@ describe('useAdminUsers 列表查询', () => {
 
   it('写成功后的旧列表响应不回退已确认状态', async () => {
     const oldList = deferred<ReturnType<typeof page>>()
-    mocks.list.mockReturnValueOnce(oldList.promise)
+    mocks.list
+      .mockReturnValueOnce(oldList.promise)
+      .mockResolvedValueOnce(page([user({ status: 'disabled' })]))
     mocks.disable.mockResolvedValue({ user_id: '2', status: 'disabled' })
     const view = useAdminUsers()
     view.items.value = [user()]
@@ -109,11 +111,45 @@ describe('useAdminUsers 列表查询', () => {
     const loading = view.load()
     await flushPromises()
     await view.toggleStatus(view.items.value[0])
+    await flushPromises()
     expect(view.items.value[0].status).toBe('disabled')
 
     oldList.resolve(page([user({ status: 'active' })]))
     await loading
     expect(view.items.value[0].status).toBe('disabled')
+  })
+
+  it('写成功刷新当前已提交页码，不回到第 1 页或使用未提交搜索词', async () => {
+    const oldPage2 = deferred<ReturnType<typeof page>>()
+    const refreshPage2 = deferred<ReturnType<typeof page>>()
+    mocks.list
+      .mockResolvedValueOnce(page([user()], 1))
+      .mockReturnValueOnce(oldPage2.promise)
+      .mockReturnValueOnce(refreshPage2.promise)
+    const pending = deferred<{ user_id: string; status: 'disabled' }>()
+    mocks.disable.mockReturnValue(pending.promise)
+    const view = useAdminUsers()
+
+    view.filters.page = 1
+    await view.load()
+    const write = view.toggleStatus(view.items.value[0])
+    await flushPromises()
+    view.filters.q = 'unsubmitted'
+    view.filters.page = 2
+    const page2Load = view.load()
+
+    pending.resolve({ user_id: '2', status: 'disabled' })
+    await write
+    refreshPage2.resolve(page([user({ id: '5', username: 'page2-user' })], 2))
+    await flushPromises()
+
+    expect(view.filters.page).toBe(2)
+    expect(view.items.value[0].username).toBe('page2-user')
+    expect(mocks.list).toHaveBeenLastCalledWith({ page: 2, page_size: 20, q: undefined })
+
+    oldPage2.resolve(page([user({ id: '2', username: 'page1-user' })], 1))
+    await page2Load
+    expect(view.items.value[0].username).toBe('page2-user')
   })
 
   it('搜索与清空回到第一页，并传递去除首尾空白的 q', async () => {
@@ -135,9 +171,12 @@ describe('useAdminUsers 列表查询', () => {
 })
 
 describe('useAdminUsers 写操作', () => {
-  it('同一行提交期间防重复，成功后只更新对应行状态', async () => {
+  it('同一行提交期间防重复，成功后刷新并保留对应行状态', async () => {
     const pending = deferred<{ user_id: string; status: 'disabled' }>()
     mocks.disable.mockReturnValue(pending.promise)
+    mocks.list.mockResolvedValue(
+      page([user({ status: 'disabled' }), user({ id: '3', username: 'carol' })]),
+    )
     const view = useAdminUsers()
     view.items.value = [user(), user({ id: '3', username: 'carol' })]
 
@@ -148,6 +187,7 @@ describe('useAdminUsers 写操作', () => {
 
     pending.resolve({ user_id: '2', status: 'disabled' })
     await Promise.all([first, second])
+    await flushPromises()
     expect(view.items.value[0].status).toBe('disabled')
     expect(view.items.value[1].status).toBe('active')
     expect(mocks.success).toHaveBeenCalled()
@@ -199,6 +239,36 @@ describe('useAdminUsers 写操作', () => {
 
     expect(view.items.value[0].status).toBe('active')
     expect(mocks.success).not.toHaveBeenCalled()
+  })
+
+  it('导航失败恢复后允许新操作，旧请求与凭据仍失效', async () => {
+    const oldRequest = deferred<{ user_id: string; status: 'disabled' }>()
+    mocks.disable.mockReturnValue(oldRequest.promise)
+    const view = useAdminUsers()
+    view.items.value = [user()]
+    view.credential.value = {
+      username: 'bob',
+      token: 'old-token',
+      expires_at: '2026-11-23T00:00:00.000Z',
+    }
+
+    const request = view.toggleStatus(view.items.value[0])
+    await flushPromises()
+    view.deactivate()
+    view.reactivate()
+    oldRequest.resolve({ user_id: '2', status: 'disabled' })
+    await request
+
+    expect(view.items.value[0].status).toBe('active')
+    expect(view.credential.value).toBeNull()
+    expect(mocks.success).not.toHaveBeenCalled()
+
+    mocks.disable.mockResolvedValue({ user_id: '2', status: 'disabled' })
+    mocks.list.mockResolvedValue(page([user({ status: 'disabled' })]))
+    await view.toggleStatus(view.items.value[0])
+    await flushPromises()
+    expect(mocks.disable).toHaveBeenCalledTimes(2)
+    expect(view.items.value[0].status).toBe('disabled')
   })
 
   it('发放成功仅展示一次，会话失效后立即清除', async () => {

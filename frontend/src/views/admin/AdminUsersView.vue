@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 
 import { useAdminUsers } from '@/composables/adminUsers'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
+const router = useRouter()
 const {
   items,
   total,
@@ -25,8 +26,19 @@ const {
   clearCredential,
   onCredentialClosed,
   deactivate,
+  reactivate,
   copyCredential,
 } = useAdminUsers()
+
+const removeAfterEach = router.afterEach((_to, from, failure) => {
+  // 导航失败且仍停留在本页：恢复新操作，已作废的请求/凭据不恢复。
+  if (failure && from.name === 'admin-users' && router.currentRoute.value.name === 'admin-users') {
+    reactivate()
+  }
+})
+const removeError = router.onError(() => {
+  if (router.currentRoute.value.name === 'admin-users') reactivate()
+})
 
 onMounted(load)
 watch(
@@ -38,7 +50,11 @@ watch(
   },
 )
 onBeforeRouteLeave(() => deactivate())
-onBeforeUnmount(() => deactivate())
+onBeforeUnmount(() => {
+  removeAfterEach()
+  removeError()
+  deactivate()
+})
 
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'

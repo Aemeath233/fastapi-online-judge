@@ -31,6 +31,8 @@ export function useAdminUsers() {
   const loading = ref(false)
   const errorMessage = ref('')
   const filters = reactive({ q: '', page: 1, pageSize: 20 })
+  // 已提交的搜索词：写入后的刷新只使用上次搜索，不读取尚未提交的输入。
+  let appliedQuery = ''
 
   // 列表请求序号：搜索/翻页后只允许最新响应更新列表。
   let loadSeq = 0
@@ -47,11 +49,6 @@ export function useAdminUsers() {
     )
   }
 
-  function invalidateListReads(): void {
-    loadSeq += 1
-    loading.value = false
-  }
-
   async function load(): Promise<void> {
     if (!active.value) return
     const seq = ++loadSeq
@@ -61,7 +58,7 @@ export function useAdminUsers() {
       const data = await listAdminUsers({
         page: filters.page,
         page_size: filters.pageSize,
-        q: filters.q.trim() || undefined,
+        q: appliedQuery || undefined,
       })
       if (!active.value || seq !== loadSeq) return
       items.value = data.items
@@ -75,12 +72,14 @@ export function useAdminUsers() {
   }
 
   function search(): void {
+    appliedQuery = filters.q.trim()
     filters.page = 1
     void load()
   }
 
   function clearSearch(): void {
     filters.q = ''
+    appliedQuery = ''
     filters.page = 1
     void load()
   }
@@ -144,12 +143,12 @@ export function useAdminUsers() {
         return disabling ? disableUser(row.id, csrf) : enableUser(row.id, csrf)
       })
       if (!isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
-      // 作废提交前启动的列表读取，避免旧状态覆盖刚确认的结果。
-      invalidateListReads()
+      // 先保留已确认结果，再按当前已提交的搜索与页码重新读取，避免旧响应回退或页码错位。
       updateStatus(result.user_id, result.status)
       ElMessage.success(
         disabling ? '账号已禁用，相关会话已失效' : '账号已启用，该用户需要重新登录',
       )
+      void load()
     } catch (error) {
       if (error instanceof OperationCancelled) return
       if (!isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
@@ -181,6 +180,11 @@ export function useAdminUsers() {
     pending.value = null
     loading.value = false
     clearCredential()
+  }
+
+  /** 导航失败仍停留在本页：只恢复新的操作，不恢复已作废的请求或凭据。 */
+  function reactivate(): void {
+    active.value = true
   }
 
   function onSessionChange(authenticated: boolean): void {
@@ -277,6 +281,7 @@ export function useAdminUsers() {
     clearCredential,
     onCredentialClosed,
     deactivate,
+    reactivate,
     onSessionChange,
     copyCredential,
   }
