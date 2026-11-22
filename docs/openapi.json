@@ -467,6 +467,27 @@
               ],
               "title": "Tag"
             }
+          },
+          {
+            "name": "practice_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "solved",
+                    "attempted",
+                    "unattempted"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Practice Status"
+            }
           }
         ],
         "responses": {
@@ -6338,13 +6359,27 @@
           },
           "accepted_count": {
             "type": "integer",
-            "title": "Accepted Count",
-            "default": 0
+            "title": "Accepted Count"
           },
           "submission_count": {
             "type": "integer",
-            "title": "Submission Count",
-            "default": 0
+            "title": "Submission Count"
+          },
+          "my_practice_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "solved",
+                  "attempted",
+                  "unattempted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "My Practice Status"
           }
         },
         "type": "object",
@@ -6353,7 +6388,10 @@
           "slug",
           "title",
           "difficulty",
-          "tags"
+          "tags",
+          "accepted_count",
+          "submission_count",
+          "my_practice_status"
         ],
         "title": "ProblemListItem"
       },

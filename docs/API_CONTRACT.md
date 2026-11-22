@@ -251,8 +251,9 @@ Verdict 语义与方案 §8.1 一致：
 | `title` | string | 否 | |
 | `difficulty` | `difficulty` | 否 | |
 | `tags` | Tag[] | 否 | |
-| `accepted_count` | int | 否 | 公开练习有效 AC 去重提交口径（题库通过率分子） |
-| `submission_count` | int | 否 | 公开练习已完成有效用户程序评测数，CE 计入，SE/待判单独统计 |
+| `accepted_count` | int | 否 | 公开练习有效 AC 提交口径（题库通过率分子） |
+| `submission_count` | int | 否 | 公开练习已完成有效用户程序评测数，CE 计入，SE/待判不计 |
+| `my_practice_status` | `solved\|attempted\|unattempted` | 是 | 当前登录账号的练习进度；匿名、预会话或无有效会话为 `null` |
 
 **ProblemDetail**（`GET /problems/{slug}` 与比赛题面共用）
 
@@ -292,9 +293,11 @@ Verdict 语义与方案 §8.1 一致：
 | 方法 | 路由 | 查询/请求 | 成功 | 权限 |
 | --- | --- | --- | --- | --- |
 | GET | `/tags` | — | 200 `{items: Tag[]}` | 公开 |
-| GET | `/problems` | `page, page_size, q, difficulty[], tag[]` | 200 分页 `ProblemListItem` | 公开，仅 `public+published` |
+| GET | `/problems` | `page, page_size, q, difficulty[], tag[], practice_status?` | 200 分页 `ProblemListItem` | 公开，仅 `public+published`；`practice_status` 需登录 |
 | GET | `/problems/{slug}` | — | 200 `ProblemDetail` / 404 | 公开；私有/草稿/归档 → 404 |
 | GET | `/languages` | — | 200 `{items: Language[]}` | 公开 |
+
+`practice_status` 仅允许 `solved`、`attempted`、`unattempted`，与 `q`、`difficulty[]`、`tag[]` 取交集并在分页前过滤。匿名或预会话传合法值返回 401 `AUTH_REQUIRED`；失效会话返回 401 `SESSION_EXPIRED`；非法枚举返回 422 `VALIDATION_ERROR`。`GET /problems` 的 200 响应统一发送 `Cache-Control: private, no-store`。
 
 **Language**（`GET /languages`）
 

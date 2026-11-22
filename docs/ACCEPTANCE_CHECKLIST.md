@@ -692,7 +692,13 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] `deactivate()` 作废在途列表读取。离页时递增列表请求序号并停止 loading；恢复后旧 GET 无论成功或失败都不能更新列表、总数、错误或 loading，之后再次搜索仍能正常更新。保留写成功按当前页与已提交筛选刷新。新增成功/失败两条受控 Promise 用例；修复前旧成功结果覆盖 `kept` 为 `old-result`。详见交付报告 §19.1。
 - [x] 写请求 pending 按操作标识清理。启用/禁用与发放凭据的 `finally` 只在本次 `opId` 仍为当前 pending 时清除；同一账号同种操作在恢复后再次发起，旧请求先结束也不会释放新 pending。用 `it.each` 对两条写路径复用同一时序，断言第三次触发不再发请求、新请求完成才释放。修复前旧请求结束把新 pending 清为 `null`。详见 §19.2。
 
-**独立复核（`fef793a`）**。前端 Vitest 74 项和类型检查通过，确认 `75ece9c` 复现的分页及导航失败恢复问题已覆盖。另用三个临时用例确认 [恢复后的在途请求](ACCOUNT_MANAGEMENT_PLAN.md#8-a10r-恢复后的在途请求保护-prompt) 还需两个保护。
+**独立复核通过（`aa62e29`）**。账号页定向 Vitest **18 passed**，全量前端 Vitest **78 passed**，`pnpm type-check` 通过。`fef793a` 复现的两个恢复竞态已覆盖，旧 GET 的成功与失败均被丢弃，旧写请求只清理其自身操作状态。生产构建、后端与浏览器证据沿用交付报告 §16–§19。
 
-- [ ] 导航失败恢复后，离页前已作废的列表请求不会回填数据或改写加载/失败状态。
-- [ ] 导航失败恢复后，迟到的旧写请求不会清除新启用/禁用或新发放凭据操作的 pending。
+## A11 题库练习进度与通过率
+
+代码基线为 `aa62e29`，见 [实施方案与 Prompt](PROBLEMSET_PROGRESS_PLAN.md)。
+
+- [x] 公开题库的可见性、排序及旧筛选保持。`my_practice_status` 仅显示本人进度，未登录为 null；按状态与其他条件联合筛选时先过滤再分页，`total` 与结果一致。`test_public_problems.py` 4 passed；匿名响应字段为 null、`Cache-Control: private, no-store`。状态与标签/难度联合过滤在 `test_problem_progress.py` 逐页断言（12 条已通过中 `tag=入门` 共 4 条，第 1/2 页各 2 条）。私有、草稿、归档题沿用既有公开过滤，不进入结果。
+- [x] 本人状态按有效 AC 判定，覆盖零提交、首次待判、同题多 AC、AC 重判结果改变、最终 SE 保留旧结果和比赛排除。公开通过率按有效提交聚合，CE 计分母，管理员与禁用账号过滤。`test_problem_progress.py` 用 `effective_run_id` 夹具验证多 AC、AC→WA 降级、SE 保留旧 AC、比赛排除与待判算已尝试；`a11-stats` 期望 `submission_count=5`、`accepted_count=2`，root、禁用账号与比赛提交均排除，同一提交多代重判只计一次。
+- [x] 登录显示进度，退出或切换账号立即撤下旧状态。迟到列表请求无法回填旧账号。浏览器走通登录、筛选、翻页和匿名题库。`ProblemsView.spec.ts` 5 passed 覆盖提交筛选回第 1 页、翻页/重试沿用已提交筛选、身份切换丢弃迟到响应、退出后清空个人筛选。Playwright 匿名→登录→已通过→第 2 页→退出 18 项断言全通过（截图见交付记录）。
+- [x] 契约、OpenAPI 和前端类型同步，相关回归与构建有实测记录，留可回退提交。`docs/API_CONTRACT.md` §4.1/§4.2 已修订，`docs/openapi.json` 从真实应用重新导出并执行 `pnpm gen:api`；`test_public_problems.py` 4 passed、`test_problem_progress.py` 4 passed、`test_stats_rankings.py` 16 passed；全量前端 Vitest 83 passed，`pnpm type-check` 与 `pnpm build` 通过，ruff check/format 与 mypy 通过。未验项：完整 E2E、全量回归、压测、故障演练与 HTTPS 留到发版候选。

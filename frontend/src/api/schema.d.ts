@@ -1997,16 +1997,12 @@ export interface components {
             difficulty: "easy" | "medium" | "hard";
             /** Tags */
             tags: components["schemas"]["Tag"][];
-            /**
-             * Accepted Count
-             * @default 0
-             */
+            /** Accepted Count */
             accepted_count: number;
-            /**
-             * Submission Count
-             * @default 0
-             */
+            /** Submission Count */
             submission_count: number;
+            /** My Practice Status */
+            my_practice_status: ("solved" | "attempted" | "unattempted") | null;
         };
         /**
          * PublicPracticeStats
@@ -2831,6 +2827,7 @@ export interface operations {
                 q?: string | null;
                 difficulty?: ("easy" | "medium" | "hard")[] | null;
                 tag?: number[] | null;
+                practice_status?: ("solved" | "attempted" | "unattempted") | null;
             };
             header?: never;
             path?: never;

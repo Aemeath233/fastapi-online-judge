@@ -14,6 +14,7 @@ ProblemStatus = Literal["draft", "published", "archived"]
 Checker = Literal["tokens", "exact"]
 VersionStatus = Literal["draft", "published"]
 LanguageKey = Literal["cpp17", "python3"]
+PracticeStatus = Literal["solved", "attempted", "unattempted"]
 
 #: V1 固定语言（display_name；`GET /languages` 按契约 §11 留待 P3 追加实值）
 LANGUAGE_LABELS: dict[str, str] = {"cpp17": "C++17", "python3": "Python 3"}
@@ -63,9 +64,9 @@ class ProblemListItem(BaseModel):
     title: str
     difficulty: Difficulty
     tags: list[Tag]
-    # P2 恒为 0：真实口径由 P3 提交/评测落地、P4 榜单统计接入
-    accepted_count: int = 0
-    submission_count: int = 0
+    accepted_count: int
+    submission_count: int
+    my_practice_status: PracticeStatus | None
 
 
 class ProblemDetail(BaseModel):

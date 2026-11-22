@@ -16,6 +16,7 @@ LIST_ITEM_KEYS = {
     "tags",
     "accepted_count",
     "submission_count",
+    "my_practice_status",
 }
 DETAIL_KEYS = {
     "id",
@@ -72,8 +73,10 @@ async def test_public_list_shape_filters_and_validation(
     for item in data["items"]:
         assert set(item) == LIST_ITEM_KEYS
         assert isinstance(item["id"], str)
-        # P2 恒为 0（P3/P4 接真实口径）
+        # 本用例没有提交：公开计数为 0，匿名状态为 null
         assert item["accepted_count"] == 0 and item["submission_count"] == 0
+        assert item["my_practice_status"] is None
+    assert r.headers["cache-control"] == "private, no-store"
 
     # 难度过滤（单值与多值）
     r = await client.get("/api/v1/problems", params={"difficulty": "hard"})

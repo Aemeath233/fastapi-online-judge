@@ -1,15 +1,32 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import {
   DIFFICULTY_LABELS,
   getTags,
   listProblems,
   type Difficulty,
+  type PracticeStatus,
   type ProblemListItem,
   type Tag,
 } from '@/api/problems'
 import { ApiError } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+
+const PRACTICE_STATUS_LABELS: Record<PracticeStatus, string> = {
+  solved: '已通过',
+  attempted: '已尝试',
+  unattempted: '未开始',
+}
+
+const PRACTICE_STATUS_TYPES: Record<PracticeStatus, 'success' | 'warning' | 'info'> = {
+  solved: 'success',
+  attempted: 'warning',
+  unattempted: 'info',
+}
+
+const auth = useAuthStore()
+const isAuthenticated = computed(() => auth.isAuthenticated)
 
 const loading = ref(false)
 const errorMessage = ref('')
@@ -20,10 +37,27 @@ const total = ref(0)
 const filters = reactive<{
   q: string
   difficulty: Difficulty | null
-  tag: number | null
+  /** 标签 ID 保持字符串（BigId 序列化为字符串，避免 Number 精度丢失） */
+  tag: string | null
+  practiceStatus: PracticeStatus | null
   page: number
   pageSize: number
-}>({ q: '', difficulty: null, tag: null, page: 1, pageSize: 20 })
+}>({ q: '', difficulty: null, tag: null, practiceStatus: null, page: 1, pageSize: 20 })
+
+/** 已提交筛选：翻页与失败重试沿用这些值，不读取正在编辑的表单状态。 */
+let applied: {
+  q: string
+  difficulty: Difficulty | null
+  tag: string | null
+  practiceStatus: PracticeStatus | null
+} = { q: '', difficulty: null, tag: null, practiceStatus: null }
+
+// 请求序号 + 身份绑定：只有最新一次、且账号未变化的响应可以写回列表状态。
+let requestSeq = 0
+
+function currentIdentity(): string | null {
+  return auth.user?.id ?? null
+}
 
 async function loadTags() {
   try {
@@ -34,26 +68,38 @@ async function loadTags() {
 }
 
 async function loadProblems() {
+  const seq = ++requestSeq
+  const identity = currentIdentity()
   loading.value = true
   errorMessage.value = ''
   try {
     const data = await listProblems({
-      q: filters.q.trim() || undefined,
-      difficulty: filters.difficulty,
-      tag: filters.tag,
+      q: applied.q || undefined,
+      difficulty: applied.difficulty,
+      tag: applied.tag,
+      practice_status: applied.practiceStatus,
       page: filters.page,
       page_size: filters.pageSize,
     })
+    if (seq !== requestSeq || identity !== currentIdentity()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
+    if (seq !== requestSeq || identity !== currentIdentity()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (seq === requestSeq && identity === currentIdentity()) loading.value = false
   }
 }
 
 function search() {
+  applied = {
+    q: filters.q.trim(),
+    difficulty: filters.difficulty,
+    tag: filters.tag,
+    // 匿名请求不得携带本人筛选（后端返回 401），这里兜底清空
+    practiceStatus: isAuthenticated.value ? filters.practiceStatus : null,
+  }
   filters.page = 1
   void loadProblems()
 }
@@ -62,6 +108,7 @@ function reset() {
   filters.q = ''
   filters.difficulty = null
   filters.tag = null
+  filters.practiceStatus = null
   search()
 }
 
@@ -81,9 +128,27 @@ function acceptance(row: ProblemListItem): string {
   return `${Math.round((row.accepted_count / row.submission_count) * 100)}%`
 }
 
+// 身份变化（登录/退出/换号/会话失效）：旧账号的列表与个人筛选立即作废，再按新身份重载。
+watch(currentIdentity, (next, previous) => {
+  if (next === previous) return
+  requestSeq += 1 // 丢弃在途响应（成功、失败与 finally 均不得回填）
+  applied = { ...applied, practiceStatus: null }
+  filters.practiceStatus = null
+  filters.page = 1
+  items.value = []
+  total.value = 0
+  errorMessage.value = ''
+  loading.value = false
+  void loadProblems()
+})
+
 onMounted(() => {
   void loadTags()
   void loadProblems()
+})
+
+onBeforeUnmount(() => {
+  requestSeq += 1 // 离页作废在途响应
 })
 </script>
 
@@ -109,7 +174,21 @@ onMounted(() => {
           />
         </el-select>
         <el-select v-model="filters.tag" placeholder="标签" clearable filterable class="select">
-          <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="Number(tag.id)" />
+          <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
+        </el-select>
+        <el-select
+          v-if="isAuthenticated"
+          v-model="filters.practiceStatus"
+          placeholder="全部"
+          class="select"
+        >
+          <el-option label="全部" :value="null" />
+          <el-option
+            v-for="(label, value) in PRACTICE_STATUS_LABELS"
+            :key="value"
+            :label="label"
+            :value="value"
+          />
         </el-select>
         <el-button type="primary" @click="search">搜索</el-button>
         <el-button @click="reset">重置</el-button>
@@ -150,6 +229,18 @@ onMounted(() => {
           <el-tag v-for="tag in row.tags" :key="tag.id" size="small" type="info" class="tag">
             {{ tag.name }}
           </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="isAuthenticated" label="练习状态" width="100">
+        <template #default="{ row }">
+          <el-tag
+            v-if="row.my_practice_status"
+            size="small"
+            :type="PRACTICE_STATUS_TYPES[row.my_practice_status as PracticeStatus]"
+          >
+            {{ PRACTICE_STATUS_LABELS[row.my_practice_status as PracticeStatus] }}
+          </el-tag>
+          <span v-else>—</span>
         </template>
       </el-table-column>
       <el-table-column label="通过率" width="100">

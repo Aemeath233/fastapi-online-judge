@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。A10R 分页、导航恢复与在途请求保护全部完成；发版前集中验证待执行。
+最后更新为 2026-11-22。A11 题库练习进度与通过率已完成定向验收；发版前集中验证待执行。
 
 ## 当前进度
 
@@ -17,9 +17,10 @@
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
-| 账号管理与密码恢复 | ✅ A10 已交付（`8a135d1`），A10R 分页/导航/在途保护完成 | A10、A10R；完整 E2E/压测待发版候选 |
+| 账号管理与密码恢复 | ✅ A10 已交付，A10R 独立复核通过（`aa62e29`） | A10、A10R；完整 E2E/压测待发版候选 |
+| 题库练习进度与通过率 | ✅ A11 完成定向验收（2026-11-22） | A11；完整 E2E/压测待发版候选 |
 
-当前阶段为 **A10R 在途请求保护补修完成**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前集中验证仍依据 A8。
+**A11 已在 `aa62e29` 之后完成定向验收。** P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1592,3 +1593,39 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 
 - 定向 Vitest 修复前 **3 failed / 15 passed**，修复后 **18 passed**；全量 `pnpm test` **13 files / 78 passed**，`pnpm type-check` 与 `pnpm build` 通过。
 - 成功离页、导航失败后新操作、凭据不回填、分页刷新与已提交筛选用例全部保留。后端接口未变，A10/A10R 既有后端与浏览器证据沿用。完整 E2E、压测、故障演练与 HTTPS 留到发版候选；回退方式为撤销本轮提交。
+
+**独立复核（`aa62e29`）**。`pnpm test src/composables/adminUsers.spec.ts src/views/admin/AdminUsersView.spec.ts` **18 passed**，`pnpm test` **78 passed**，`pnpm type-check` 通过。复核了离页时递增列表序号、写请求按本次 `opId` 清理的实现与前后时序断言。生产构建、后端与浏览器使用交付时的证据。A10R 验收结束。
+
+## A11 题库练习进度与通过率完成（2026-11-22）
+
+基线 `aa62e29`。契约先行：`docs/API_CONTRACT.md` §4.1/§4.2 增加 `my_practice_status` 与 `practice_status`，明确 401/422、`Cache-Control: private, no-store` 与分页前过滤；`docs/openapi.json` 从真实应用重新导出，`pnpm gen:api` 同步 `frontend/src/api/schema.d.ts`。
+
+后端：
+
+- `backend/app/schemas/problem.py` 新增 `PracticeStatus`，列表行 `my_practice_status` 必填可空。
+- `backend/app/api/problems.py` 用 `EXISTS` 派生本人练习状态并在 `count`/分页前过滤；当前页公开通过率与本人状态各一次分组聚合，查询次数不随页大小增长；匿名只走公共分支。
+- 通过率读取 `effective_run_id`，仅计 practice 且 verdict ∈ AC/WA/CE/TLE/MLE/OLE/RE，过滤管理员、禁用账号与非公开题；SE 与待判不计分子分母。
+- 本人状态按 `problem_id` 汇总历史版本：有效 AC 为 solved；有 practice 提交但无有效 AC 为 attempted；无提交为 unattempted；比赛提交排除。
+
+前端：
+
+- `frontend/src/api/problems.ts` 增加 `PracticeStatus`、`practice_status`；标签 ID 全程字符串。
+- `ProblemsView.vue` 登录后显示练习状态列与筛选；搜索回第 1 页；翻页/重试沿用已提交筛选；身份变化立即清空旧列表与个人筛选并重载；请求序号 + 身份绑定丢弃迟到响应；离页作废。
+
+实测命令与结果（隔离测试栈 `fastapi-oj-test`，PostgreSQL 127.0.0.1:15432 / Redis 16379）：
+
+| 命令 | 结果 |
+| --- | --- |
+| `python -m pytest tests/test_problem_progress.py -q -p no:cacheprovider` | 4 passed |
+| `python -m pytest tests/test_public_problems.py -q -p no:cacheprovider` | 4 passed |
+| `python -m pytest tests/test_stats_rankings.py -q -p no:cacheprovider` | 16 passed |
+| `python -m ruff check app tests/test_problem_progress.py tests/test_public_problems.py` 与 `ruff format --check` | 通过 |
+| `python -m mypy` | 75 source files，无问题 |
+| `pnpm test` | 14 files / 83 passed |
+| `pnpm type-check` | 通过 |
+| `pnpm build` | 通过（仅既有 chunk 体积提示） |
+| Playwright headless Chromium（`pnpm dev` + `python -m app`，种子写入隔离测试库） | 18/18 PASS |
+
+浏览器路径：匿名题库（有通过率、无练习状态）→ 登录 alice → 练习状态列与筛选 → 已通过（12 条）→ 页大小 10 → 第 2 页（2 条，仍为已通过）→ 退出登录 → 公开题库恢复无个人状态列/筛选且仍可浏览。
+
+未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。

@@ -12,6 +12,7 @@ export type Visibility = S['AdminProblemDetail']['visibility']
 export type ProblemStatus = S['AdminProblemDetail']['status']
 export type VersionStatus = S['AdminVersionSummary']['status']
 export type ProblemListItem = S['ProblemListItem']
+export type PracticeStatus = NonNullable<S['ProblemListItem']['my_practice_status']>
 export type ProblemDetail = S['ProblemDetail']
 export type ProblemPage = S['Page_ProblemListItem_']
 export type AdminProblemDetail = S['AdminProblemDetail']
@@ -49,7 +50,9 @@ export const PROBLEM_STATUS_LABELS: Record<ProblemStatus, string> = {
 export interface PublicListParams {
   q?: string
   difficulty?: Difficulty | null
-  tag?: number | null
+  /** 标签 ID 按字符串透传（BigId 序列化为字符串，避免 Number 精度丢失） */
+  tag?: string | null
+  practice_status?: PracticeStatus | null
   page?: number
   page_size?: number
 }
@@ -64,6 +67,7 @@ export function listProblems(params: PublicListParams = {}): Promise<ProblemPage
       q: params.q || undefined,
       difficulty: params.difficulty ?? undefined,
       tag: params.tag ?? undefined,
+      practice_status: params.practice_status ?? undefined,
       page: params.page,
       page_size: params.page_size,
     },

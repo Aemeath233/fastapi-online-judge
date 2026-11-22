@@ -59,6 +59,12 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 - 账号仍处于禁用状态时，登录返回 `ACCOUNT_DISABLED`；需先由管理员启用。
 - 同等的命令行能力：`uv run python -m app.cli disable-user`、`enable-user`、`issue-reset-token`；管理员初始化使用 `init-admin`。
 
+### 题库练习进度与通过率
+
+登录后 `/problems` 增加“练习状态”列与筛选：`已通过`（本人有有效 AC）、`已尝试`（有练习提交但当前有效结果无 AC，含待评测与 SE）、`未开始`（无练习提交）。按 `problem_id` 汇总历史版本并读取当前有效结果，比赛提交不计入；筛选与搜索、难度、标签取交集，并在总数与分页前执行。
+
+通过率对所有访客展示，按有效 practice 结果聚合：`accepted_count` 为 AC 提交数，`submission_count` 含 AC/WA/CE/TLE/MLE/OLE/RE；待评测、SE、比赛提交、管理员与禁用账号不计。匿名浏览时列表的 `my_practice_status` 为 `null`。
+
 ### 判题执行模式（Windows 原生 / Linux 镜像）
 
 编译命令、工作路径、环境变量、产物名与输出收集集中在 `backend/app/judge/execution.py`，平台与 Windows 工具路径由现有 `Settings` 从 `backend/.env` 或进程环境读取（进程环境优先）。默认 `linux`：Windows Worker 连接 WSL2/Linux 沙箱无需额外配置；Windows 原生判题必须显式设置 `OJ_JUDGE_PLATFORM=windows`。
