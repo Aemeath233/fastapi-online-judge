@@ -5,11 +5,10 @@
 .github
 .gitignore
 
-# 环境与秘密（样例也不进镜像）
+# 环境与秘密：任意层级的 .env、.env.local 与 .env.*（含 frontend/.env.production、
+# deploy/.env.prod）；样例即使被排除出镜像也仍由 Git 跟踪。
 **/.env
-**/.env.local
-deploy/.env.prod
-deploy/.env.prod.*
+**/.env.*
 
 # Python 开发依赖与缓存
 **/.venv

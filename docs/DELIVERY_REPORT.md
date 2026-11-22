@@ -5,7 +5,48 @@
 - 报告范围：A8.1 最终闭环、A8.2 压测方法、A8.3 交付模板
 - 结论：**本地同源闭环、权限边界、备份恢复与队列恢复已实测通过；真实 go-judge 沙箱与 Nginx 容器运行环境本轮不可用，属于上线阻断待验项。**
 
-> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。两套结果按环境分别保留。
+> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12**；两套结果按环境分别保留。
+
+## 12. P7-R 部署收尾（R5–R7，2026-11-22）
+
+代码基线 `93f05ce`。使用独立 Compose 项目 `fastapi-oj-close`（子网 `172.31.0.0/24`、Nginx `172.31.0.10`、入口 `18081`、独立 PostgreSQL/Redis/卷），保留并继续运行旧项目 `fastapi-oj`。隔离栈的 PostgreSQL 密码为含 `@` 与 `%` 的虚构占位密码（报告不记录明文）。
+
+### 12.1 R5 恢复数据跨容器重建
+
+| 步骤 | 实测结果 |
+| --- | --- |
+| 备份来源 | 旧栈 `/data/backups/p7r-target`（`db.dump` 755,836 B、`testdata.tar.gz` 840 B）复制到隔离栈 `fastapi-oj-close_backups` |
+| 创建恢复库 | 隔离 PostgreSQL 内 `createdb -U oj oj_restored` |
+| 恢复 | `python -m app.backup restore --target-test-data-dir /data/testdata/restored` → **0.77 s**，users=127、problems=1003、submissions=10627、contests=1、suites=2、cases=3、verified_files=6 |
+| 持久目录 | 文件位于卷内 `/data/testdata/restored/content/<hash>/...`，API 与 Worker 均挂载 `fastapi-oj-close_testdata:/data/testdata` |
+| 测试点核对 | suite 1 case 001：`001.in` 4 B / SHA256 `f251ddc1…f4f14a`，`001.out` 2 B / SHA256 `1121cfcc…302a2`；suite 2 case 001：`001.in` 4 B / SHA256 `337b794c…f6e81`，均与恢复库 `test_cases` 记录一致 |
+| 容器 ID（切换前） | backend `14a89023cb08…e5a7`，worker `071d6d4ccbe5…d21aaa` |
+| 切换配置 | `POSTGRES_DB=oj_restored`、`TEST_DATA_DIR=/data/testdata/restored`；同一 Compose 文件 `up -d --force-recreate migrate backend worker dispatcher` |
+| 容器 ID（切换后） | backend `e6417d7c1f2c…c395`，worker `a8a365934786…2c13`；migrate 对恢复库为 no-op，backend healthy |
+| 挂载权限 | API：`fastapi-oj-close_testdata:/data/testdata:true`；Worker：`fastapi-oj-close_testdata:/data/testdata:false`（只读） |
+| 历史重判 | 经 Nginx/API 对提交 #1 发起重判：previous generation 2 → generation 3（run 10629），轮询 `current_run` 与 `effective_run` 均为 **AC** |
+
+### 12.2 R6 数据库凭据与连接配置
+
+- 应用默认由 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` 构造连接串，使用 SQLAlchemy `URL.create` 编码：含 `@`/`%` 的占位密码生成 `postgresql+psycopg://oj:***@postgres:5432/oj`，`make_url` 可解码回原始密码。
+- 显式 `DATABASE_URL` 优先；用编码后的 URL 在隔离栈执行连接检查，返回 `current_database()=oj`，脱敏输出为 `postgresql+psycopg://oj:***@postgres:5432/oj`。
+- Alembic 在线迁移前将 `%` 转义为 `%%`；隔离空库成功应用 `0001` → `0005_ops`，migrate 退出 0；API `health/ready` 200。
+- Worker 使用同一连接配置完成真实 go-judge 判题：提交 #1 `FINISHED/AC`，generation 1。
+- 备份连接检查：`python -m app.backup create --stamp r6-check` → 0.22 s，suites=1、cases=2、verified_files=4，输出仅含 `postgres:5432/oj`。
+- 开发/显式连接串兼容：`DATABASE_URL` 显式设置时不再读取 `POSTGRES_*` 组件；新增单元测试覆盖编码、优先级与 Alembic 百分号转义。
+
+### 12.3 R7 Docker 构建上下文
+
+- `.dockerignore` 覆盖任意层级 `.env`、`.env.local`、`.env.*`（含 `frontend/.env.production`、`deploy/.env.prod`）；样例 `deploy/.env.prod.example` 仍由 Git 跟踪，但不进入镜像。
+- 在工作区放入虚构 `frontend/.env.production` 与 `frontend/.env.staging` 后，探针 Dockerfile 构建返回 `CopyIgnoredFile ... excluded by .dockerignore` 与 `failed to compute cache key ... not found`，证明文件无法复制。
+- 虚构文件存在时重建生产镜像：上下文后端 **616.89 kB**、前端 **516.64 kB**；前后端镜像均按冻结锁文件构建成功。最终镜像 ID：backend `0813ec32a68f`、frontend `72d322ace356`、judge `025435e36cfb`。
+
+### 12.4 回归与剩余限制
+
+- 相关定向：WSL2 Linux venv `pytest -q tests_unit tests/test_submissions.py tests/test_auth.py` → **92 passed，14.98 s**；新增 URL 单测 3 项与部署入口静态断言通过。
+- 后端全量：WSL2 Linux venv `pytest -q tests tests_unit` → **329 passed、51 skipped，85.53 s**；skip 为 27 项真实沙箱（未设 `OJ_REAL_JUDGE`）与 24 项需 PostgreSQL 客户端工具的备份脚本用例。Ruff、格式 109 文件、mypy 74 源文件、`uv lock --check` 通过；前端 `pnpm test` 56 passed、`pnpm type-check` 通过，生产构建已在 R7 完成。
+- 本轮不重复全量 E2E、全量压测与故障演练；按发版计划在候选提交集中执行。既有 Nginx 路由矩阵、真实沙箱与容量报告继续作为 `93f05ce` 证据。
+- 剩余限制：R5 验收栈与旧栈共用 WSL2 单机；恢复目标使用测试数据卷子目录，切换/回退需显式修改 `POSTGRES_DB` 与 `TEST_DATA_DIR`；显式 `DATABASE_URL` 里的保留字符仍需人工 percent-encode；HTTPS 与 100 并发容量未在本轮复测。
 
 ## 11. P7-R 目标环境复验（2026-11-21）
 

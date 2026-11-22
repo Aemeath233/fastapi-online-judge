@@ -82,20 +82,38 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod logs migra
 
 迁移失败时：`migrate` 以非 0 退出，`backend`/Worker/Dispatcher/Nginx 保持未启动；查看 `logs migrate` 修复数据库或迁移配置，再执行 `up -d`。`up -d` 会重新创建已退出的迁移容器。管理员初始化要在 `backend` 健康后执行；已初始化过则用 `--force` 重置。
 
-生产镜像内含 `pg_dump` / `pg_restore` / `psql`，可在 API 容器内直接执行备份恢复（备份与测试数据卷已挂载）：
+生产镜像内含 `pg_dump` / `pg_restore` / `psql`，可在 API 容器内直接执行备份恢复（备份与测试数据卷已挂载）。恢复目标放在持久卷子目录，暂存与发布在同一卷内：
 
 ```bash
-docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec backend \
-  python -m app.backup create --backup-root /data/backups
+# 1) 新建空恢复库（在 postgres 容器内执行）
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec postgres \
+  createdb -U oj oj_restored
+# 2) 恢复到新库 + 测试数据卷子目录；URL 中的密码必须 percent-encode
 docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod exec backend \
   python -m app.backup restore --backup-dir /data/backups/<stamp> \
-  --target-database-url postgresql+psycopg://oj:<password>@postgres:5432/oj_restored \
-  --target-test-data-dir /data/testdata-restored
+  --target-database-url 'postgresql+psycopg://oj:<urlencoded-password>@postgres:5432/oj_restored' \
+  --target-test-data-dir /data/testdata/restored
+# 3) 在 deploy/.env.prod 切换（保持同一 Compose 文件）
+#    POSTGRES_DB=oj_restored
+#    TEST_DATA_DIR=/data/testdata/restored
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod \
+  up -d --force-recreate migrate backend worker dispatcher
+# 4) 回退：改回 POSTGRES_DB=oj、TEST_DATA_DIR=/data/testdata，再执行同一 up -d --force-recreate
 ```
+
+`TEST_DATA_DIR` 是卷内路径：API/维护入口对 `/data/testdata` 读写，Worker 仍以只读方式挂载同一卷；恢复子目录对新建的 API/Worker 容器同样可见。旧库、卷根数据和旧备份不会被恢复流程覆盖。
+
+### 数据库连接配置（P7-R R6）
+
+PostgreSQL 容器使用 `POSTGRES_PASSWORD` 原始值；应用默认由 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` 构造连接串，并用 SQLAlchemy `URL.create` 对用户名和密码编码，因此密码含 `@`、`%`、`/` 等字符时不需要手工转义。显式 `DATABASE_URL` 优先于这些组件，适合已有开发/外部配置；显式 URL 中的保留字符必须自行 percent-encode（例如 `p@ss%word` → `p%40ss%25word`）。Alembic 在写入配置前把 `%` 转义为 `%%`，迁移与 API/Worker/Dispatcher/备份共用同一连接配置。
+
+### 构建上下文（P7-R R7）
+
+`.dockerignore` 排除任意层级的 `.env`、`.env.local` 和 `.env.*`（包括 `frontend/.env.production`、`deploy/.env.prod`），同时排除依赖、缓存、构建产物、Git 元数据、测试数据与备份。`deploy/.env.prod.example` 等样例继续由 Git 跟踪，但不会被复制进生产镜像。
 
 - `compose.prod.yml` 包含 PostgreSQL、Redis、迁移、API、Dispatcher、Worker、go-judge、Nginx（前端构建产物）。
 - Nginx 的 SPA 回退前缀与 `frontend/src/router/index.ts` 保持一致（题库、提交、榜单、比赛、个人页、用户页、后台、登录注册、设置）；`/api/` 反代，其余未知路径 404。部署前用生产镜像执行 `docker run --rm fastapi-oj-frontend:${APP_TAG:-p7} nginx -t`。
-- Nginx 固定为 `172.28.0.10`，API 的 `FORWARDED_ALLOW_IPS` 只信任该地址；Nginx 用 `$remote_addr` 重建 `X-Forwarded-For`。若外层还有 TLS 代理，必须让 Nginx 通过 `set_real_ip_from` / `real_ip_header` 还原真实客户端，或把该代理加入信任列表并在文档记录代理链。
+- Nginx 固定为 `172.28.0.10`，API 的 `FORWARDED_ALLOW_IPS` 只信任该地址；Nginx 用 `$remote_addr` 重建 `X-Forwarded-For`。若外层还有 TLS 代理，必须让 Nginx 通过 `set_real_ip_from` / `real_ip_header` 还原真实客户端，或把该代理加入信任列表并在文档记录代理链。多项目共存时用 `COMPOSE_SUBNET`、`NGINX_IP` 与 `FORWARDED_ALLOW_IPS` 同时改到未占用子网/地址，并使用不同的 `HTTP_PORT`。
 - 私有测试数据存放在 `testdata` 卷，只挂载给 API（读写）与 Worker（只读）；Nginx 配置不暴露任何测试数据路径。
 - 判题容器需要 `privileged` 与 host cgroup；不满足时请勿启动 `judge` 服务，并接受提交进入重试/SE。
 - HTTPS 由外层终止时设置 `SESSION_COOKIE_SECURE=true`，并把真实站点地址写入 `ALLOWED_ORIGINS`；此时应实测 Cookie 的 `Secure` 属性。

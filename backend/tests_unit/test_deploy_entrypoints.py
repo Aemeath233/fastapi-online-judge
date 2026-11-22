@@ -75,8 +75,12 @@ def test_compose_gates_services_on_one_migration() -> None:
     assert "condition: service_completed_successfully" in text
     # 迁移失败时 backend 不启动，Dispatcher/Worker/Nginx 又依赖 backend 健康
     assert "FORWARDED_ALLOW_IPS:" in text
-    assert "ipv4_address: 172.28.0.10" in text
-    assert "subnet: 172.28.0.0/24" in text
+    assert "ipv4_address: ${NGINX_IP:-172.28.0.10}" in text
+    assert "subnet: ${COMPOSE_SUBNET:-172.28.0.0/24}" in text
+    # 恢复切换：测试数据目录可指向持久卷子目录；DATABASE_URL 显式覆盖优先
+    assert "TEST_DATA_DIR: ${TEST_DATA_DIR:-/data/testdata}" in text
+    assert "DATABASE_URL: ${DATABASE_URL:-}" in text
+    assert "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj}" in text
 
 
 def test_build_context_excludes_local_state_and_narrows_frontend_copy() -> None:
@@ -86,11 +90,16 @@ def test_build_context_excludes_local_state_and_narrows_frontend_copy() -> None:
         "**/node_modules",
         "**/.venv",
         "**/dist",
-        "deploy/.env.prod",
+        "**/.env",
+        "**/.env.*",
         "backend/data",
         "**/*.log",
     ):
         assert pattern in ignore, pattern
+
+    # Alembic 的 ConfigParser 需要 %% 转义，否则编码后的 URL 在迁移阶段报插值错误
+    alembic_env = (REPO / "backend" / "migrations" / "env.py").read_text(encoding="utf-8")
+    assert 'replace("%", "%%")' in alembic_env
 
     frontend = (REPO / "deploy" / "Dockerfile.frontend").read_text(encoding="utf-8")
     assert "COPY frontend/ ./" not in frontend

@@ -42,11 +42,19 @@ services:
     image: fastapi-oj-backend:${APP_TAG:-p7}
     environment: &backend-env
       APP_ENV: prod
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-oj}:${POSTGRES_PASSWORD:-oj}@postgres:5432/${POSTGRES_DB:-oj}
+      # 显式 DATABASE_URL 优先（需自行 URL 编码）；留空则由 POSTGRES_* 组件构造，
+      # 应用用 SQLAlchemy URL.create 编码用户/密码，PostgreSQL 容器仍使用原始密码。
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_USER: ${POSTGRES_USER:-oj}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oj}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-oj}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: redis://redis:6379/1
       CELERY_RESULT_BACKEND: redis://redis:6379/2
-      TEST_DATA_DIR: /data/testdata
+      # 默认卷根；恢复到持久卷子目录时改为 /data/testdata/restored。
+      TEST_DATA_DIR: ${TEST_DATA_DIR:-/data/testdata}
       JUDGE_URL: http://judge-proxy:5050
       JUDGE_AUTH_TOKEN: ${JUDGE_AUTH_TOKEN:-dev-judge-token}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
@@ -143,8 +151,9 @@ services:
       - "${HTTP_PORT:-8080}:80"
     networks:
       default:
-        # 固定入口地址，API 的 FORWARDED_ALLOW_IPS 只信任该地址
-        ipv4_address: 172.28.0.10
+        # 固定入口地址，API 的 FORWARDED_ALLOW_IPS 只信任该地址。
+        # 多项目共存时用 NGINX_IP/FORWARDED_ALLOW_IPS 与 COMPOSE_SUBNET 一起覆盖。
+        ipv4_address: ${NGINX_IP:-172.28.0.10}
     depends_on:
       backend:
         condition: service_healthy
@@ -160,6 +169,6 @@ networks:
   default:
     ipam:
       config:
-        - subnet: 172.28.0.0/24
+        - subnet: ${COMPOSE_SUBNET:-172.28.0.0/24}
   judge_net:
     internal: true

@@ -13,7 +13,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# Alembic 的 ConfigParser 会把 % 当作插值符；密码经 URL 编码后可能含 %40/%25，
+# 写入配置前转义为 %%，读取时 ConfigParser 会还原为原始 URL。
+database_url = get_settings().database_url
+config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-21。P7-R 生产入口补修与 A8 目标环境复验完成，等待独立验收。
+最后更新为 2026-11-22。P7-R 部署收尾（R5–R7）完成，等待独立验收。
 
 ## 当前进度
 
@@ -15,9 +15,9 @@
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
-| P7 联调、压测与交付 | ✅ P7-R 完成（2026-11-21），等待独立验收 | A8、A8.4 已回填；目标栈证据见交付报告 §11 |
+| P7 联调、压测与交付 | ✅ P7-R 入口补修与部署收尾完成（2026-11-22），等待独立验收 | A8、A8.4、A8.5 已回填；证据见交付报告 §11、§12 |
 
-当前阶段为 **P7-R 已完成、等待独立验收**。代码基线 `1f43f55`，按 [P7-R 方案及 Prompt](P7_REMEDIATION_PLAN.md) 完成生产入口补修与目标环境复验。本地交付证据见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §11。
+当前阶段为 **P7-R 部署收尾完成、等待独立验收**。代码基线 `93f05ce`，按 [部署收尾方案与 Prompt](P7_REMEDIATION_FOLLOWUP.md) 完成 R5–R7。交付证据见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1428,4 +1428,48 @@ P6-R 最后一轮补修等待独立复核；通过后进入 P7 联调、压测�
 
 ### 下一步
 
-提交基于 `1f43f55` 的可回退提交，等待独立验收；验收重点为 R1 路由矩阵、R2 迁移门控、R3 两来源配额、R4 忽略/构建上下文与 A8.4 压测容量结论。
+基于 `1f43f55` 的交付提交为 `93f05ce`。独立复核结果见下节。
+
+## P7-R 独立复核与部署收尾（2026-11-22）
+
+在 `93f05ce` 的运行栈核对镜像与 Alembic `0005_ops`，`nginx -t` 与路由抽查通过，数据库中两条既有有效结果均为 AC，真实 go-judge 加法冒烟通过。后端纯逻辑 **38 项**、前端 **56 项**和静态检查通过。容量与完整沙箱套件沿用交付记录，HTTPS 仍待验。
+
+三个已复核的部署问题进入 A8.5。新容器挂相同数据卷时看不到恢复目录；含 `@` 的虚构密码经原始 URL 拼接后解析错误；虚构的 `frontend/.env.production` 可进入构建上下文。编写方案时另用虚构密码核实，编码 URL 在现有 Alembic 配置入口需要处理百分号插值。
+
+执行 [部署收尾 Prompt](P7_REMEDIATION_FOLLOWUP.md#6-完整执行-prompt)，本轮合并跑定向验收。后续开发以功能为批次，发版时集中做完整回归、E2E、压测和故障演练。
+
+## P7-R 部署收尾交付（R5–R7，2026-11-22）
+
+基线 `93f05ce`。使用独立 Compose 项目 `fastapi-oj-close`（子网 `172.31.0.0/24`、Nginx `172.31.0.10`、入口 `18081`、独立 PostgreSQL/Redis/卷），旧项目 `fastapi-oj` 及其数据保持运行。完整命令与结果见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12。
+
+### 已完成改动
+
+| 项 | 交付 |
+| --- | --- |
+| R5 持久化恢复 | 恢复目标改为测试数据卷子目录 `/data/testdata/restored`；Compose 新增 `TEST_DATA_DIR` 参数；恢复暂存/发布同卷；API 读写、Worker 只读；README 增加恢复、切换、回退命令 |
+| R6 连接配置 | `Settings` 支持显式 `DATABASE_URL` 优先，否则由 `POSTGRES_*` 经 SQLAlchemy `URL.create` 编码构造；Compose 传原始密码给 PostgreSQL、组件给应用；Alembic `set_main_option` 做 `%%` 转义；新增 `tests_unit/test_db_url.py` 3 项 |
+| R7 构建上下文 | `.dockerignore` 覆盖任意层级 `.env`、`.env.local`、`.env.*`；样例仍由 Git 跟踪；静态测试新增对应断言；生产镜像重建 |
+| 部署参数 | Compose 支持 `COMPOSE_SUBNET`、`NGINX_IP`，便于独立项目使用不重叠子网与未占用端口；`FORWARDED_ALLOW_IPS` 同步 |
+
+### 定向验收结果
+
+| 检查 | 结果 |
+| --- | --- |
+| R5 恢复 | `oj_restored` + `/data/testdata/restored`：0.77 s，users=127、problems=1003、submissions=10627、contests=1、suites=2、cases=3、verified_files=6 |
+| R5 哈希 | suite 1 `001.in` 4 B / `f251ddc1…f4f14a`、`001.out` 2 B / `1121cfcc…302a2`；suite 2 `001.in` 4 B / `337b794c…f6e81`，与恢复库一致 |
+| R5 容器重建 | backend `14a890…` → `e6417d…`，worker `071d6d…` → `a8a365…`；API 挂载 rw、Worker 挂载 ro |
+| R5 历史重判 | 提交 #1：generation 2 → 3（run 10629），`current_run` 与 `effective_run` 均为 AC |
+| R6 迁移/API | 含 `@`/`%` 占位密码，隔离空库 0001→0005 成功，migrate exit 0，`health/ready` 200 |
+| R6 判题/备份 | Worker 真实判题 AC；备份 0.22 s（suites=1、cases=2、files=4）；显式编码 URL 连接返回 `oj` |
+| R7 排除 | 虚构 `frontend/.env.production`、`.env.staging` 构建探针报 `CopyIgnoredFile` 与 `not found` |
+| R7 构建 | 上下文后端 616.89 kB、前端 516.64 kB；镜像 backend `0813ec32a68f`、frontend `72d322ace356`、judge `025435e36cfb` |
+| 定向回归 | `pytest -q tests_unit tests/test_submissions.py tests/test_auth.py` → **92 passed，14.98 s** |
+| 后端全量 | `pytest -q tests tests_unit` → **329 passed、51 skipped，85.53 s**（skip：27 真实沙箱 + 24 需 PostgreSQL 客户端的备份脚本用例） |
+| 静态/前端 | Ruff、格式 109 文件、mypy 74 源文件、`uv lock --check` 通过；前端 56 passed、type-check 通过，生产构建已在 R7 完成 |
+
+### 剩余限制与下一步
+
+- 本轮未重复完整 E2E、全量压测和故障演练，按发版计划在候选提交集中执行；既有 Nginx 路由矩阵、真实沙箱与容量报告继续作为 `93f05ce` 证据。
+- R5 验收栈与旧栈共用 WSL2 单机；恢复切换需显式修改 `POSTGRES_DB` 与 `TEST_DATA_DIR`，回退使用同一 `up -d --force-recreate`。
+- 显式 `DATABASE_URL` 中的保留字符仍需人工 percent-encode；HTTPS 与 100 并发容量未在本轮复测。
+- 提交基于 `93f05ce` 的可回退提交后等待独立验收。

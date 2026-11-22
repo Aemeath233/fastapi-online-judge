@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
@@ -15,8 +17,14 @@ class Settings(BaseSettings):
     app_env: str = "dev"  # dev | test | prod
     app_name: str = "fastapi-oj"
 
-    # 依赖
-    database_url: str = "postgresql+psycopg://oj:oj@localhost:5432/oj"
+    # 依赖：DATABASE_URL 显式设置时优先（开发/已有配置）；否则由 POSTGRES_* 组件构造，
+    # 用户与密码经 URL.create 编码，避免 @、%、/ 等保留字符破坏连接串。
+    database_url: str = ""
+    postgres_user: str = "oj"
+    postgres_password: str = "oj"
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "oj"
     # 连接池（P7 压测可调；默认值面向单进程 API + 常规并发）
     db_pool_size: int = 10
     db_max_overflow: int = 10
@@ -100,6 +108,19 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
     log_json: bool = False
+
+    @model_validator(mode="after")
+    def _build_database_url(self) -> Settings:
+        if not self.database_url:
+            self.database_url = URL.create(
+                "postgresql+psycopg",
+                username=self.postgres_user,
+                password=self.postgres_password,
+                host=self.postgres_host,
+                port=self.postgres_port,
+                database=self.postgres_db,
+            ).render_as_string(hide_password=False)
+        return self
 
     @property
     def origin_set(self) -> set[str]:

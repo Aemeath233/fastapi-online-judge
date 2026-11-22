@@ -612,6 +612,15 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 目标环境已有镜像与版本记录。Nginx 浏览器闭环取得真实评测及重判结果，权限与 Cookie 检查、Worker 恢复和备份恢复有可复验记录。WSL2 Linux Docker、PostgreSQL 17.11、Redis 7.4.12、go-judge v1.14.0；浏览器练习 AC（#1）、比赛 AC（#2）、管理建题/上传/发布/`/admin/ops` 重判 generation 2 AC；Cookie HttpOnly/SameSite=Lax、CSRF 403、越权 404；Worker 强停 76 s AC（attempt 2）、broker 清空 69 s AC；备份 0.25 s / 恢复 0.71 s / 恢复库重判 generation 3 AC。详见 §11.6、§11.8。
 - [x] 核对受理压测配置与实际新增三表行数，复测 50/100 并发读取、真实判题吞吐/排队、持续判题查榜及超载恢复。交付报告包含实测命令、结果、阻断和容量限制。默认限额 120×5：600 × 202、三表各 +600、600 QUEUED、145 s 全部 AC；50 并发 p95 540.4 ms、100 并发 p95 1,443.6 ms（未达 500 ms，记录容量）、持续判题 50 并发 p95 483.8 ms；200 并发过载后 50 并发 p95 675 ms。详见 §11.7、§11.10。
 
+### A8.5 P7-R 部署收尾
+
+代码基线为 `93f05ce`，见 [部署收尾方案与执行 Prompt](P7_REMEDIATION_FOLLOWUP.md)。既有 A8.4 证据按运行环境保留。
+
+- [x] R5。恢复测试数据写入持久卷，API 和 Worker 容器重建后仍能读取恢复数据。通过正式部署配置发起一条历史重判，真实 Worker 发布新 generation 的 AC。备份恢复到 `/data/testdata/restored`（0.77 s，127 用户/1003 题/10627 提交），测试点字节与 SHA256 与恢复库一致；API/Worker 容器 ID 由 `14a890…/071d6d…` 变为 `e6417d…/a8a365…`，API 读写、Worker 只读；经 Nginx 重判提交 #1，generation 3 的 `current_run` 与 `effective_run` 均为 AC。详见交付报告 §12.1。
+- [x] R6。虚构 PostgreSQL 密码含 `@` 和 `%` 时，隔离栈迁移、API、真实判题和备份连接均能工作，显式 `DATABASE_URL` 用法兼容。应用用 `URL.create` 编码组件构造连接串，Alembic 用 `%%` 转义；隔离库 0001→0005 迁移成功、API ready 200、Worker 真实 AC、备份 0.22 s；显式编码 URL 连接返回 `current_database()=oj`。详见 §12.2。
+- [x] R7。用虚构环境文件验证 Docker 排除规则，生产镜像按冻结锁文件构建，生产配置样例仍可追踪。`.dockerignore` 覆盖任意层级 `.env`/`.env.*`；虚构 `frontend/.env.production` 与 `.env.staging` 构建探针返回 `CopyIgnoredFile` 与 `not found`；上下文 616.89/516.64 kB，前后端镜像按锁文件构建成功；`deploy/.env.prod.example` 仍由 Git 跟踪。详见 §12.3。
+- [x] 相关回归与定向验证有实测记录，README 和交付报告包含恢复、切换与回退命令，保留可回退提交。目标定向 92 passed（14.98 s）；全量后端 **329 passed、51 skipped，85.53 s**（skip 为 27 真实沙箱 + 24 需 PostgreSQL 客户端的备份脚本用例）；Ruff、格式 109 文件、mypy 74 源文件、`uv lock --check` 通过；README、部署样例、A8.5、交付报告与实施状态已更新。详见 §12.4。
+
 ## A9 高优先级回归集合
 
 每次改动认证、版本、判题状态或比赛计分时，优先回归以下行为。
