@@ -621,6 +621,20 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] R7。用虚构环境文件验证 Docker 排除规则，生产镜像按冻结锁文件构建，生产配置样例仍可追踪。`.dockerignore` 覆盖任意层级 `.env`/`.env.*`；虚构 `frontend/.env.production` 与 `.env.staging` 构建探针返回 `CopyIgnoredFile` 与 `not found`；上下文 616.89/516.64 kB，前后端镜像按锁文件构建成功；`deploy/.env.prod.example` 仍由 Git 跟踪。详见 §12.3。
 - [x] 相关回归与定向验证有实测记录，README 和交付报告包含恢复、切换与回退命令，保留可回退提交。目标定向 92 passed（14.98 s）；全量后端 **329 passed、51 skipped，85.53 s**（skip 为 27 真实沙箱 + 24 需 PostgreSQL 客户端的备份脚本用例）；Ruff、格式 109 文件、mypy 74 源文件、`uv lock --check` 通过；README、部署样例、A8.5、交付报告与实施状态已更新。详见 §12.4。
 
+**定向独立验收通过（`03d7c14`）**。实际复核 API/Worker 的恢复库与持久卷、6 个文件哈希、只读新容器可见性、generation 3 AC、保留字符凭据与 Docker 环境文件排除。发版前完整验证待执行。见 [交付报告](DELIVERY_REPORT.md#125-定向独立验收)。
+
+### A8.6 Windows 原生判题适配
+
+代码基线为 `03d7c14`。复用既有 `GoJudgeClient`、outbox/Dispatcher/Worker 与判题状态机，平台差异集中在 `backend/app/judge/execution.py`。
+
+- [x] 编译命令、工作路径、环境变量、产物名、输出收集与平台输出限制集中到 Linux/Windows 两套配置，由 `OJ_JUDGE_PLATFORM` 或 `sys.platform` 选择；未知语言回退数据库 `language_profiles`。新增 `tests_unit/test_judge_execution.py` 覆盖两套配置、回退与覆盖选择。
+- [x] Windows 原生 go-judge 跑通 Python 提交 → Worker → 判题结果：API 202 → outbox → Dispatcher → Celery → 独立 Worker → Windows go-judge，python-ac **AC**、attempt 1、31 ms。见交付报告 §13.2。
+- [x] 接入 C++17：MinGW `g++.exe` 15.2.0 编译 `main.exe`，相对路径运行，cpp-ac **AC**、attempt 1、16 ms。
+- [x] 核对编译错误、超时与输出收集：python-ce 返回 **CE** 且 `SyntaxError` 编译日志落库；python-tle 在 1000 ms CPU 上限下 **TLE**（实测 1,031 ms）；stdout/stderr 由 `files` 收集，`files.max` 超限探针返回 **OLE**。见 §13.2。
+- [x] Linux 现有镜像回归冒烟：强制 Linux 配置后，`test_real_compile_once_and_cache_cleanup` **1 passed，2.43 s**（C++ AC 编译一次、两点复用、缓存清理），Python AC **1 passed，1.79 s**；判题容器 `/version` 为 `os=linux`、`v1.14.0`。见 §13.3。
+- [x] 回归与交付记录：`tests_unit` 45 passed；判题/Worker 定向 `test_judge_units.py`、`test_judge_budget.py`、`test_p5_worker.py` **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过；README 记录两种启动方式，交付报告与实施状态已更新；保留可回退提交。Windows 无 cgroup/ulimit，隔离强度弱于 Linux，只用于开发/本机验收。
+- [ ] 完整 E2E、压测与故障演练按计划留到发版候选版本统一执行；Windows 侧 MLE/RE 的 Worker 集成用例未纳入本批。
+
 ## A9 高优先级回归集合
 
 每次改动认证、版本、判题状态或比赛计分时，优先回归以下行为。

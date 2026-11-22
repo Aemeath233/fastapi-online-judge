@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-当前入口为 [P7-R 部署收尾 Prompt](P7_REMEDIATION_FOLLOWUP.md#6-完整执行-prompt)，代码基线为 `93f05ce`，按 A8.5 做定向验收。
+P7-R 部署收尾已通过 A8.5 定向独立验收，后续开发基线为 `03d7c14`。发版时按 [第 9 节的验证项](#9-p7-联调压测与交付-prompt) 集中执行 A8。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 

@@ -5,7 +5,78 @@
 - 报告范围：A8.1 最终闭环、A8.2 压测方法、A8.3 交付模板
 - 结论：**本地同源闭环、权限边界、备份恢复与队列恢复已实测通过；真实 go-judge 沙箱与 Nginx 容器运行环境本轮不可用，属于上线阻断待验项。**
 
-> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12**；两套结果按环境分别保留。
+> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13**；各环境结果分别保留。
+
+## 13. Windows 原生判题适配（2026-11-22）
+
+代码基线 `03d7c14`。复用既有 `GoJudgeClient` 与 Worker 判题主流程，把编译/运行命令、工作路径、环境变量、产物名、输出收集与平台输出限制集中到 `backend/app/judge/execution.py` 的 Linux/Windows 两套 `ExecutionProfile`，由 `OJ_JUDGE_PLATFORM` 或 `sys.platform` 选择。本批次只做 Windows 代表性用例与 Linux 回归冒烟；完整 E2E、压测与故障演练留到发版候选版本。
+
+### 13.1 两种执行配置
+
+| 项目 | Linux（生产/验收默认） | Windows 原生 |
+| --- | --- | --- |
+| 选择方式 | 非 Windows 默认；或 `OJ_JUDGE_PLATFORM=linux` | Windows 默认；或 `OJ_JUDGE_PLATFORM=windows` |
+| 沙箱 | `fastapi-oj-judge:1.14.0`（privileged + cgroup） | go-judge v1.14.0 Windows amd64 exe |
+| 工作路径 | `/w` | go-judge 临时工作目录，相对文件名 |
+| C++ 编译 | `/usr/bin/g++ main.cpp -std=c++17 -O2 -pipe -o main` | `<g++> main.cpp -std=c++17 -O2 -pipe -o main.exe` |
+| Python 编译 | `/usr/bin/python3 -m py_compile main.py` | `<python> -m py_compile main.py` |
+| 运行 | `/bin/sh -c 'ulimit -f ...; exec "$0" "$@" >/w/.out 2>/w/.err'` | 直接 `main.exe` / `python main.py` |
+| 环境 | `PATH=/usr/bin:/bin`、`HOME=/tmp` | g++ 目录 + `System32` + `Windows` 的 `PATH`、`SystemRoot`、`PYTHONIOENCODING=utf-8`、`PYTHONUNBUFFERED=1` |
+| 产物 | `main`，`copyOutCached` | `main.exe`，`copyIn` 相对文件名 |
+| 输出收集 | `copyOutCached` 下载 `.out`/`.err` 原始字节，`ulimit -f` + `copyOutMax` 限制 | `files` 直接收集 stdout/stderr，`files.max` 限制 |
+| 资源限制 | cgroup + go-judge 限制 | go-judge Windows 原生限制，无 cgroup/ulimit |
+
+未知语言仍回退数据库 `language_profiles` 中的 Linux 命令与产物名。`runner.py` 只按 `output_mode` 分派：Linux 走 `copy_out`，Windows 走 `files`。
+
+### 13.2 Windows 实测
+
+环境：Windows 10 `10.0.19044`；后端 venv Python 3.12.13；MinGW-w64 `g++.exe` 15.2.0；go-judge v1.14.0 windows/amd64，exe 21,793,280 B，SHA256 `3418c7eca63e26b2ce1de82e79f888311040eaeb26a72ade4fa8a8b9d30b5bd2`；测试库/Redis 使用隔离的 `fastapi-oj-test`（15432/16379）。
+
+```powershell
+C:\Temp\oj_win_judge\go-judge.exe -http-addr 127.0.0.1:5055 `
+  -auth-token win-judge-token -parallelism 2
+$env:OJ_WINDOWS_JUDGE="1"
+$env:JUDGE_URL="http://127.0.0.1:5055"
+$env:JUDGE_AUTH_TOKEN="win-judge-token"
+$env:OJ_JUDGE_PLATFORM="windows"
+cd backend
+.\.venv\Scripts\python.exe -m pytest tests/test_judge_windows.py -q -s
+```
+
+结果：**1 passed，8.58 s**。每个用例都经 API 提交 → outbox → Dispatcher → Celery `oj.judge_run` → 独立 Worker 子进程 → 真实 Windows go-judge：
+
+| 用例 | 语言 | 结果 | attempts | max cpu | max memory | 说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| python-ac | python3 | AC | 1 | 31 ms | 17,006,592 B | 读取 stdin、输出比较通过 |
+| cpp-ac | cpp17 | AC | 1 | 16 ms | 9,318,400 B | MinGW 编译 `main.exe`，相对路径运行 |
+| python-ce | python3 | CE | 1 | 0 | 0 | `py_compile` 返回 `SyntaxError: '(' was never closed`，日志落库 |
+| python-tle | python3 | TLE | 1 | 1,031 ms | 17,211,392 B | 1000 ms CPU 上限生效，无输出挂起 |
+
+额外探针确认：Windows `files.stdout.max=1024` 时返回 `Output Limit Exceeded` + `CollectSizeExceeded`；空 stdout 也返回 `files.stdout=""`，因此实现按 `files.max`/状态判 OLE，并在 `Accepted` 但缺少 stdout 时报 `JUDGE_OUTPUT_MISSING`。
+
+### 13.3 Linux 镜像回归冒烟
+
+仍使用现有 Linux 判题镜像 `fastapi-oj-judge:1.14.0`（`/version` 返回 `os=linux`、`buildVersion=v1.14.0`）。临时把隔离栈判题端口映射到 `127.0.0.1:15050`，在测试进程显式设置 `OJ_JUDGE_PLATFORM=linux`，编译与运行全部发生在 Linux 判题容器内：
+
+```powershell
+$env:OJ_REAL_JUDGE="1"
+$env:JUDGE_URL="http://127.0.0.1:15050"
+$env:JUDGE_AUTH_TOKEN="p7r-close-token"
+$env:OJ_JUDGE_PLATFORM="linux"
+.\.venv\Scripts\python.exe -m pytest `
+  tests/test_judge_real.py::test_real_compile_once_and_cache_cleanup -q
+```
+
+结果：**1 passed，2.43 s**。C++ AC 编译一次、两个测试点复用产物，结束后沙箱缓存为空；另跑 Python AC（`test_real_python_verdict_table` 的 AC 用例）**1 passed，1.79 s**。
+
+### 13.4 回归与限制
+
+- 新增 `tests_unit/test_judge_execution.py` 覆盖两套配置、未知语言回退与平台覆盖；`tests_unit` 45 passed。
+- 判题/Worker 定向回归 `tests/test_judge_units.py tests/test_judge_budget.py tests/test_p5_worker.py` → **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过。
+- `tests/test_judge_windows.py` 在非 Windows 或未设置 `OJ_WINDOWS_JUDGE=1` 时跳过，不影响 Linux 回归。
+- Windows 无 cgroup/ulimit，隔离与资源计量强度弱于 Linux 容器，仅用于本机开发/验收；Linux 镜像仍是生产路径。
+- 本批未重复完整 E2E、全量压测与故障演练；Windows 侧未覆盖 MLE/RE/OLE 的 Worker 集成用例，相关行为来自定向探针与既有 Linux 证据。
+- 回退：撤销本批次提交即可；无数据库迁移、无部署配置变更。仅在需要显式平台覆盖时使用 `OJ_JUDGE_PLATFORM`，删除该变量即恢复按运行环境自动选择。
 
 ## 12. P7-R 部署收尾（R5–R7，2026-11-22）
 
@@ -47,6 +118,12 @@
 - 后端全量：WSL2 Linux venv `pytest -q tests tests_unit` → **329 passed、51 skipped，85.53 s**；skip 为 27 项真实沙箱（未设 `OJ_REAL_JUDGE`）与 24 项需 PostgreSQL 客户端工具的备份脚本用例。Ruff、格式 109 文件、mypy 74 源文件、`uv lock --check` 通过；前端 `pnpm test` 56 passed、`pnpm type-check` 通过，生产构建已在 R7 完成。
 - 本轮不重复全量 E2E、全量压测与故障演练；按发版计划在候选提交集中执行。既有 Nginx 路由矩阵、真实沙箱与容量报告继续作为 `93f05ce` 证据。
 - 剩余限制：R5 验收栈与旧栈共用 WSL2 单机；恢复目标使用测试数据卷子目录，切换/回退需显式修改 `POSTGRES_DB` 与 `TEST_DATA_DIR`；显式 `DATABASE_URL` 里的保留字符仍需人工 percent-encode；HTTPS 与 100 并发容量未在本轮复测。
+
+### 12.5 定向独立验收
+
+2026-11-22 复核 `03d7c14`。现有两套栈的 API 就绪检查均为 200。隔离栈 API 与 Worker 读取同一恢复库，均通过 6 个测试文件的字节数与 SHA256 核对。新建只读容器也能从原卷读取恢复目录。提交 #1 当前与有效结果均为 generation 3 AC，保留字符凭据连接成功。虚构环境文件被 Docker 排除。后端纯逻辑 **41 passed**，Ruff、格式与 mypy 通过。
+
+A8.5 定向验收通过。交付方的重建后判题与构建证据保留，完整发版复验待执行。
 
 ## 11. P7-R 目标环境复验（2026-11-21）
 

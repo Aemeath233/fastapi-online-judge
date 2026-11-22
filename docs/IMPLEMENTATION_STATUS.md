@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。P7-R 部署收尾（R5–R7）完成，等待独立验收。
+最后更新为 2026-11-22。P7-R 部署收尾通过定向独立验收；Windows 原生判题适配完成代表性验证，发版前集中验证待执行。
 
 ## 当前进度
 
@@ -15,9 +15,10 @@
 | P4 刷题体验与练习榜 | ✅ P4-R 修订完成（2026-11-07） | A5（基础）、A5R（已逐项回填） |
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
-| P7 联调、压测与交付 | ✅ P7-R 入口补修与部署收尾完成（2026-11-22），等待独立验收 | A8、A8.4、A8.5 已回填；证据见交付报告 §11、§12 |
+| P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
+| Windows 原生判题适配 | ✅ 代表性用例通过（2026-11-22，基线 `03d7c14`） | A8.6；完整 E2E/压测待发版候选 |
 
-当前阶段为 **P7-R 部署收尾完成、等待独立验收**。代码基线 `93f05ce`，按 [部署收尾方案与 Prompt](P7_REMEDIATION_FOLLOWUP.md) 完成 R5–R7。交付证据见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12。
+当前阶段为 **P7-R 部署收尾已验收、Windows 原生判题适配已完成代表性验证**。后续开发基线为 `03d7c14`，按功能批次推进。发版前的集中验证依据 A8。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1472,4 +1473,30 @@ P6-R 最后一轮补修等待独立复核；通过后进入 P7 联调、压测�
 - 本轮未重复完整 E2E、全量压测和故障演练，按发版计划在候选提交集中执行；既有 Nginx 路由矩阵、真实沙箱与容量报告继续作为 `93f05ce` 证据。
 - R5 验收栈与旧栈共用 WSL2 单机；恢复切换需显式修改 `POSTGRES_DB` 与 `TEST_DATA_DIR`，回退使用同一 `up -d --force-recreate`。
 - 显式 `DATABASE_URL` 中的保留字符仍需人工 percent-encode；HTTPS 与 100 并发容量未在本轮复测。
-- 提交基于 `93f05ce` 的可回退提交后等待独立验收。
+- 交付提交为 `03d7c14`。独立复核见下方记录。
+
+## P7-R 部署收尾独立验收（2026-11-22）
+
+验收 `03d7c14`，保留旧栈与隔离栈。两个 Nginx 入口的 API 就绪检查均为 200。独立核对 API 和 Worker 使用恢复库，分别核验恢复卷中的 6 个测试文件及哈希。额外创建的只读容器也能读到恢复目录。恢复库提交 #1 的当前与有效结果均为 generation 3、AC。
+
+两个进程使用含 `@`、`%` 的测试凭据连接成功。用虚构 `frontend/.env.production` 实测 Docker 构建上下文排除生效。后端纯逻辑 **41 passed**，Ruff、格式、mypy 通过。重建后的真实重判、完整后端套件与生产镜像构建沿用交付方记录。
+
+README 补充显式 `DATABASE_URL` 场景的恢复库切换与回退说明。后续按功能批次推进，完整 E2E、压力与故障演练集中在发版候选版本执行。
+
+## Windows 原生判题适配（2026-11-22）
+
+基线 `03d7c14`。新增 `backend/app/judge/execution.py`，把编译/运行命令、工作路径、环境变量、产物名、输出收集与平台输出限制集中为 Linux/Windows 两套 `ExecutionProfile`；`OJ_JUDGE_PLATFORM` 显式覆盖，否则 Windows 选 Windows、其他选 Linux。`runner.py` 按 `output_mode` 分派：Linux 保留 `/w` + shell `ulimit` + `copyOutCached`，Windows 使用相对文件名、`main.exe` 与 `files` 收集。未知语言回退数据库 `language_profiles`。
+
+| 检查 | 结果 |
+| --- | --- |
+| Windows Python | API 202 → outbox → Dispatcher → Celery → 独立 Worker → Windows go-judge：**AC**、attempt 1、31 ms、17,006,592 B |
+| Windows C++17 | MinGW `g++.exe` 15.2.0 编译 `main.exe` 并运行：**AC**、attempt 1、16 ms、9,318,400 B |
+| Windows CE | `py_compile` 失败，**CE**，`SyntaxError: '(' was never closed` 日志落库 |
+| Windows TLE | 1000 ms CPU 上限生效，**TLE**，实测 1,031 ms |
+| Windows 输出 | `files` 收集 stdout/stderr；`files.max` 超限探针返回 **OLE**，空 stdout 返回空字符串 |
+| Windows 集成 | `pytest tests/test_judge_windows.py -q -s` → **1 passed，8.58 s** |
+| Linux 冒烟 | 现有 `fastapi-oj-judge:1.14.0`：C++ AC 编译一次/两点复用/缓存清理 **1 passed，2.43 s**；Python AC **1 passed，1.79 s** |
+| 定向回归 | 判题/Worker `test_judge_units.py`、`test_judge_budget.py`、`test_p5_worker.py` → **37 passed、1 skipped** |
+| 单元/静态 | `tests_unit` 45 passed；Ruff、`ruff format --check`、mypy 通过 |
+
+启动与平台差异见 [README](../README.md) 的“判题执行模式”一节，完整实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §13。Windows 无 cgroup/ulimit，隔离强度弱于 Linux，只用于开发/本机验收；本批未覆盖完整 E2E、压测、故障演练及 Windows MLE/RE 的 Worker 集成用例。回退方式为撤销本批次提交，无数据库迁移或部署配置变更。

@@ -31,6 +31,7 @@ from app.judge.client import (
     create_client,
 )
 from app.judge.compare import ns_to_ms, verdict_for
+from app.judge.execution import ExecutionProfile, get_execution_profile
 from app.judge.locks import (
     db_now as _db_now,
 )
@@ -58,6 +59,7 @@ from app.storage import read_test_file
 
 logger = get_logger("app.judge.worker")
 settings = get_settings()
+execution_profile: ExecutionProfile = get_execution_profile()
 
 #: 测试同步点（生产始终为 None）：在取得发布/逐点写锁之前触发，
 #: 用于验证锁等待期间数据库当前值变化后资格校验仍然生效。
@@ -257,13 +259,13 @@ class CompileOutcome:
 
 
 async def _compile(client: GoJudgeClient, ctx: AttemptContext, source: str) -> CompileOutcome:
-    profile = ctx.profile
-    artifact = profile.artifact_name
+    spec = execution_profile.language_spec(ctx.profile)
+    artifact = spec.artifact_name
     request: dict[str, Any] = {
         "cmd": [
             {
-                "args": list(profile.compile_argv),
-                "env": ["PATH=/usr/bin:/bin", "HOME=/tmp"],
+                "args": list(spec.compile_argv),
+                "env": list(execution_profile.compile_env),
                 "files": [
                     {"content": ""},
                     {"name": "stdout", "max": settings.judge_compile_log_bytes},
@@ -273,7 +275,7 @@ async def _compile(client: GoJudgeClient, ctx: AttemptContext, source: str) -> C
                 "clockLimit": settings.judge_compile_wall_ms * 1_000_000,
                 "memoryLimit": settings.judge_compile_memory_bytes,
                 "procLimit": settings.judge_compile_proc_limit,
-                "copyIn": {profile.source_filename: {"content": source}},
+                "copyIn": {spec.source_filename: {"content": source}},
             }
         ]
     }
@@ -335,7 +337,16 @@ def _map_run_result(
 async def _run_case(
     client: GoJudgeClient, ctx: AttemptContext, artifact_id: str | None, source: str, case: TestCase
 ) -> tuple[str, int, int, int | None, int | None, int | None]:
-    profile = ctx.profile
+    if execution_profile.output_mode == "files":
+        return await _run_case_files(client, ctx, artifact_id, source, case)
+    return await _run_case_copy_out(client, ctx, artifact_id, source, case)
+
+
+async def _run_case_copy_out(
+    client: GoJudgeClient, ctx: AttemptContext, artifact_id: str | None, source: str, case: TestCase
+) -> tuple[str, int, int, int | None, int | None, int | None]:
+    """Linux：shell 重定向 + ulimit + copyOutCached 下载原始字节。"""
+    spec = execution_profile.language_spec(ctx.profile)
     limits = ctx.limits
     input_bytes = _read_case_file(ctx.storage_key, case.input_key)
     expected = _read_case_file(ctx.storage_key, case.answer_key)
@@ -348,9 +359,11 @@ async def _run_case(
 
     copy_in: dict[str, Any] = {}
     if artifact_id:
-        copy_in["/w/main"] = {"fileId": artifact_id}
+        copy_in[execution_profile.run_artifact_path or spec.artifact_name or "main"] = {
+            "fileId": artifact_id
+        }
     else:
-        copy_in[profile.source_filename] = {"content": source}
+        copy_in[spec.source_filename] = {"content": source}
     request: dict[str, Any] = {
         "cmd": [
             {
@@ -358,12 +371,12 @@ async def _run_case(
                     "/bin/sh",
                     "-c",
                     _shell_wrapper(blocks),
-                    *list(profile.run_argv),
+                    *list(spec.run_argv),
                 ],
-                "env": ["PATH=/usr/bin:/bin", "HOME=/tmp"],
+                "env": list(execution_profile.run_env),
                 "files": [{"fileId": input_file_id}],
                 "copyIn": copy_in,
-                "copyOutCached": ["/w/.out", "/w/.err"],
+                "copyOutCached": list(execution_profile.output_paths),
                 "copyOutMax": copy_out_max,
                 "cpuLimit": limits["cpu_ms"] * 1_000_000,
                 "clockLimit": limits["wall_ms"] * 1_000_000,
@@ -376,8 +389,8 @@ async def _run_case(
     err_id: str | None = None
     try:
         result = await client.run(request)
-        out_id = _pick_file_id(result, ("/w/.out", ".out", "w/.out"))
-        err_id = _pick_file_id(result, ("/w/.err", ".err", "w/.err"))
+        out_id = _pick_file_id(result, (execution_profile.output_paths[0], ".out", "w/.out"))
+        err_id = _pick_file_id(result, (execution_profile.output_paths[1], ".err", "w/.err"))
         if out_id is None and _has_size_error(result):
             if result.status == "Accepted" and result.exit_status == 0:
                 return "OLE", 0, ns_to_ms(result.run_time_ns), result.memory_bytes, None, None
@@ -412,6 +425,72 @@ async def _run_case(
         for file_id in (out_id, err_id, input_file_id):
             if file_id:
                 await client.delete_file(file_id)
+
+
+async def _run_case_files(
+    client: GoJudgeClient, ctx: AttemptContext, artifact_id: str | None, source: str, case: TestCase
+) -> tuple[str, int, int, int | None, int | None, int | None]:
+    """Windows：原生进程 + files 收集；输出上限由 go-judge 的 files.max 判定。"""
+    spec = execution_profile.language_spec(ctx.profile)
+    limits = ctx.limits
+    input_bytes = _read_case_file(ctx.storage_key, case.input_key)
+    expected = _read_case_file(ctx.storage_key, case.answer_key)
+    input_file_id = await client.upload_file(f"case-{case.id}.in", input_bytes)
+    output_bytes = limits["output_bytes"]
+    stderr_max = max(settings.judge_stderr_bytes, output_bytes + 65536)
+
+    copy_in: dict[str, Any] = {}
+    if artifact_id:
+        copy_in[execution_profile.run_artifact_path or spec.artifact_name or "main.exe"] = {
+            "fileId": artifact_id
+        }
+    else:
+        copy_in[spec.source_filename] = {"content": source}
+    request: dict[str, Any] = {
+        "cmd": [
+            {
+                "args": list(spec.run_argv),
+                "env": list(execution_profile.run_env),
+                "files": [
+                    {"fileId": input_file_id},
+                    {"name": "stdout", "max": output_bytes},
+                    {"name": "stderr", "max": stderr_max},
+                ],
+                "copyIn": copy_in,
+                "cpuLimit": limits["cpu_ms"] * 1_000_000,
+                "clockLimit": limits["wall_ms"] * 1_000_000,
+                "memoryLimit": limits["memory_bytes"],
+                "procLimit": settings.judge_run_proc_limit,
+            }
+        ]
+    }
+    try:
+        result = await client.run(request)
+        actual = (result.files.get("stdout") or "").encode("utf-8")
+        if result.status == "Output Limit Exceeded" or len(actual) > output_bytes:
+            return (
+                "OLE",
+                ns_to_ms(result.time_ns),
+                ns_to_ms(result.run_time_ns),
+                result.memory_bytes,
+                None,
+                None,
+            )
+        if "stdout" not in result.files and result.status == "Accepted" and result.exit_status == 0:
+            raise InfrastructureError("JUDGE_OUTPUT_MISSING", "沙箱未返回 stdout")
+        verdict, exit_code, signal, memory = _map_run_result(
+            result, actual, expected, ctx.version.checker, output_bytes
+        )
+        return (
+            verdict,
+            ns_to_ms(result.time_ns),
+            ns_to_ms(result.run_time_ns),
+            memory,
+            exit_code,
+            signal,
+        )
+    finally:
+        await client.delete_file(input_file_id)
 
 
 def _has_size_error(result: JudgeResult) -> bool:

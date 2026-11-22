@@ -14,7 +14,7 @@
 | Node / pnpm | 22 / 10 | `frontend/pnpm-lock.yaml` |
 | PostgreSQL | 17 | 开发/测试分别使用 `deploy/compose.dev.yml` / `compose.test.yml` |
 | Redis | 7 | 缓存、限流、Celery broker/result |
-| go-judge | v1.14.0 | Linux + cgroup；镜像 `deploy/judge` |
+| go-judge | v1.14.0 | Linux + cgroup（镜像 `deploy/judge`）；Windows 开发/验收可用官方原生 exe |
 | Nginx | 1.27 | 生产同源入口 `deploy/nginx/oj.conf` |
 
 Windows 开发机必须用 `python -m app` 启动 API（`backend/app/__main__.py` 设 SelectorEventLoop）；直接 `uvicorn app.main:app` 会因 psycopg 不支持 ProactorEventLoop 使 `ready` 返回 503。
@@ -48,6 +48,39 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 ```
 
 健康检查：`GET /api/v1/health/live`、`GET /api/v1/health/ready`。go-judge 未启动时 API 仍可用，提交会按基础设施重试并最终 `SE`，`/admin/judge-health` 显示不可用。
+
+### 判题执行模式（Windows 原生 / Linux 镜像）
+
+编译命令、工作路径、环境变量、产物名与输出收集集中在 `backend/app/judge/execution.py`。选择顺序：`OJ_JUDGE_PLATFORM=windows|linux` 显式覆盖；未设置时，Windows 上的 Worker 选 Windows，其他环境选 Linux。
+
+**Linux（生产与验收默认）**：使用 `deploy/judge` 构建的 `fastapi-oj-judge:1.14.0`，工作目录 `/w`，`/bin/sh` + `ulimit -f` 限制输出，`copyOutCached` 收集原始字节，C++ 产物为 `main`，编译/运行命令为 `/usr/bin/g++`、`/usr/bin/python3`。
+
+```bash
+# go-judge 与 API/Worker 同机：compose.dev.yml 已发布 5050
+wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker compose -f compose.dev.yml up -d'
+# 默认 JUDGE_URL=http://127.0.0.1:5050、JUDGE_AUTH_TOKEN=dev-judge-token
+```
+
+**Windows 原生（本机开发/验收）**：
+
+1. 从 [go-judge v1.14.0 release](https://github.com/criyle/go-judge/releases/tag/v1.14.0) 下载 Windows amd64 构建并解压（本次验收 exe 大小 21,793,280 B，SHA256 `3418c7eca63e26b2ce1de82e79f888311040eaeb26a72ade4fa8a8b9d30b5bd2`），然后启动：
+
+```powershell
+C:\Temp\oj_win_judge\go-judge.exe -http-addr 127.0.0.1:5055 -auth-token win-judge-token -parallelism 2
+```
+
+2. 安装 MinGW-w64（需要 `g++.exe`，本次验收为 15.2.0）。不在 `PATH` 时用 `OJ_WINDOWS_GPP` 指向完整路径；Python 默认使用 Worker 自身解释器，也可用 `OJ_WINDOWS_PYTHON` 覆盖。
+3. 在 `backend/.env` 或进程环境中设置：
+
+```dotenv
+JUDGE_URL=http://127.0.0.1:5055
+JUDGE_AUTH_TOKEN=win-judge-token
+OJ_JUDGE_PLATFORM=windows
+```
+
+4. 正常启动 API、Dispatcher 与 Worker。Worker 必须在 Windows 进程内运行；平台配置会为子进程重建 `PATH`（g++ 所在目录、`System32`、`Windows`）并设置 `SystemRoot` 与 Python UTF-8 变量。
+
+Windows 模式使用原生进程、相对文件名与 `main.exe`，stdout/stderr 由 go-judge `files` 直接收集，输出上限由 `files.max` 判定；不使用 shell 重定向、`ulimit` 或 `copyOutCached`。由于没有 cgroup/ulimit，CPU、内存和进程数依赖 go-judge 的 Windows 原生限制，隔离强度弱于 Linux 容器，只建议用于开发与本机验收。未知语言仍回退数据库 `language_profiles` 中的 Linux 命令。
 
 ### 同源预览生产构建
 
@@ -103,6 +136,8 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod \
 
 `TEST_DATA_DIR` 是卷内路径：API/维护入口对 `/data/testdata` 读写，Worker 仍以只读方式挂载同一卷；恢复子目录对新建的 API/Worker 容器同样可见。旧库、卷根数据和旧备份不会被恢复流程覆盖。
 
+以上切换使用 `POSTGRES_DB` 构造连接串。如果已设置显式 `DATABASE_URL`，切换时将该 URL 指向恢复库，回退时还原原 URL，并同步切换 `TEST_DATA_DIR`。
+
 ### 数据库连接配置（P7-R R6）
 
 PostgreSQL 容器使用 `POSTGRES_PASSWORD` 原始值；应用默认由 `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_HOST` / `POSTGRES_PORT` / `POSTGRES_DB` 构造连接串，并用 SQLAlchemy `URL.create` 对用户名和密码编码，因此密码含 `@`、`%`、`/` 等字符时不需要手工转义。显式 `DATABASE_URL` 优先于这些组件，适合已有开发/外部配置；显式 URL 中的保留字符必须自行 percent-encode（例如 `p@ss%word` → `p%40ss%25word`）。Alembic 在写入配置前把 `%` 转义为 `%%`，迁移与 API/Worker/Dispatcher/备份共用同一连接配置。
@@ -127,8 +162,19 @@ wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker com
 
 cd backend
 uv run pytest -q tests tests_unit          # 非真实沙箱用例
-OJ_REAL_JUDGE=1 uv run pytest -q tests/test_judge_real.py   # 需要 go-judge
+OJ_REAL_JUDGE=1 uv run pytest -q tests/test_judge_real.py   # Linux go-judge 真实沙箱
+```
 
+Windows 原生 go-judge（先启动 `127.0.0.1:5055`）：
+
+```powershell
+$env:OJ_WINDOWS_JUDGE="1"
+$env:JUDGE_URL="http://127.0.0.1:5055"
+$env:JUDGE_AUTH_TOKEN="win-judge-token"
+uv run pytest -q tests/test_judge_windows.py
+```
+
+```bash
 cd ../frontend
 pnpm test && pnpm type-check && pnpm build
 ```
