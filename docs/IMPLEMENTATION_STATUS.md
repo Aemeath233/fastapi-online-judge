@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。A11 题库练习进度与通过率已完成定向验收；发版前集中验证待执行。
+最后更新为 2026-11-22。A11 题库练习进度与通过率已交付，A11R 快照与迟到会话响应补修完成。发版前集中验证待执行。
 
 ## 当前进度
 
@@ -18,9 +18,9 @@
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
 | 账号管理与密码恢复 | ✅ A10 已交付，A10R 独立复核通过（`aa62e29`） | A10、A10R；完整 E2E/压测待发版候选 |
-| 题库练习进度与通过率 | ✅ A11 完成定向验收（2026-11-22） | A11；完整 E2E/压测待发版候选 |
+| 题库练习进度与通过率 | ✅ A11 已交付（`3d94f72`），A11R 补修完成（2026-11-22） | A11、A11R；完整 E2E/压测待发版候选 |
 
-**A11 已在 `aa62e29` 之后完成定向验收。** P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前集中验证仍依据 A8。
+**A11R 已完成定向补修。** P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1627,5 +1627,38 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 | Playwright headless Chromium（`pnpm dev` + `python -m app`，种子写入隔离测试库） | 18/18 PASS |
 
 浏览器路径：匿名题库（有通过率、无练习状态）→ 登录 alice → 练习状态列与筛选 → 已通过（12 条）→ 页大小 10 → 第 2 页（2 条，仍为已通过）→ 退出登录 → 公开题库恢复无个人状态列/筛选且仍可浏览。
+
+未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。
+
+**独立复核（`3d94f72`）**。隔离 PostgreSQL/Redis 中既有题库和榜单 24 项通过，Vitest 83 项、`pnpm type-check`、Ruff check 与 mypy 通过。临时后端用例在题目行查询后由独立事务提交 AC→WA，`practice_status=solved` 响应仍含 `attempted` 行；临时前端用例使用实际 `apiFetch` 和可控网络响应，切至 B 后补回 A 的 401，B 被清空为匿名。`uv run --frozen ruff format --check app tests/test_problem_progress.py tests/test_public_problems.py` 指出 `problems.py` 需格式化。浏览器与构建采用交付证据，临时用例已删除，本轮启动的隔离容器已停止。
+
+## A11R 题库快照与迟到会话响应补修完成（2026-11-22）
+
+基线 `3d94f72`。两处竞态均先以定向回归确定性复现，再修复；未变更 API 字段、状态枚举、分页、缓存头与公开统计口径。
+
+### 1. 列表响应统一快照
+
+- 复现：`test_list_response_uses_single_snapshot` 在“题目行查询之后、公开计数与本人状态聚合之前”用独立事务把有效 AC 重判为 WA 并提交。基线 `practice_status=solved` 响应 `total=1`，但该行 `my_practice_status=attempted`（断言失败）。
+- 修复：`list_problems` 先结束身份解析所在的请求事务（失效会话清理随事务提交），以 `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` 开启列表专用事务，再执行 `count`、行、标签、公开计数与本人状态查询；同一响应的全部语句共用首条列表 SQL 建立的快照。查询次数上界不变（新增 1 条事务设置语句），超出末页 `total`、标签与按 ID 升序保持。
+- 验证：修复后同一响应 `total=1`、`my_practice_status=solved`、`accepted_count=1`、`submission_count=2`；下一次请求 `total=0`，未筛选行为 `attempted`、`accepted_count=0`。
+
+### 2. 题库列表 401 服从请求有效性
+
+- 复现：旧账号 A 的 `practice_status` 请求在切换到 B 后才返回 `SESSION_EXPIRED`；`parseResponse` 先于页面代次检查触发全局处理器，把 B 清空为匿名。
+- 修复：`apiFetch` 新增 `notifyUnauthorized` 选项（默认 true），`listProblems` 透传；`ProblemsView` 以 `notifyUnauthorized: false` 发起列表请求，并在请求序号与身份校验之后自行处理 401：当前有效请求清空登录态，由身份监听回到公开列表；旧身份、旧请求与卸载前请求的 401 直接丢弃；其他 HTTP 调用保持既有全局 401 处理。
+- 验证：`api/problems.spec.ts` 3 项走真实 `apiFetch`/`listProblems` 并替换 `fetch` 响应；`ProblemsView.spec.ts` 新增 2 项（当前有效 401、旧身份迟到 401），原 5 项保留。
+
+### 实测命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `python -m pytest tests/test_problem_progress.py tests/test_public_problems.py tests/test_stats_rankings.py -q -p no:cacheprovider` | 25 passed |
+| `python -m ruff check app tests/test_problem_progress.py tests/test_public_problems.py` | 通过 |
+| `python -m ruff format --check app tests/test_problem_progress.py tests/test_public_problems.py` | 77 files already formatted |
+| `python -m mypy app` | 75 source files，无问题 |
+| `pnpm vitest run src/views/ProblemsView.spec.ts src/api/problems.spec.ts` | 10 passed |
+| `pnpm test` | 15 files / 88 passed |
+| `pnpm type-check` | 通过 |
+| `pnpm build` | 通过（仅既有 chunk 体积提示） |
 
 未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。

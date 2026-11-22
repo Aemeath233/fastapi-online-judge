@@ -702,3 +702,11 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 本人状态按有效 AC 判定，覆盖零提交、首次待判、同题多 AC、AC 重判结果改变、最终 SE 保留旧结果和比赛排除。公开通过率按有效提交聚合，CE 计分母，管理员与禁用账号过滤。`test_problem_progress.py` 用 `effective_run_id` 夹具验证多 AC、AC→WA 降级、SE 保留旧 AC、比赛排除与待判算已尝试；`a11-stats` 期望 `submission_count=5`、`accepted_count=2`，root、禁用账号与比赛提交均排除，同一提交多代重判只计一次。
 - [x] 登录显示进度，退出或切换账号立即撤下旧状态。迟到列表请求无法回填旧账号。浏览器走通登录、筛选、翻页和匿名题库。`ProblemsView.spec.ts` 5 passed 覆盖提交筛选回第 1 页、翻页/重试沿用已提交筛选、身份切换丢弃迟到响应、退出后清空个人筛选。Playwright 匿名→登录→已通过→第 2 页→退出 18 项断言全通过（截图见交付记录）。
 - [x] 契约、OpenAPI 和前端类型同步，相关回归与构建有实测记录，留可回退提交。`docs/API_CONTRACT.md` §4.1/§4.2 已修订，`docs/openapi.json` 从真实应用重新导出并执行 `pnpm gen:api`；`test_public_problems.py` 4 passed、`test_problem_progress.py` 4 passed、`test_stats_rankings.py` 16 passed；全量前端 Vitest 83 passed，`pnpm type-check` 与 `pnpm build` 通过，ruff check/format 与 mypy 通过。未验项：完整 E2E、全量回归、压测、故障演练与 HTTPS 留到发版候选。
+
+### A11R 题库快照与迟到会话响应补修
+
+独立复核 `3d94f72`，既有后端定向 24 项、前端 Vitest 83 项、类型检查、Ruff check 与 mypy 通过。两处竞态均由定向用例复现，冻结依赖的 Ruff format --check 另发现 `problems.py` 需格式化。见 [补修 Prompt](PROBLEMSET_PROGRESS_PLAN.md#6-a11r-定向补修-prompt)。
+
+- [x] 有效评测并发发布时，过滤、总数、列表行状态与公开计数使用同一读取快照；下一请求可见已提交的新结果。`test_list_response_uses_single_snapshot` 在题目行选取与聚合之间用独立事务把有效 AC 重判为 WA 并提交：基线返回 `total=1` 但行状态 `attempted`（断言失败）；修复后同一响应 `total=1`、`my_practice_status=solved`、`accepted_count=1`，下一次请求返回 `total=0` 且未筛选行状态为 `attempted`、`accepted_count=0`。
+- [x] 旧账号筛选请求迟到的 401 不影响当前登录态；当前有效请求的会话错误仍会回到公开题库。`api/problems.spec.ts` 走实际 `apiFetch`/`listProblems` 替换网络响应：延迟模式下 401 抛给调用方且不触发全局处理器，默认列表与其他 API 仍触发。`ProblemsView.spec.ts` 覆盖旧身份迟到 401 保持新账号与列表、当前有效 401 清空登录态并移除个人筛选重新加载公开列表。
+- [x] 题库、榜单与 HTTP 相关定向回归、格式检查和类型检查通过，保留可回退提交。后端 `test_problem_progress.py` 5 + `test_public_problems.py` 4 + `test_stats_rankings.py` 16 = **25 passed**；前端 Vitest **15 files / 88 passed**；`pnpm type-check`、`pnpm build`、`ruff check`、`ruff format --check`、`mypy app` 通过。整改提交见交付记录；未验项与 A11 相同，留到发版候选。

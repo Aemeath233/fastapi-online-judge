@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, inject } from 'vue'
 
 import ProblemsView from '@/views/ProblemsView.vue'
+import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
 const mocks = vi.hoisted(() => ({
@@ -164,10 +165,12 @@ function mountView(user: typeof userAlice | null = null, pinia = createPinia()) 
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((r) => {
-    resolve = r
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function clickButton(text: string) {
@@ -208,6 +211,8 @@ describe('ProblemsView 练习进度（A11）', () => {
     await flushPromises()
 
     expect(lastParams()).toMatchObject({ tag: '12', practice_status: 'solved', page: 1 })
+    // 401 由页面按请求有效性处理，不提前触发全局会话清理（A11R）
+    expect(mocks.listProblems.mock.calls.at(-1)?.[1]).toEqual({ notifyUnauthorized: false })
   })
 
   it('提交筛选后回到第 1 页；翻页与失败重试沿用已提交筛选', async () => {
@@ -292,5 +297,55 @@ describe('ProblemsView 练习进度（A11）', () => {
     await flushPromises()
     expect(lastParams().practice_status ?? undefined).toBeUndefined()
     expect(wrapper!.findAllComponents(ElSelectStub)).toHaveLength(2)
+  })
+
+  it('当前有效列表请求收到会话失效后清空登录态并回到公开列表', async () => {
+    const { store } = mountView(userAlice)
+    await flushPromises()
+
+    const selects = wrapper!.findAllComponents(ElSelectStub)
+    selects[2].vm.$emit('update:modelValue', 'solved')
+    await flushPromises()
+    await clickButton('搜索')
+    await flushPromises()
+    expect(lastParams().practice_status).toBe('solved')
+
+    mocks.listProblems.mockRejectedValueOnce(
+      new ApiError({ code: 'SESSION_EXPIRED', message: '会话已过期或已撤销' }, 401),
+    )
+    await clickButton('搜索')
+    await flushPromises()
+    await flushPromises()
+
+    expect(store.user).toBeNull()
+    expect(store.sessionStatus).toBe('anonymous')
+    expect(lastParams().practice_status ?? undefined).toBeUndefined()
+    expect(wrapper!.find('.alert').exists()).toBe(false)
+    expect(wrapper!.findAllComponents(ElSelectStub)).toHaveLength(2)
+  })
+
+  it('旧账号迟到的 401 不清空新账号', async () => {
+    const alicePage = deferred<ReturnType<typeof pageOf>>()
+    const bobPage = deferred<ReturnType<typeof pageOf>>()
+    mocks.listProblems
+      .mockReset()
+      .mockReturnValueOnce(alicePage.promise)
+      .mockReturnValueOnce(bobPage.promise)
+
+    const { store } = mountView(userAlice)
+    await flushPromises()
+
+    store.user = userBob
+    await flushPromises()
+    bobPage.resolve(pageOf([item(2, 'Bob 视角题', 'unattempted')]))
+    await flushPromises()
+
+    alicePage.reject(new ApiError({ code: 'SESSION_EXPIRED', message: '会话已过期' }, 401))
+    await flushPromises()
+
+    expect(store.user).toEqual(userBob)
+    expect(store.sessionStatus).toBe('authenticated')
+    expect(wrapper!.text()).toContain('Bob 视角题')
+    expect(wrapper!.find('.alert').exists()).toBe(false)
   })
 })

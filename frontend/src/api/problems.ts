@@ -57,11 +57,19 @@ export interface PublicListParams {
   page_size?: number
 }
 
+export interface ListProblemsOptions {
+  /** false：401 交页面按请求有效性处理，不触发全局会话处理器（A11R） */
+  notifyUnauthorized?: boolean
+}
+
 export function getTags(): Promise<TagListResponse> {
   return apiFetch('/tags')
 }
 
-export function listProblems(params: PublicListParams = {}): Promise<ProblemPage> {
+export function listProblems(
+  params: PublicListParams = {},
+  options: ListProblemsOptions = {},
+): Promise<ProblemPage> {
   return apiFetch('/problems', {
     query: {
       q: params.q || undefined,
@@ -71,6 +79,7 @@ export function listProblems(params: PublicListParams = {}): Promise<ProblemPage
       page: params.page,
       page_size: params.page_size,
     },
+    notifyUnauthorized: options.notifyUnauthorized,
   })
 }
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 
 from app.api.deps import DbSession, get_optional_user
 from app.core.errors import AppError
@@ -96,6 +96,13 @@ async def list_problems(
             raise AppError("SESSION_EXPIRED", "会话已过期或已撤销，请重新登录", 401)
         raise AppError("AUTH_REQUIRED", "请先登录", 401)
 
+    # A11R：同一次列表响应的 total、题目行、本人状态与公开计数必须读取同一快照。
+    # 身份解析所在的请求事务可能已执行查询（并持久化清理失效会话），先结束它，
+    # 再以 REPEATABLE READ 开启列表查询专用事务；快照在第一条列表 SQL 建立。
+    if db.in_transaction():
+        await db.commit()
+    await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+
     stmt = select(Problem).where(_public_filter())
     if q:
         pattern = f"%{_escape_like(q)}%"
@@ -167,8 +174,7 @@ async def list_problems(
             )
         ).all()
         public_counts = {
-            int(pid): (int(accepted), int(submitted))
-            for pid, submitted, accepted in count_rows
+            int(pid): (int(accepted), int(submitted)) for pid, submitted, accepted in count_rows
         }
 
     # 本人练习状态：按 problem_id 汇总当前账号的 practice 提交，读取 effective run。
@@ -204,9 +210,7 @@ async def list_problems(
             tags=[TagDto(id=t.id, name=t.name) for t in tag_map.get(p.id, [])],
             accepted_count=public_counts.get(p.id, (0, 0))[0],
             submission_count=public_counts.get(p.id, (0, 0))[1],
-            my_practice_status=(
-                progress.get(p.id, "unattempted") if user is not None else None
-            ),
+            my_practice_status=(progress.get(p.id, "unattempted") if user is not None else None),
         )
         for p in rows
     ]

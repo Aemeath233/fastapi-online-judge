@@ -61,3 +61,17 @@
 
 把实跑命令、结果和未验项填入 A11 与 IMPLEMENTATION_STATUS.md，交付一个可回退提交。完整 E2E、全量回归、压测、故障演练和 HTTPS 集中到发版候选。
 ```
+
+## 6. A11R 定向补修 Prompt
+
+独立复核 `3d94f72` 时，两条并发用例复现题库响应内部不一致和迟到 401 清空新账号。既有后端定向 24 项、前端 83 项、类型检查、Ruff check 与 mypy 通过。冻结依赖下 Ruff format --check 另指出 `problems.py` 两处换行。
+
+```text
+基于 3d94f72 完成 A11R。先读 AGENTS.md、实施状态和 A11R。保留原有 API 字段、状态枚举、分页、缓存头和公开统计口径。
+
+1. 让同一次 GET /problems 的 total、题目行、本人状态和公开计数读取一致的 PostgreSQL 快照。真实库复现：同一题的有效结果初始为 AC，GET practice_status=solved 选完行后、聚合前，用独立事务发布 WA 并提交。基线返回 total=1，但该行 my_practice_status=attempted。修复可用单条 SQL 或题库列表查询专用的一致只读快照。若使用独立事务，复用已完成的身份解析，在第一条列表 SQL 前设置隔离级别。保留查询次数上界、超出末页 total 正确、标签正常；定向回归断言并发时整份响应遵循同一快照，下一次请求读到新结果。
+
+2. 让题库列表的 401 副作用服从与列表数据相同的请求有效性判断。真实 HTTP 客户端复现：账号 A 发带 practice_status 的请求，切换至 B 后 A 的 SESSION_EXPIRED 才到，parseResponse 早于页面代次检查触发全局处理器，导致 B 被清空。旧身份、旧请求或卸载前请求的 401 不得清空当前身份。保留当前有效请求收到 AUTH_REQUIRED/SESSION_EXPIRED 时回公开列表的行为，其他 HTTP 调用继续使用默认 401 处理。回归走实际 apiFetch / listProblems，替换网络响应，覆盖迟到的旧 401 与当前有效 401。
+
+3. 用项目锁定 Ruff 格式化 problems.py 的两处换行。跑 uv run --frozen ruff check、ruff format --check、mypy app，以及题库/榜单相关 pytest。跑题库与 HTTP 定向 Vitest 和 pnpm type-check。更新 A11R 与实施状态，记录确定性复现与实际结果，交付一个可回退提交。完整发版验证按原计划执行。
+```

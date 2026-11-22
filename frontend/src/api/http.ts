@@ -33,6 +33,11 @@ export interface RequestOptions {
   csrf?: string | null
   signal?: AbortSignal
   headers?: Record<string, string>
+  /**
+   * false：401 不触发全局会话处理器，由调用方按请求有效性决定
+   * （A11R 题库列表；默认 true，其他调用保持既有行为）。
+   */
+  notifyUnauthorized?: boolean
 }
 
 type UnauthorizedHandler = (error: ApiError) => void
@@ -45,7 +50,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 const API_BASE = '/api/v1'
 
 /** 统一解析错误信封（apiFetch / apiUpload 共用）。 */
-async function parseResponse<T>(response: Response): Promise<T> {
+async function parseResponse<T>(response: Response, notifyUnauthorized = true): Promise<T> {
   if (response.status === 204) return undefined as T
 
   const text = await response.text()
@@ -64,7 +69,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
         ? (data as ApiErrorBody)
         : { code: 'INTERNAL_ERROR', message: '请求失败', details: null, request_id: null }
     const error = new ApiError(body, response.status)
-    if (response.status === 401) unauthorizedHandler?.(error)
+    if (response.status === 401 && notifyUnauthorized) unauthorizedHandler?.(error)
     throw error
   }
 
@@ -97,7 +102,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     signal: options.signal,
   })
 
-  return parseResponse<T>(response)
+  return parseResponse<T>(response, options.notifyUnauthorized !== false)
 }
 
 /**

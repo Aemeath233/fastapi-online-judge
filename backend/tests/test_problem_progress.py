@@ -8,6 +8,7 @@ import httpx
 import pytest_asyncio
 from sqlalchemy import select
 
+from app.api import problems as problems_api
 from app.core.db import session_scope
 from app.models import JudgeRun, LanguageProfile, Submission
 from tests.conftest import login, register, write
@@ -98,6 +99,31 @@ async def seed_se_rejudge_keeps_old_ac(submission_id: int) -> None:
         submission.current_run_id = run.id
         # 重判失败保留旧有效 AC
         assert submission.effective_run_id == old.id
+
+
+async def rejudge_ac_to_wa(submission_id: int) -> None:
+    """独立事务发布新一代 WA 并切换有效结果（模拟重判发布）。"""
+    async with session_scope() as db:
+        submission = await db.get(Submission, submission_id)
+        assert submission is not None and submission.effective_run_id is not None
+        old = await db.get(JudgeRun, submission.effective_run_id)
+        assert old is not None and old.verdict == "AC"
+        run = JudgeRun(
+            submission_id=submission.id,
+            generation=2,
+            problem_version_id=submission.problem_version_id,
+            language_profile_id=submission.language_profile_id,
+            state="FINISHED",
+            verdict="WA",
+            attempt_count=1,
+            queued_at=BASE_TIME + timedelta(minutes=10),
+            started_at=BASE_TIME + timedelta(minutes=10),
+            finished_at=BASE_TIME + timedelta(minutes=10),
+        )
+        db.add(run)
+        await db.flush()
+        submission.current_run_id = run.id
+        submission.effective_run_id = run.id
 
 
 @pytest_asyncio.fixture
@@ -401,3 +427,59 @@ async def test_public_acceptance_counts_exclude_ineligible(dataset, client, admi
     assert root_view["accepted_count"] == 2
     assert root_view["submission_count"] == 5
     assert root_view["my_practice_status"] == "solved"
+
+
+async def test_list_response_uses_single_snapshot(users, dataset, monkeypatch):
+    """A11R：行选取后并发发布重判，整份响应仍读取同一快照；下一请求可见新结果。"""
+    alice = users["alice"]
+    uid = await user_id("alice")
+    problem_id = int(dataset["solved_easy"][0])
+    async with session_scope() as db:
+        submission_id = (
+            await db.execute(
+                select(Submission.id)
+                .join(JudgeRun, JudgeRun.id == Submission.effective_run_id)
+                .where(
+                    Submission.user_id == uid,
+                    Submission.problem_id == problem_id,
+                    Submission.context == "practice",
+                    JudgeRun.verdict == "AC",
+                )
+            )
+        ).scalar_one()
+
+    original = problems_api.tags_for_problems
+    released = False
+
+    async def racing_tags(db, problem_ids):
+        # tags 查询位于“行选取”和“通过率/本人状态聚合”之间：
+        # 在此用独立事务把有效 AC 重判为 WA 并提交，制造读取窗口。
+        nonlocal released
+        if not released:
+            released = True
+            await rejudge_ac_to_wa(submission_id)
+        return await original(db, problem_ids)
+
+    monkeypatch.setattr(problems_api, "tags_for_problems", racing_tags)
+
+    params = {"q": "a11-solved-easy", "practice_status": "solved", "page_size": 100}
+    first = await alice.get("/api/v1/problems", params=params)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["my_practice_status"] == "solved"
+    assert item["accepted_count"] == 1
+    assert item["submission_count"] == 2
+
+    # 提交已完成：下一次请求必须读到新结果
+    second = await alice.get("/api/v1/problems", params=params)
+    assert second.json()["total"] == 0
+    assert second.json()["items"] == []
+
+    after = await alice.get("/api/v1/problems", params={"q": "a11-solved-easy", "page_size": 100})
+    row = after.json()["items"][0]
+    assert row["my_practice_status"] == "attempted"
+    assert row["accepted_count"] == 0
+    assert row["submission_count"] == 2

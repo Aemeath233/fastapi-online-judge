@@ -73,19 +73,39 @@ async function loadProblems() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const data = await listProblems({
-      q: applied.q || undefined,
-      difficulty: applied.difficulty,
-      tag: applied.tag,
-      practice_status: applied.practiceStatus,
-      page: filters.page,
-      page_size: filters.pageSize,
-    })
+    const data = await listProblems(
+      {
+        q: applied.q || undefined,
+        difficulty: applied.difficulty,
+        tag: applied.tag,
+        practice_status: applied.practiceStatus,
+        page: filters.page,
+        page_size: filters.pageSize,
+      },
+      // 401 交本页按请求有效性判断，避免旧请求提前清空当前账号
+      { notifyUnauthorized: false },
+    )
     if (seq !== requestSeq || identity !== currentIdentity()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
     if (seq !== requestSeq || identity !== currentIdentity()) return
+    if (
+      error instanceof ApiError &&
+      error.status === 401 &&
+      (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
+    ) {
+      if (isAuthenticated.value) {
+        // 当前有效请求确认会话失效：与全局 401 处理器一致清空登录态，
+        // 身份监听会清除个人筛选并回到公开列表。
+        auth.user = null
+        auth.csrfToken = null
+        auth.sessionStatus = 'anonymous'
+      } else {
+        errorMessage.value = error.message
+      }
+      return
+    }
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
     if (seq === requestSeq && identity === currentIdentity()) loading.value = false
