@@ -19,7 +19,7 @@ export interface CredentialDisplay {
   expires_at: string
 }
 
-type PendingAction = { userId: string; action: 'status' | 'reset' }
+type PendingAction = { userId: string; action: 'status' | 'reset'; opId: number }
 
 class OperationCancelled extends Error {}
 
@@ -94,6 +94,8 @@ export function useAdminUsers() {
   }
 
   const pending = ref<PendingAction | null>(null)
+  // 每次写操作独立标识：旧请求的 finally 不得清除恢复后新请求的 pending。
+  let pendingSeq = 0
 
   function isPending(userId: string, action?: 'status' | 'reset'): boolean {
     const current = pending.value
@@ -133,7 +135,8 @@ export function useAdminUsers() {
       return
     }
     if (pending.value || !isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
-    pending.value = { userId: row.id, action: 'status' }
+    const opId = ++pendingSeq
+    pending.value = { userId: row.id, action: 'status', opId }
     try {
       const result = await store.write((csrf) => {
         // 确认或获取 CSRF 期间离页/会话变化时，不再发出写请求。
@@ -154,7 +157,7 @@ export function useAdminUsers() {
       if (!isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
       ElMessage.error(errorText(error, disabling ? '禁用失败，请重试' : '启用失败，请重试'))
     } finally {
-      pending.value = null
+      if (pending.value?.opId === opId) pending.value = null
     }
   }
 
@@ -177,6 +180,8 @@ export function useAdminUsers() {
   function deactivate(): void {
     active.value = false
     lifecycleSeq += 1
+    // 作废当前列表请求，恢复后旧 GET 不得回填列表、总数、错误或 loading。
+    loadSeq += 1
     pending.value = null
     loading.value = false
     clearCredential()
@@ -211,7 +216,8 @@ export function useAdminUsers() {
     }
     if (pending.value || !isSessionActive(adminId) || lifecycle !== lifecycleSeq) return
     const seq = ++credentialSeq
-    pending.value = { userId: row.id, action: 'reset' }
+    const opId = ++pendingSeq
+    pending.value = { userId: row.id, action: 'reset', opId }
     try {
       const result = await store.write((csrf) => {
         if (
@@ -246,7 +252,7 @@ export function useAdminUsers() {
         ElMessage.error(errorText(error, '发放失败，请重试'))
       }
     } finally {
-      if (isPending(row.id, 'reset')) pending.value = null
+      if (pending.value?.opId === opId) pending.value = null
     }
   }
 

@@ -152,6 +152,51 @@ describe('useAdminUsers 列表查询', () => {
     expect(view.items.value[0].username).toBe('page2-user')
   })
 
+  it('离页恢复后旧 GET 成功结果不更新列表、总数与 loading', async () => {
+    const old = deferred<ReturnType<typeof page>>()
+    mocks.list
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(page([user({ username: 'new-result' })]))
+    const view = useAdminUsers()
+    view.items.value = [user({ username: 'before' })]
+    view.total.value = 1
+
+    const loading = view.load()
+    await flushPromises()
+    view.deactivate()
+    view.reactivate()
+    view.items.value = [user({ username: 'kept' })]
+    view.total.value = 7
+
+    old.resolve(page([user({ username: 'old-result' })], 1))
+    await loading
+    expect(view.items.value[0].username).toBe('kept')
+    expect(view.total.value).toBe(7)
+    expect(view.loading.value).toBe(false)
+
+    view.search()
+    await flushPromises()
+    expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(view.items.value[0].username).toBe('new-result')
+  })
+
+  it('离页恢复后旧 GET 失败结果不覆盖错误与 loading', async () => {
+    const old = deferred<ReturnType<typeof page>>()
+    mocks.list.mockReturnValueOnce(old.promise)
+    const view = useAdminUsers()
+
+    const loading = view.load()
+    await flushPromises()
+    view.deactivate()
+    view.reactivate()
+    view.errorMessage.value = 'kept-error'
+
+    old.reject(new Error('old failure'))
+    await loading
+    expect(view.errorMessage.value).toBe('kept-error')
+    expect(view.loading.value).toBe(false)
+  })
+
   it('搜索与清空回到第一页，并传递去除首尾空白的 q', async () => {
     mocks.list.mockResolvedValue(page([]))
     const view = useAdminUsers()
@@ -270,6 +315,55 @@ describe('useAdminUsers 写操作', () => {
     expect(mocks.disable).toHaveBeenCalledTimes(2)
     expect(view.items.value[0].status).toBe('disabled')
   })
+
+  it.each(['status', 'reset'] as const)(
+    '恢复后旧 %s 请求结束时不清除同一账号的新 pending',
+    async (kind) => {
+      const oldRequest = deferred<unknown>()
+      const newRequest = deferred<unknown>()
+      const oldResult =
+        kind === 'status'
+          ? { user_id: '2', status: 'disabled' }
+          : { token: 'old-token', expires_at: '2026-11-23T00:00:00.000Z' }
+      const newResult =
+        kind === 'status'
+          ? { user_id: '2', status: 'disabled' }
+          : { token: 'new-token', expires_at: '2026-11-23T00:00:00.000Z' }
+      if (kind === 'status') {
+        mocks.disable.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise)
+      } else {
+        mocks.issue.mockReturnValueOnce(oldRequest.promise).mockReturnValueOnce(newRequest.promise)
+      }
+      mocks.list.mockResolvedValue(page([user({ status: 'disabled' })]))
+      const view = useAdminUsers()
+      view.items.value = [user()]
+      const start = () =>
+        kind === 'status' ? view.toggleStatus(view.items.value[0]) : view.issueReset(user())
+
+      const old = start()
+      await flushPromises()
+      view.deactivate()
+      view.reactivate()
+      const fresh = start()
+      await flushPromises()
+      expect(view.pending.value).not.toBeNull()
+
+      oldRequest.resolve(oldResult)
+      await old
+      expect(view.pending.value).not.toBeNull()
+
+      const calls = kind === 'status' ? mocks.disable.mock.calls.length : mocks.issue.mock.calls.length
+      await start()
+      const afterCalls =
+        kind === 'status' ? mocks.disable.mock.calls.length : mocks.issue.mock.calls.length
+      expect(afterCalls).toBe(calls)
+
+      newRequest.resolve(newResult)
+      await fresh
+      await flushPromises()
+      expect(view.pending.value).toBeNull()
+    },
+  )
 
   it('发放成功仅展示一次，会话失效后立即清除', async () => {
     mocks.issue.mockResolvedValue({

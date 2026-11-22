@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。Windows 判题 A8.8 通过独立复核，A10R 全部五项补修完成；发版前集中验证待执行。
+最后更新为 2026-11-22。A10R 分页、导航恢复与在途请求保护全部完成；发版前集中验证待执行。
 
 ## 当前进度
 
@@ -17,9 +17,9 @@
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
-| 账号管理与密码恢复 | ✅ A10 已交付（`8a135d1`），A10R 五项补修完成 | A10、A10R；完整 E2E/压测待发版候选 |
+| 账号管理与密码恢复 | ✅ A10 已交付（`8a135d1`），A10R 分页/导航/在途保护完成 | A10、A10R；完整 E2E/压测待发版候选 |
 
-当前阶段为 **A10R 页码与导航恢复补修完成**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 原三项见 §17，页码与导航见 §18。发版前集中验证仍依据 A8。
+当前阶段为 **A10R 在途请求保护补修完成**。方案见 [账号管理方案](ACCOUNT_MANAGEMENT_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1580,3 +1580,15 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 - 新增用例修复前 **3 failed / 11 passed**，修复后 **14 passed**；全量 `pnpm test` **13 files / 74 passed**，`pnpm type-check` 与 `pnpm build` 通过。
 - 新增真实 Vue Router 内存历史用例覆盖懒加载抛错、失败后搜索/新写操作、成功离页；分页用例覆盖 POST 与第 2 页 GET 的先后竞态及同页旧响应回归。
 - 后端接口未变，A10 的 25 项账号/部署回归与 §17 浏览器证据沿用。完整 E2E、压测、故障演练与 HTTPS 留到发版候选；回退方式为撤销本轮提交。
+
+**独立复核（`fef793a`）**。`pnpm test` 74 passed，`pnpm type-check` 通过。三个临时定向用例复现两个恢复竞态：恢复后旧 GET 的结果仍进入列表；已作废的旧状态写入或凭据发放请求返回时会清除同账号的新操作 pending。复核使用组件与受控 Promise，浏览器和构建沿用既有交付记录。
+
+## A10R 在途请求保护完成（2026-11-22）
+
+| 检查 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 恢复后旧 GET | 旧成功结果把 `kept` 覆盖为 `old-result`；失败可覆盖错误 | `deactivate()` 递增列表序号，恢复后旧成功/失败均不更新列表、总数、错误或 loading；新搜索正常 |
+| 旧写清理新 pending | 旧 status/reset 请求结束把同账号新 pending 清为 `null` | 每次写分配 `opId`，`finally` 仅清理本次；同一时序参数化覆盖两条写路径，第三次触发不再发请求，新写完成才释放 |
+
+- 定向 Vitest 修复前 **3 failed / 15 passed**，修复后 **18 passed**；全量 `pnpm test` **13 files / 78 passed**，`pnpm type-check` 与 `pnpm build` 通过。
+- 成功离页、导航失败后新操作、凭据不回填、分页刷新与已提交筛选用例全部保留。后端接口未变，A10/A10R 既有后端与浏览器证据沿用。完整 E2E、压测、故障演练与 HTTPS 留到发版候选；回退方式为撤销本轮提交。

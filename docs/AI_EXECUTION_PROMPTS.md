@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-A10 账号管理与密码恢复已交付，A10R 全部五项补修完成（页码与导航恢复见 [A10R Prompt](ACCOUNT_MANAGEMENT_PLAN.md#7-a10r-页码与导航恢复-prompt)）。Windows 判题执行边界已通过 A8.8 独立复核。后续按功能批次推进；发版时按 [第 9 节的验证项](#9-p7-联调压测与交付-prompt) 集中执行 A8。
+A10 账号管理与密码恢复及 A10R 全部分页、导航与在途请求保护补修已完成（方案见 [A10R 在途请求保护 Prompt](ACCOUNT_MANAGEMENT_PLAN.md#8-a10r-恢复后的在途请求保护-prompt)）。后续按功能批次推进；发版时按 [第 9 节的验证项](#9-p7-联调压测与交付-prompt) 集中执行 A8。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
