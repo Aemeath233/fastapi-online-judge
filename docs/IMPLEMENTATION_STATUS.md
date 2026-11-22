@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。A12 比赛后台选题与版本绑定已完成定向验收；可准备首个发版候选。
+最后更新为 2026-11-22。A12 及 A12R 切赛与历史绑定补修完成；可按 A8 准备首个发版候选。
 
 ## 当前进度
 
@@ -19,9 +19,9 @@
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
 | 账号管理与密码恢复 | ✅ A10 已交付，A10R 独立复核通过（`aa62e29`） | A10、A10R；完整 E2E/压测待发版候选 |
 | 题库练习进度与通过率 | ✅ A11 已交付，A11R 独立复核通过（`1c4efe3`） | A11、A11R；完整 E2E/压测待发版候选 |
-| 比赛后台选题与版本绑定 | ✅ A12 完成定向验收（2026-11-22） | A12；完整 E2E/压测待发版候选 |
+| 比赛后台选题与版本绑定 | ✅ A12 已交付（`10a5e7c`），A12R 补修完成（2026-11-22） | A12、A12R；完整 E2E/压测待发版候选 |
 
-**A12 已完成定向验收，可准备首个发版候选。** P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前按 A8 集中验证同源 HTTPS、真实判题、完整 E2E、容量与恢复。
+**A12R 已完成定向补修。** A12R 复核后按 A8 集中验证同源 HTTPS、真实判题、完整 E2E、容量与恢复。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1696,5 +1696,42 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 | Playwright headless Chromium（管理题库种子写入隔离测试库） | 12/12 PASS |
 
 浏览器路径：管理员登录 → 新建比赛 → 按 slug 搜索私有已发布题 → 预选 v2 后改选历史 v1 → 添加公开题 → 上移 → 创建草稿 → 重开详情（顺序 B/A、历史 v1 保留）→ 发布。服务端回读 `status=published`、`{B#1 pid=2 vid=3}`、`{A#2 pid=1 vid=1}`。
+
+未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。
+
+**独立复核（`10a5e7c`）**。`test_contests.py` 20 项通过，`pnpm test` 96 项通过，选题定向 8 项、类型检查及锁定版 Ruff、mypy 通过。后端首跑遇隔离库残留测试账号，测试夹具清理后核对空表，重跑通过。三个临时组件用例复现：A 详情晚到时覆盖 B；在 A 保存等待 CSRF 期间切到 B，随后模拟 API 收到 B 的目标 ID 与 A 的表单；重选同一题时 v1 自动切到 v2。构建和浏览器采用交付证据，临时用例已删除，本轮启动的隔离容器已停止。
+
+## A12R 切赛与历史绑定补修完成（2026-11-22）
+
+基线 `10a5e7c`。仅调整比赛详情页的请求有效性与绑定组件的重选行为，未变更 API、数据模型与权限。
+
+### 1. 详情页切赛有效性
+
+- `AdminContestDetailView` 新增页面代次：切换比赛或卸载时递增，清空旧 `contest` 与表单并复位操作 loading。
+- 详情 `GET` 的成功、失败与 `finally` 仅在代次与比赛 ID 仍匹配时更新；详情返回前 `pageReady=false`，保存/发布/取消入口不可用。
+- 用例：A 的 GET 挂起 → 切 B（B 展示前无提交按钮）→ 释放 A，标题与绑定仍为 B。
+
+### 2. 操作目标固定与确认/CSRF 复检
+
+- 保存、发布、取消在发起时捕获 `targetId` 与 `pageSeq`；`store.write` 回调在 CSRF 获取/刷新后、发送前调用 `assertPage`，CSRF 重试仍使用原 ID。
+- 确认弹窗返回后先检查页面仍归本次操作所有；已发送请求的响应与 `finally` 仅更新仍拥有该操作的页面，迟到错误不写入新页。
+- 用例：A 保存等待 CSRF 时切 B，不发出 PATCH 且 B 保持原数据；取消确认挂起时切 B，不调用取消；已发送保存的迟到响应不覆盖 B。
+
+### 3. 重选同题保留历史版本
+
+- `chooseProblem` 比较选中的 `problem_id`：相同则仅刷新标题/编号并保留 `versionId/versionNo`；确实换题才清空版本、预选当前发布版。
+- 组件用例以已绑定 v1、当前发布 v2 重选同题，版本保持 v1 且不重复请求；换题倒序响应与上下移动用例继续通过。
+
+### 实测命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `pnpm vitest run src/views/admin/AdminContestDetailView.spec.ts src/components/ContestProblemBindings.spec.ts` | 10 passed |
+| `pnpm test` | 18 files / 101 passed |
+| `pnpm type-check` | 通过 |
+| `pnpm build` | 通过（仅既有 chunk 体积提示） |
+| Playwright headless Chromium（两场草稿比赛种子写入隔离测试库） | 6/6 PASS |
+
+浏览器路径：比赛甲（绑定历史 v1）→ 重选同一私有题仍为 v1 → 保存后仍 v1 → 切比赛乙显示乙与公开题 → 回切甲仍为 v1。服务端回读 `contest=1 A:1/1/v1`、`contest=2 A:2/3/v1`。
 
 未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。

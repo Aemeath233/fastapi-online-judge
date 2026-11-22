@@ -721,3 +721,11 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 已绑定历史版本不会随新版本发布而变化；选题切换、删行和离开时，迟到响应不回填。已开始或已取消比赛仍按现有权限只读。`test_contest_binding_order_and_historical_version` 在发布新版本后确认比赛仍绑定旧 `version_id`；组件 Vitest 用受控 Promise 验证切题后旧版本响应被丢弃、上移/下移保留各行绑定。开始后编辑 409 `CONTEST_STARTED` 与取消后只读沿用既有 `test_admin_contest_create_publish_and_lock`。
 - [x] 绑定编号全程精确；合法大编号的字符串可读写，旧整数请求兼容，非法范围返回 422。题目在建草稿后被归档则发布失败并保留草稿。`test_contest_binding_ids_accept_strings_and_legacy_ints` 用 `9007199254740993/9007199254740994` 验证字符串精确回读，旧 JSON 整数可用，`0/-1/越界/abc/1e3/0x10/01` 均 422；前端 `toContestProblemWrites` 直接输出字符串。`test_publish_rejects_archived_bound_problem_and_keeps_draft` 归档后发布返回 422 且状态仍为 draft。
 - [x] 契约、OpenAPI、前端类型同步，定向回归、构建和浏览器走查有实测记录，保留可回退提交。`API_CONTRACT.md` §7.4 已补充十进制字符串约定，`docs/openapi.json` 从真实应用导出并执行 `pnpm gen:api`；`test_contests.py` 20 passed，前端 Vitest 17 files / 96 passed，`pnpm type-check`、`pnpm build`、Ruff check/format 与 mypy 通过；浏览器走查 12/12。未验项：完整 E2E、全量回归、压测、故障演练与 HTTPS 留到发版候选。
+
+### A12R 切赛与历史绑定补修
+
+复核 `10a5e7c`。既有比赛回归 20 项、前端 96 项、类型检查与静态门禁通过。三个补充组件用例复现下述时序，见 [补修 Prompt](CONTEST_PROBLEM_PICKER_PLAN.md#6-a12r-切赛与历史绑定补修-prompt)。
+
+- [x] 切换比赛后，旧详情响应无法覆盖当前标题与绑定，旧表单不可提交。`AdminContestDetailView.spec.ts` 用挂起的 A GET 切到 B：B 展示后释放 A，标题与绑定仍为 B；B 详情返回前页面无“保存配置”。`load()` 每次切赛递增页面代次、清空旧 `contest` 与表单，旧成功/失败/finally 均不更新。
+- [x] 保存、发布、取消的目标 ID 在发起时固定，具备确认、CSRF 和响应的有效性保护。切赛或卸载后尚未发出的操作失效。保存/发布/取消在发起时捕获 `targetId + pageSeq`，`store.write` 回调内于 CSRF 获取/刷新后、发送前复检；响应与 finally 仅更新仍拥有该操作的页面。用例覆盖：A 保存等待 CSRF 时切 B 不发 PATCH；取消确认挂起时切 B 不取消；已发送保存的迟到响应不覆盖 B。浏览器甲保存后回切仍显示 v1。
+- [x] 重选同一题保持原绑定的历史版本，切换题目仍按原逻辑选版本。组件用例以已绑定 v1、当前发布 v2 重选同题，`versionId/versionNo` 保持 v1 且不重复请求版本；切换不同题仍清空旧版本并按当前发布预选，既有换题倒序响应与排序用例继续通过。服务端回读比赛甲 `A:1/1/v1`（重选并保存后未变）。

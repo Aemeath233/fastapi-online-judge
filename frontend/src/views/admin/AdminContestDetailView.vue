@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -70,6 +70,41 @@ const editable = computed(() => {
   return contest.value.status !== 'cancelled' && contest.value.phase === 'upcoming'
 })
 
+// 页面代次：切换比赛或卸载后递增，旧详情与旧操作的响应不得回填新页面
+let pageSeq = 0
+const loadedContestId = ref<string | null>(null)
+
+/** 当前比赛详情已加载，且仍是当前路由指向的比赛，才允许提交操作。 */
+const pageReady = computed(
+  () =>
+    loadedContestId.value !== null &&
+    loadedContestId.value === contestId.value &&
+    contest.value?.id === loadedContestId.value,
+)
+
+/** 操作发起后页面已切换/卸载：静默丢弃，不展示错误也不更新状态。 */
+class StalePageError extends Error {}
+
+function ownsPage(id: string, seq: number): boolean {
+  return seq === pageSeq && id === contestId.value
+}
+
+function assertPage(id: string, seq: number): void {
+  if (!ownsPage(id, seq)) throw new StalePageError()
+}
+
+function resetForm(): void {
+  form.title = ''
+  form.description_md = ''
+  form.startAt = ''
+  form.endAt = ''
+  form.registrationOpenAt = ''
+  form.registrationCloseAt = ''
+  form.penaltySeconds = 1200
+  form.allowedLanguages = []
+  form.problems = []
+}
+
 const canPublish = computed(
   () => contest.value?.status === 'draft' && contest.value?.phase !== 'ended',
 )
@@ -123,15 +158,27 @@ function fill(detail: AdminContestDetail): void {
 }
 
 async function load(): Promise<void> {
+  const id = contestId.value
+  const seq = ++pageSeq
   loading.value = true
   errorMessage.value = ''
   actionError.value = ''
+  contest.value = null
+  loadedContestId.value = null
+  saving.value = false
+  publishing.value = false
+  cancelling.value = false
+  resetForm()
   try {
-    fill(await adminGetContest(contestId.value))
+    const detail = await adminGetContest(id)
+    if (!ownsPage(id, seq)) return
+    fill(detail)
+    loadedContestId.value = id
   } catch (error) {
+    if (!ownsPage(id, seq)) return
     errorMessage.value = describeError(error)
   } finally {
-    loading.value = false
+    if (ownsPage(id, seq)) loading.value = false
   }
 }
 
@@ -157,7 +204,9 @@ function validate(): string | null {
 }
 
 async function save(): Promise<void> {
-  if (saving.value) return
+  if (saving.value || !pageReady.value) return
+  const targetId = contestId.value
+  const seq = pageSeq
   actionError.value = ''
   const message = validate()
   if (message) {
@@ -184,35 +233,48 @@ async function save(): Promise<void> {
   }
   saving.value = true
   try {
-    const updated = await store.write((csrf) =>
-      adminUpdateContest(contestId.value, body, csrf),
-    )
+    const updated = await store.write(async (csrf) => {
+      // CSRF 获取/刷新后、真正发送前复核页面仍归本次操作所有
+      assertPage(targetId, seq)
+      return adminUpdateContest(targetId, body, csrf)
+    })
+    if (!ownsPage(targetId, seq)) return
     fill(updated)
     ElMessage.success('比赛配置已保存')
   } catch (error) {
+    if (error instanceof StalePageError || !ownsPage(targetId, seq)) return
     actionError.value = describeError(error)
   } finally {
-    saving.value = false
+    if (ownsPage(targetId, seq)) saving.value = false
   }
 }
 
 async function publish(): Promise<void> {
+  if (publishing.value || !pageReady.value) return
+  const targetId = contestId.value
+  const seq = pageSeq
   actionError.value = ''
   publishing.value = true
   try {
-    const updated = await store.write((csrf) =>
-      adminPublishContest(contestId.value, csrf),
-    )
+    const updated = await store.write(async (csrf) => {
+      assertPage(targetId, seq)
+      return adminPublishContest(targetId, csrf)
+    })
+    if (!ownsPage(targetId, seq)) return
     fill(updated)
     ElMessage.success('比赛已发布')
   } catch (error) {
+    if (error instanceof StalePageError || !ownsPage(targetId, seq)) return
     actionError.value = describeError(error)
   } finally {
-    publishing.value = false
+    if (ownsPage(targetId, seq)) publishing.value = false
   }
 }
 
 async function cancel(): Promise<void> {
+  if (cancelling.value || !pageReady.value) return
+  const targetId = contestId.value
+  const seq = pageSeq
   try {
     await ElMessageBox.confirm(
       '取消后比赛将从公开列表隐藏，题面、提交与榜单全部拒绝写入，确认继续？',
@@ -222,18 +284,23 @@ async function cancel(): Promise<void> {
   } catch {
     return
   }
+  // 确认弹窗挂起期间可能已切换比赛或离页
+  if (!ownsPage(targetId, seq)) return
   actionError.value = ''
   cancelling.value = true
   try {
-    const updated = await store.write((csrf) =>
-      adminCancelContest(contestId.value, csrf),
-    )
+    const updated = await store.write(async (csrf) => {
+      assertPage(targetId, seq)
+      return adminCancelContest(targetId, csrf)
+    })
+    if (!ownsPage(targetId, seq)) return
     fill(updated)
     ElMessage.success('比赛已取消')
   } catch (error) {
+    if (error instanceof StalePageError || !ownsPage(targetId, seq)) return
     actionError.value = describeError(error)
   } finally {
-    cancelling.value = false
+    if (ownsPage(targetId, seq)) cancelling.value = false
   }
 }
 
@@ -244,6 +311,10 @@ watch(
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  pageSeq += 1 // 离页作废旧详情与在途操作
+})
 </script>
 
 <template>

@@ -233,9 +233,21 @@ function chooseProblem(problem: AdminProblemDetail): void {
     pickerVisible.value = false
     return
   }
+  const nextProblemId = String(problem.id)
+  if (nextProblemId === row.problemId) {
+    // 重选同一题：保留既有历史版本，仅刷新展示信息
+    row.title = problem.title
+    row.slug = problem.slug
+    pickerVisible.value = false
+    if (versions[row.key] === undefined && !versionLoading[row.key]) {
+      void ensureVersions(row, { preselect: false })
+    }
+    ElMessage.success(`已保留「${problem.title}」原有版本`)
+    return
+  }
   // 切换题目立即清除上一题版本，并作废旧版本响应
   cancelRow(row.key)
-  row.problemId = String(problem.id)
+  row.problemId = nextProblemId
   row.title = problem.title
   row.slug = problem.slug
   row.versionId = ''

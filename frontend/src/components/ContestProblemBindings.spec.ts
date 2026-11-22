@@ -261,6 +261,34 @@ describe('ContestProblemBindings（A12）', () => {
     wrapper.unmount()
   })
 
+  it('重选同一题保留已绑定的历史版本', async () => {
+    mocks.listProblems.mockResolvedValue(pageOf([problem('101', '题 A', 'a')]))
+    mocks.listVersions.mockResolvedValue({ items: [version('11', 1), version('22', 2, true)] })
+    const rows = [
+      newBindingRow({
+        label: 'A',
+        problemId: '101',
+        versionId: '11',
+        versionNo: 1,
+        title: '题 A',
+        slug: 'a',
+      }),
+    ]
+    const wrapper = mountBindings(rows)
+    await flushPromises()
+    expect(rows[0].versionId).toBe('11')
+    expect(mocks.listVersions).toHaveBeenCalledTimes(1)
+
+    await openPicker(wrapper)
+    await chooseInPicker(wrapper, '题 A')
+
+    expect(rows[0].problemId).toBe('101')
+    expect(rows[0].versionId).toBe('11')
+    expect(rows[0].versionNo).toBe(1)
+    expect(mocks.listVersions).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   it('上移/下移只改顺序并保留每行标号与绑定', async () => {
     mocks.listVersions.mockResolvedValue({ items: [version('11', 1), version('22', 1)] })
     const rows = [
