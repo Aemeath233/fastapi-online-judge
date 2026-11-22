@@ -710,3 +710,14 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 有效评测并发发布时，过滤、总数、列表行状态与公开计数使用同一读取快照；下一请求可见已提交的新结果。`test_list_response_uses_single_snapshot` 在题目行选取与聚合之间用独立事务把有效 AC 重判为 WA 并提交：基线返回 `total=1` 但行状态 `attempted`（断言失败）；修复后同一响应 `total=1`、`my_practice_status=solved`、`accepted_count=1`，下一次请求返回 `total=0` 且未筛选行状态为 `attempted`、`accepted_count=0`。
 - [x] 旧账号筛选请求迟到的 401 不影响当前登录态；当前有效请求的会话错误仍会回到公开题库。`api/problems.spec.ts` 走实际 `apiFetch`/`listProblems` 替换网络响应：延迟模式下 401 抛给调用方且不触发全局处理器，默认列表与其他 API 仍触发。`ProblemsView.spec.ts` 覆盖旧身份迟到 401 保持新账号与列表、当前有效 401 清空登录态并移除个人筛选重新加载公开列表。
 - [x] 题库、榜单与 HTTP 相关定向回归、格式检查和类型检查通过，保留可回退提交。后端 `test_problem_progress.py` 5 + `test_public_problems.py` 4 + `test_stats_rankings.py` 16 = **25 passed**；前端 Vitest **15 files / 88 passed**；`pnpm type-check`、`pnpm build`、`ruff check`、`ruff format --check`、`mypy app` 通过。整改提交见交付记录；未验项与 A11 相同，留到发版候选。
+
+**独立复核通过（`1c4efe3`）**。隔离 PostgreSQL/Redis 上题库与榜单定向 **25 passed**，含并发重判前后快照断言。题库页面与 HTTP 定向 **10 passed**，全量前端 **88 passed**，类型检查、锁定版 Ruff 和 mypy 均通过。生产构建与浏览器证据沿用交付记录。
+
+## A12 比赛后台选题与版本绑定
+
+代码基线 `1c4efe3`，见 [实施方案与 Prompt](CONTEST_PROBLEM_PICKER_PLAN.md)。
+
+- [x] 创建和编辑比赛可搜索、选题、选已发布版本、删题和调整顺序。私有已发布题可选；保存重开顺序与标号一致，单题可建赛。两页复用 `ContestProblemBindings.vue` 与 `contestBindings.ts`；选择器走管理题库（`status=published`，私有题保留），版本按需加载并标出当前发布。Playwright 走查搜索私有题→改选历史版本 v1→加第二题→上移→保存→重开，12/12 通过；服务端回读 `B#1 pid=2 vid=3`、`A#2 pid=1 vid=1`，顺序与标号一致。
+- [x] 已绑定历史版本不会随新版本发布而变化；选题切换、删行和离开时，迟到响应不回填。已开始或已取消比赛仍按现有权限只读。`test_contest_binding_order_and_historical_version` 在发布新版本后确认比赛仍绑定旧 `version_id`；组件 Vitest 用受控 Promise 验证切题后旧版本响应被丢弃、上移/下移保留各行绑定。开始后编辑 409 `CONTEST_STARTED` 与取消后只读沿用既有 `test_admin_contest_create_publish_and_lock`。
+- [x] 绑定编号全程精确；合法大编号的字符串可读写，旧整数请求兼容，非法范围返回 422。题目在建草稿后被归档则发布失败并保留草稿。`test_contest_binding_ids_accept_strings_and_legacy_ints` 用 `9007199254740993/9007199254740994` 验证字符串精确回读，旧 JSON 整数可用，`0/-1/越界/abc/1e3/0x10/01` 均 422；前端 `toContestProblemWrites` 直接输出字符串。`test_publish_rejects_archived_bound_problem_and_keeps_draft` 归档后发布返回 422 且状态仍为 draft。
+- [x] 契约、OpenAPI、前端类型同步，定向回归、构建和浏览器走查有实测记录，保留可回退提交。`API_CONTRACT.md` §7.4 已补充十进制字符串约定，`docs/openapi.json` 从真实应用导出并执行 `pnpm gen:api`；`test_contests.py` 20 passed，前端 Vitest 17 files / 96 passed，`pnpm type-check`、`pnpm build`、Ruff check/format 与 mypy 通过；浏览器走查 12/12。未验项：完整 E2E、全量回归、压测、故障演练与 HTTPS 留到发版候选。

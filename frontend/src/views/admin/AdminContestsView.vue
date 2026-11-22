@@ -17,6 +17,13 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { LANGUAGE_LABELS } from '@/api/problems'
+import ContestProblemBindings from '@/components/ContestProblemBindings.vue'
+import {
+  newBindingRow,
+  toContestProblemWrites,
+  validateBindingRows,
+  type ContestBindingRow,
+} from '@/components/contestBindings'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -34,16 +41,6 @@ const filters = reactive<{
   pageSize: number
 }>({ status: '', page: 1, pageSize: 20 })
 
-interface ProblemRow {
-  problem_id: string
-  version_id: string
-  label: string
-}
-
-function defaultProblemRows(): ProblemRow[] {
-  return ['A', 'B', 'C'].map((label) => ({ problem_id: '', version_id: '', label }))
-}
-
 const dialogVisible = ref(false)
 const submitting = ref(false)
 const formError = ref('')
@@ -56,7 +53,7 @@ const form = reactive<{
   registrationCloseAt: string
   penaltySeconds: number
   allowedLanguages: string[]
-  problems: ProblemRow[]
+  problems: ContestBindingRow[]
 }>({
   title: '',
   description_md: '',
@@ -66,7 +63,7 @@ const form = reactive<{
   registrationCloseAt: '',
   penaltySeconds: 1200,
   allowedLanguages: ['cpp17', 'python3'],
-  problems: defaultProblemRows(),
+  problems: [newBindingRow({ label: 'A' })],
 })
 
 function formatTime(value: string | null | undefined): string {
@@ -112,27 +109,9 @@ function openCreate(): void {
   form.registrationCloseAt = ''
   form.penaltySeconds = 1200
   form.allowedLanguages = ['cpp17', 'python3']
-  form.problems = defaultProblemRows()
+  form.problems = [newBindingRow({ label: 'A' })]
   formError.value = ''
   dialogVisible.value = true
-}
-
-function nextLabel(): string {
-  const used = new Set(form.problems.map((row) => row.label.trim()).filter(Boolean))
-  for (const char of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
-    if (!used.has(char)) return char
-  }
-  return String(form.problems.length + 1)
-}
-
-function addProblemRow(): void {
-  if (form.problems.length >= 30) return
-  form.problems.push({ problem_id: '', version_id: '', label: nextLabel() })
-}
-
-function removeProblemRow(index: number): void {
-  if (form.problems.length <= 1) return
-  form.problems.splice(index, 1)
 }
 
 function validateForm(): string | null {
@@ -156,26 +135,11 @@ function validateForm(): string | null {
     return '罚时须在 0–7200 秒之间'
   }
   if (form.allowedLanguages.length === 0) return '至少选择一种语言'
-  if (form.problems.length === 0) return '至少绑定一道题目'
-  const labels = new Set<string>()
-  for (const row of form.problems) {
-    if (!/^\d+$/.test(row.problem_id.trim()) || Number(row.problem_id) <= 0) {
-      return '题目 ID 必须为正整数'
-    }
-    if (!/^\d+$/.test(row.version_id.trim()) || Number(row.version_id) <= 0) {
-      return '版本 ID 必须为正整数'
-    }
-    const label = row.label.trim()
-    if (!/^[A-Z0-9]{1,8}$/.test(label)) {
-      return '题目标号须为 1–8 位大写字母或数字'
-    }
-    if (labels.has(label)) return `题目标号 ${label} 重复`
-    labels.add(label)
-  }
-  return null
+  return validateBindingRows(form.problems)
 }
 
 async function submitCreate(): Promise<void> {
+  if (submitting.value) return
   formError.value = ''
   const message = validateForm()
   if (message) {
@@ -198,11 +162,7 @@ async function submitCreate(): Promise<void> {
     registration_close_at: fromDateTimeLocal(form.registrationCloseAt),
     penalty_seconds: form.penaltySeconds,
     allowed_languages: [...form.allowedLanguages],
-    problems: form.problems.map((row) => ({
-      problem_id: Number(row.problem_id),
-      version_id: Number(row.version_id),
-      label: row.label.trim(),
-    })),
+    problems: toContestProblemWrites(form.problems),
   }
   submitting.value = true
   try {
@@ -320,7 +280,7 @@ onMounted(load)
       />
     </div>
 
-    <el-dialog v-model="dialogVisible" title="新建比赛" width="760px">
+    <el-dialog v-model="dialogVisible" title="新建比赛" width="860px" destroy-on-close>
       <el-form label-width="120px" @submit.prevent>
         <el-form-item label="标题" required>
           <el-input v-model="form.title" maxlength="120" placeholder="例如：校内 ACM 周赛" />
@@ -358,23 +318,7 @@ onMounted(load)
         </el-form-item>
 
         <el-form-item label="题目绑定" required>
-          <div class="bindings">
-            <div v-for="(row, index) in form.problems" :key="index" class="binding-row">
-              <el-input v-model="row.problem_id" placeholder="题目 ID" class="binding-input" />
-              <el-input v-model="row.version_id" placeholder="版本 ID" class="binding-input" />
-              <el-input v-model="row.label" placeholder="标号" class="binding-label" maxlength="8" />
-              <el-button
-                size="small"
-                type="danger"
-                plain
-                :disabled="form.problems.length <= 1"
-                @click="removeProblemRow(index)"
-              >
-                删除
-              </el-button>
-            </div>
-            <el-button size="small" @click="addProblemRow">添加题目</el-button>
-          </div>
+          <ContestProblemBindings v-model="form.problems" />
         </el-form-item>
       </el-form>
 
@@ -450,24 +394,5 @@ onMounted(load)
   margin: -4px 0 12px;
   font-size: 12px;
   color: #86909c;
-}
-
-.bindings {
-  width: 100%;
-}
-
-.binding-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.binding-input {
-  width: 180px;
-}
-
-.binding-label {
-  width: 100px;
 }
 </style>

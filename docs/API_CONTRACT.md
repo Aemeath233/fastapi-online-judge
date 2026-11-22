@@ -594,6 +594,8 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | `allowed_languages` | string[] | 是 | 默认 `["cpp17","python3"]`，均须为启用语言 |
 | `problems` | `{problem_id, version_id, label}`[] | 创建时否 | label 1–8 位大写字母/数字且唯一；version 属于该题目且已发布、测试集完整 |
 
+**题目绑定编号**：`problems[].problem_id` 与 `problems[].version_id` 按十进制字符串发送（例如 `"9223372036854775807"`），兼容旧客户端的 JSON 整数；允许范围 `1..9223372036854775807`。0、越界、负数或非十进制值返回 422 `VALIDATION_ERROR`。响应继续以字符串序列化，前端不得经 `Number` 转换。
+
 **发布校验**：时间有序、报名窗有序、至少 1 道题、每个版本已发布且测试集非空、比赛与题目语言白名单存在交集、题目未被归档；失败 422 `VALIDATION_ERROR`（`details.errors[]`）。发布成功后 `status=published`，题目版本在比赛中固定；开始后任何配置修改返回 409 `CONTEST_STARTED`。
 
 **AdminContestSummary / AdminContestDetail**：在 `ContestListItem` 基础上增加 `created_at`、`published_at`（可空）与 `problems`（仅 Detail）。

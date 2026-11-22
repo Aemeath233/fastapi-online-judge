@@ -439,6 +439,9 @@ async def publish_contest(
         problem = await db.get(Problem, item.problem_id)
         if version is None or problem is None or version.status != "published":
             raise _field("problems", f"题目标号 {item.label} 的版本不可用")
+        if problem.status == "archived":
+            # 草稿保存后题目可能被归档，发布时按 API_CONTRACT §7.4 拒绝并保留草稿
+            raise _field("problems", f"题目标号 {item.label} 的题目已归档")
         suite = await db.get(TestSuite, version.test_suite_id) if version.test_suite_id else None
         if suite is None or suite.case_count < 1:
             raise _field("problems", f"题目标号 {item.label} 缺少完整测试集")

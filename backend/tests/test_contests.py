@@ -20,13 +20,18 @@ from app.models import (
     ContestRegistration,
     JudgeRun,
     LanguageProfile,
+    Problem,
+    ProblemVersion,
     Submission,
     User,
+)
+from app.models import (
+    TestSuite as ContestTestSuite,
 )
 from app.services import contest_service, contest_standings, submission_service
 from tests.conftest import get_csrf, login, register, write
 from tests.test_admin_accounts import make_admin
-from tests.test_admin_problems import ADMIN_PASSWORD, publish_flow
+from tests.test_admin_problems import ADMIN_PASSWORD, STATEMENT, publish_flow, upload_suite
 
 CPP_SOURCE = "#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a+b<<'\\n';}"
 BASE = datetime.now(UTC).replace(microsecond=0)
@@ -889,3 +894,174 @@ async def test_contest_list_and_detail_fields(admin, app):
     assert item["phase"] == "upcoming"
     assert item["registration"] is None
     assert item["server_time"].endswith("Z")
+
+
+# ---------- A12：管理端选题与版本绑定 ----------
+
+BIG_PROBLEM_ID = 9007199254740993
+BIG_VERSION_ID = 9007199254740994
+BIG_SUITE_ID = 9007199254740995
+
+
+async def _seed_big_problem() -> None:
+    """显式大编号题目/版本/测试集，验证跨 Number.MAX_SAFE_INTEGER 的精确读写。"""
+    async with session_scope() as db:
+        root = (await db.execute(select(User).where(User.username == "root"))).scalar_one()
+        db.add(
+            ContestTestSuite(
+                id=BIG_SUITE_ID,
+                content_hash="b" * 64,
+                storage_key="p12-big-suite",
+                manifest={"cases": []},
+                case_count=1,
+                file_count=1,
+                total_bytes=1,
+                created_by=root.id,
+            )
+        )
+        problem = Problem(
+            id=BIG_PROBLEM_ID,
+            slug="p12-big",
+            title="大编号题目",
+            difficulty="easy",
+            visibility="private",
+            status="published",
+            created_by=root.id,
+        )
+        db.add(problem)
+        await db.flush()
+        version = ProblemVersion(
+            id=BIG_VERSION_ID,
+            problem_id=BIG_PROBLEM_ID,
+            version_no=1,
+            status="published",
+            statement_md="## 大编号",
+            limits={},
+            checker="tokens",
+            allowed_languages=["cpp17"],
+            samples=[],
+            test_suite_id=BIG_SUITE_ID,
+            published_at=BASE,
+        )
+        db.add(version)
+        await db.flush()
+        problem.published_version_id = version.id
+
+
+def _contest_payload(problem_id, version_id, label: str = "A") -> dict:
+    return {
+        "title": f"P12 比赛 {uuid4().hex[:8]}",
+        "start_at": (BASE + timedelta(minutes=28)).isoformat(),
+        "end_at": (BASE + timedelta(minutes=88)).isoformat(),
+        "registration_open_at": (BASE - timedelta(minutes=2)).isoformat(),
+        "penalty_seconds": 1200,
+        "allowed_languages": ["cpp17", "python3"],
+        "problems": [{"problem_id": problem_id, "version_id": version_id, "label": label}],
+    }
+
+
+async def test_publish_rejects_archived_bound_problem_and_keeps_draft(admin):
+    p1 = await publish_flow(admin, slug="p12-archive")
+    contest = await make_contest(admin, [p1], publish=False)
+
+    r = await write(admin, "DELETE", f"/api/v1/admin/problems/{p1[0]}")
+    assert r.status_code == 204
+
+    r = await write(admin, "POST", f"/api/v1/admin/contests/{contest['id']}/publish")
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "VALIDATION_ERROR"
+    assert "已归档" in r.text
+
+    detail = (await admin.get(f"/api/v1/admin/contests/{contest['id']}")).json()
+    assert detail["status"] == "draft"
+
+
+async def test_contest_binding_ids_accept_strings_and_legacy_ints(admin):
+    await _seed_big_problem()
+
+    r = await write(
+        admin,
+        "POST",
+        "/api/v1/admin/contests",
+        json=_contest_payload(str(BIG_PROBLEM_ID), str(BIG_VERSION_ID)),
+    )
+    assert r.status_code == 201, r.text
+    item = r.json()["problems"][0]
+    assert item["problem_id"] == str(BIG_PROBLEM_ID)
+    assert item["version_id"] == str(BIG_VERSION_ID)
+    assert item["version_no"] == 1
+
+    # 旧客户端的 JSON 整数仍可用
+    r = await write(
+        admin,
+        "POST",
+        "/api/v1/admin/contests",
+        json=_contest_payload(BIG_PROBLEM_ID, BIG_VERSION_ID),
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["problems"][0]["problem_id"] == str(BIG_PROBLEM_ID)
+
+    for bad in ("0", "-1", "9223372036854775808", "abc", "1e3", "0x10", "01", 0):
+        r = await write(
+            admin,
+            "POST",
+            "/api/v1/admin/contests",
+            json=_contest_payload(bad, str(BIG_VERSION_ID)),
+        )
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["code"] == "VALIDATION_ERROR", bad
+
+    r = await write(
+        admin,
+        "POST",
+        "/api/v1/admin/contests",
+        json=_contest_payload(str(BIG_PROBLEM_ID), "not-a-number"),
+    )
+    assert r.status_code == 422 and r.json()["code"] == "VALIDATION_ERROR"
+
+
+async def test_contest_binding_order_and_historical_version(admin):
+    p1 = await publish_flow(admin, slug="p12-order-a")
+    p2 = await publish_flow(admin, slug="p12-order-b")
+    contest = await make_contest(admin, [p1, p2], publish=False)
+    r = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/contests/{contest['id']}",
+        json={
+            "problems": [
+                {"problem_id": p2[0], "version_id": p2[1], "label": "Z"},
+                {"problem_id": p1[0], "version_id": p1[1], "label": "Y"},
+            ]
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert [(p["label"], p["ordinal"]) for p in r.json()["problems"]] == [("Z", 1), ("Y", 2)]
+
+    r = await write(admin, "POST", f"/api/v1/admin/contests/{contest['id']}/publish")
+    assert r.status_code == 200, r.text
+
+    # 题库发布新版本不推进已绑定比赛
+    created = await write(
+        admin,
+        "POST",
+        f"/api/v1/admin/problems/{p1[0]}/versions",
+        json={"change_note": "v2"},
+    )
+    assert created.status_code == 201, created.text
+    new_version = created.json()["id"]
+    suite = await upload_suite(admin, p1[0])
+    r = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/versions/{new_version}",
+        json={"statement_md": STATEMENT, "test_suite_id": int(suite["test_suite_id"])},
+    )
+    assert r.status_code == 200, r.text
+    r = await write(admin, "POST", f"/api/v1/admin/versions/{new_version}/publish")
+    assert r.status_code == 200, r.text
+
+    detail = (await admin.get(f"/api/v1/admin/contests/{contest['id']}")).json()
+    assert [p["label"] for p in detail["problems"]] == ["Z", "Y"]
+    assert detail["problems"][0]["version_id"] == p2[1]
+    assert detail["problems"][1]["version_id"] == p1[1]

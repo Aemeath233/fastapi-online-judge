@@ -1497,10 +1497,16 @@ export interface components {
         };
         /** ContestProblemWrite */
         ContestProblemWrite: {
-            /** Problem Id */
-            problem_id: number;
-            /** Version Id */
-            version_id: number;
+            /**
+             * Problem Id
+             * @description 十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807
+             */
+            problem_id: string;
+            /**
+             * Version Id
+             * @description 十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807
+             */
+            version_id: string;
             /** Label */
             label: string;
         };

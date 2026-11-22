@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-A11 题库练习进度与通过率已交付，A11R 快照与迟到会话响应补修完成。发版时按 [第 9 节的验证项](#9-p7-联调压测与交付-prompt) 集中执行 A8。
+A11R 在 `1c4efe3` 独立复核通过。下一批执行 [A12 比赛后台选题与版本绑定 Prompt](CONTEST_PROBLEM_PICKER_PLAN.md#5-完整执行-prompt)。发版时按 [第 9 节的验证项](#9-p7-联调压测与交付-prompt) 集中执行 A8。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 

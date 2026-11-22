@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。A11 题库练习进度与通过率已交付，A11R 快照与迟到会话响应补修完成。发版前集中验证待执行。
+最后更新为 2026-11-22。A12 比赛后台选题与版本绑定已完成定向验收；可准备首个发版候选。
 
 ## 当前进度
 
@@ -18,9 +18,10 @@
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
 | 账号管理与密码恢复 | ✅ A10 已交付，A10R 独立复核通过（`aa62e29`） | A10、A10R；完整 E2E/压测待发版候选 |
-| 题库练习进度与通过率 | ✅ A11 已交付（`3d94f72`），A11R 补修完成（2026-11-22） | A11、A11R；完整 E2E/压测待发版候选 |
+| 题库练习进度与通过率 | ✅ A11 已交付，A11R 独立复核通过（`1c4efe3`） | A11、A11R；完整 E2E/压测待发版候选 |
+| 比赛后台选题与版本绑定 | ✅ A12 完成定向验收（2026-11-22） | A12；完整 E2E/压测待发版候选 |
 
-**A11R 已完成定向补修。** P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前集中验证仍依据 A8。
+**A12 已完成定向验收，可准备首个发版候选。** P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13–§15，A10 见 §16，A10R 见 §17–§19。发版前按 A8 集中验证同源 HTTPS、真实判题、完整 E2E、容量与恢复。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1660,5 +1661,40 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 | `pnpm test` | 15 files / 88 passed |
 | `pnpm type-check` | 通过 |
 | `pnpm build` | 通过（仅既有 chunk 体积提示） |
+
+未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。
+
+**独立复核（`1c4efe3`）**。`uv run --frozen python -m pytest -q -x tests/test_problem_progress.py tests/test_public_problems.py tests/test_stats_rankings.py` **25 passed，23.73 s**。`pnpm test src/views/ProblemsView.spec.ts src/api/problems.spec.ts` **10 passed**，`pnpm test` **88 passed**，`pnpm type-check`、锁定版 Ruff check、Ruff format --check 与 mypy 通过。生产构建和浏览器采用交付时的证据。
+
+## A12 比赛后台选题与版本绑定完成（2026-11-22）
+
+基线 `1c4efe3`。创建与编辑比赛复用同一题目绑定编辑器；绑定 ID 改为十进制字符串输入并兼容旧 JSON 整数。未改变公开比赛读取、权限、审计与已开始锁定规则。
+
+### 后端
+
+- `app/schemas/contest.py` 新增 `BindingId`：十进制字符串（兼容 JSON 整数），范围 `1..9223372036854775807`，0、负数、越界、前导零、十六进制/科学计数与非数字返回 422 `VALIDATION_ERROR`；OpenAPI 输入类型为 string，响应继续字符串序列化。
+- `app/services/contest_service.py` 的 `publish_contest` 补充题目归档校验：草稿保存后题目被归档时返回 422，草稿状态保持 `draft`。
+- `API_CONTRACT.md` §7.4 增加绑定编号约定；`docs/openapi.json` 从真实应用重新导出，`pnpm gen:api` 同步前端类型。
+
+### 前端
+
+- `components/contestBindings.ts`：稳定行键、标号生成、1–30 行与标号校验、直接以字符串构造 `ContestProblemWrite`。
+- `components/ContestProblemBindings.vue`：管理题库分页搜索（保留私有已发布题）、按需加载版本并预选当前发布版、切换题目立即清空版本、旧请求按行键/题目/序号丢弃、上移下移保留绑定。
+- `AdminContestsView.vue` 与 `AdminContestDetailView.vue` 复用该组件；创建弹窗关闭即卸载，详情按比赛 ID 重建；保存继续走 `authStore.write`，防连点并保留服务端错误与编辑内容。
+
+### 实测命令与结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `python -m pytest tests/test_contests.py -q -p no:cacheprovider` | 20 passed |
+| `python -m ruff check app tests/test_contests.py` / `ruff format --check` | 通过 |
+| `python -m mypy app` | 75 source files，无问题 |
+| `pnpm vitest run src/components/contestBindings.spec.ts src/components/ContestProblemBindings.spec.ts` | 8 passed |
+| `pnpm test` | 17 files / 96 passed |
+| `pnpm type-check` | 通过 |
+| `pnpm build` | 通过（仅既有 chunk 体积提示） |
+| Playwright headless Chromium（管理题库种子写入隔离测试库） | 12/12 PASS |
+
+浏览器路径：管理员登录 → 新建比赛 → 按 slug 搜索私有已发布题 → 预选 v2 后改选历史 v1 → 添加公开题 → 上移 → 创建草稿 → 重开详情（顺序 B/A、历史 v1 保留）→ 发布。服务端回读 `status=published`、`{B#1 pid=2 vid=3}`、`{A#2 pid=1 vid=1}`。
 
 未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。

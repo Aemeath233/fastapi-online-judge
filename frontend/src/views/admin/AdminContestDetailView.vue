@@ -20,6 +20,13 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { LANGUAGE_LABELS } from '@/api/problems'
+import ContestProblemBindings from '@/components/ContestProblemBindings.vue'
+import {
+  newBindingRow,
+  toContestProblemWrites,
+  validateBindingRows,
+  type ContestBindingRow,
+} from '@/components/contestBindings'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -36,12 +43,6 @@ const saving = ref(false)
 const publishing = ref(false)
 const cancelling = ref(false)
 
-interface ProblemRow {
-  problem_id: string
-  version_id: string
-  label: string
-}
-
 const form = reactive<{
   title: string
   description_md: string
@@ -51,7 +52,7 @@ const form = reactive<{
   registrationCloseAt: string
   penaltySeconds: number
   allowedLanguages: string[]
-  problems: ProblemRow[]
+  problems: ContestBindingRow[]
 }>({
   title: '',
   description_md: '',
@@ -109,11 +110,16 @@ function fill(detail: AdminContestDetail): void {
   form.registrationCloseAt = toDateTimeLocal(detail.registration_close_at)
   form.penaltySeconds = detail.penalty_seconds
   form.allowedLanguages = [...detail.allowed_languages]
-  form.problems = detail.problems.map((item) => ({
-    problem_id: String(item.problem_id),
-    version_id: String(item.version_id),
-    label: item.label,
-  }))
+  form.problems = detail.problems.map((item) =>
+    newBindingRow({
+      problemId: String(item.problem_id),
+      versionId: String(item.version_id),
+      label: item.label,
+      title: item.problem_title,
+      slug: item.problem_slug,
+      versionNo: item.version_no,
+    }),
+  )
 }
 
 async function load(): Promise<void> {
@@ -127,24 +133,6 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
-}
-
-function nextLabel(): string {
-  const used = new Set(form.problems.map((row) => row.label.trim()).filter(Boolean))
-  for (const char of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
-    if (!used.has(char)) return char
-  }
-  return String(form.problems.length + 1)
-}
-
-function addProblemRow(): void {
-  if (form.problems.length >= 30) return
-  form.problems.push({ problem_id: '', version_id: '', label: nextLabel() })
-}
-
-function removeProblemRow(index: number): void {
-  if (form.problems.length <= 1) return
-  form.problems.splice(index, 1)
 }
 
 function validate(): string | null {
@@ -165,24 +153,11 @@ function validate(): string | null {
     return '罚时须在 0–7200 秒之间'
   }
   if (form.allowedLanguages.length === 0) return '至少选择一种语言'
-  if (form.problems.length === 0) return '至少绑定一道题目'
-  const labels = new Set<string>()
-  for (const row of form.problems) {
-    if (!/^\d+$/.test(row.problem_id.trim()) || Number(row.problem_id) <= 0) {
-      return '题目 ID 必须为正整数'
-    }
-    if (!/^\d+$/.test(row.version_id.trim()) || Number(row.version_id) <= 0) {
-      return '版本 ID 必须为正整数'
-    }
-    const label = row.label.trim()
-    if (!/^[A-Z0-9]{1,8}$/.test(label)) return '题目标号须为 1–8 位大写字母或数字'
-    if (labels.has(label)) return `题目标号 ${label} 重复`
-    labels.add(label)
-  }
-  return null
+  return validateBindingRows(form.problems)
 }
 
 async function save(): Promise<void> {
+  if (saving.value) return
   actionError.value = ''
   const message = validate()
   if (message) {
@@ -205,11 +180,7 @@ async function save(): Promise<void> {
     registration_close_at: fromDateTimeLocal(form.registrationCloseAt),
     penalty_seconds: form.penaltySeconds,
     allowed_languages: [...form.allowedLanguages],
-    problems: form.problems.map((row) => ({
-      problem_id: Number(row.problem_id),
-      version_id: Number(row.version_id),
-      label: row.label.trim(),
-    })),
+    problems: toContestProblemWrites(form.problems),
   }
   saving.value = true
   try {
@@ -426,23 +397,11 @@ watch(
 
       <el-card v-if="editable" class="block" shadow="never">
         <template #header><strong>编辑题目绑定</strong></template>
-        <div class="bindings">
-          <div v-for="(row, index) in form.problems" :key="index" class="binding-row">
-            <el-input v-model="row.problem_id" placeholder="题目 ID" class="binding-input" />
-            <el-input v-model="row.version_id" placeholder="版本 ID" class="binding-input" />
-            <el-input v-model="row.label" placeholder="标号" class="binding-label" maxlength="8" />
-            <el-button
-              size="small"
-              type="danger"
-              plain
-              :disabled="form.problems.length <= 1"
-              @click="removeProblemRow(index)"
-            >
-              删除
-            </el-button>
-          </div>
-          <el-button size="small" @click="addProblemRow">添加题目</el-button>
-        </div>
+        <ContestProblemBindings
+          :key="contestId"
+          v-model="form.problems"
+          :disabled="!editable || saving"
+        />
         <p class="hint">修改后点击上方“保存配置”生效；发布后版本在比赛中固定。</p>
       </el-card>
     </template>
@@ -519,24 +478,5 @@ watch(
   margin: -4px 0 12px;
   font-size: 12px;
   color: #86909c;
-}
-
-.bindings {
-  width: 100%;
-}
-
-.binding-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.binding-input {
-  width: 180px;
-}
-
-.binding-label {
-  width: 100px;
 }
 </style>
