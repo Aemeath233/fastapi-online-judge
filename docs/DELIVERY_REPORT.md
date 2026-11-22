@@ -5,7 +5,46 @@
 - 报告范围：A8.1 最终闭环、A8.2 压测方法、A8.3 交付模板
 - 结论：**本地同源闭环、权限边界、备份恢复与队列恢复已实测通过；真实 go-judge 沙箱与 Nginx 容器运行环境本轮不可用，属于上线阻断待验项。**
 
-> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13；Windows 判题兼容补修（2026-11-22，代码基线 `6f63166`）见 §14**；各环境与批次结果分别保留。
+> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13；Windows 判题兼容补修（2026-11-22，代码基线 `6f63166`）见 §14；Windows 执行边界补修（2026-11-22，代码基线 `0d1853c`）见 §15**；各环境与批次结果分别保留。
+
+## 15. Windows 执行边界补修（2026-11-22）
+
+代码基线 `0d1853c`。本批修复两项 Windows 运行阶段边界：含空格解释器路径的命令引用，以及无用途的 stderr 下载中断 stdout 判定。
+
+### 15.1 解释器路径含空格
+
+Windows 运行前缀原为 `cmd.exe /d /s /c`。`/S` 会剥掉命令首尾引号；解释器路径含空格时，go-judge 为参数添加的引号正好被剥掉，shell 将 `C:\Temp\oj judge space\...` 拆成 `C:\Temp\oj` 等片段。真机探针结果：
+
+| 前缀 | go-judge 结果 | stderr |
+| --- | --- | --- |
+| `cmd /d /s /c` | Nonzero Exit Status（1） | `'C:\Temp\oj' is not recognized...` |
+| `cmd /d /c` | Accepted（0） | 空；stdout 为完整的 `sys.executable` 路径 |
+
+修复为 `cmd /d /c`，继续保留独立 argv（解释器、脚本、`>`、`2>`、输出文件名），由 go-judge 负责参数引用与原始字节缓存。真实 Windows Worker 使用 `C:\Temp\oj judge space\vpy\Scripts\python.exe`：
+
+```powershell
+$env:OJ_JUDGE_PLATFORM="windows"
+$env:OJ_WINDOWS_JUDGE="1"
+$env:OJ_WINDOWS_PYTHON="C:\Temp\oj judge space\vpy\Scripts\python.exe"
+$env:JUDGE_URL="http://127.0.0.1:5055"
+$env:JUDGE_AUTH_TOKEN="win-judge-token"
+pytest tests/test_judge_windows.py -q -s
+```
+
+`space-python` 用例让程序输出 `sys.executable`，答案文件写入同一含空格路径，只有实际使用该解释器才能 AC：**FINISHED/AC，attempt 1，31 ms，20,951,040 B**。同批 Windows 测试 **3 passed，20.34 s**，Python/C++、CE/TLE、非 UTF-8 exact、空输出、OLE 与缓存清理均通过。
+
+### 15.2 stderr 只清理不下载
+
+Windows 运行结果中 stderr 不参与判定，原实现仍调用 `download_file(err_id)` 以触发清理；下载异常会中断已成功的 stdout 比较。修复后只下载 stdout，stderr 缓存 ID 由 `finally` 删除。
+
+新增 `test_windows_downloads_only_stdout_and_deletes_stderr_cache`：替身返回 `Accepted`、正确 stdout 与 stderr 缓存 ID；下载 stderr 即抛 `JudgeProtocolError`。断言结果仍为 **AC**，下载列表仅 `out-1`，删除集合为 `err-1`、`input-1`、`out-1`。编译诊断仍沿用原 `files` 路径，不受影响。
+
+### 15.3 回归与限制
+
+- `tests_unit` **49 passed**；判题/Worker 定向 **37 passed、1 skipped**；真实 Linux AC 冒烟 **1 passed，2.06 s**；Ruff、`ruff format --check`、mypy 通过。
+- 启动方式不变：`OJ_WINDOWS_PYTHON` 可包含空格，无需 8.3 短路径；其余环境变量、go-judge 启动命令与判题流程沿用 §13/§14。
+- Windows 仍无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强度弱于 Linux；完整 E2E、压测与故障演练留到发版候选提交。
+- 回退：撤销本批次提交即可；无数据库迁移、无部署拓扑变更。
 
 ## 14. Windows 判题兼容补修（2026-11-22）
 

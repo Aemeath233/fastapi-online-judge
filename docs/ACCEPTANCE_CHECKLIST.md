@@ -646,6 +646,14 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 真实 Windows 节点使用原始字节比较。运行阶段由 `cmd /d /s /c` 重定向到任务临时文件，`copyOutCached` + `/file/{id}` 下载原始 bytes；exact 用例：`ff` vs `ff` **AC**、`fe` vs `ff` **WA**、1024 字节 `ff` 恰好等于上限 **AC**、1025 字节 **OLE**、空输出对空答案 **AC**。真实 Worker 测试 **2 passed，15.22 s**，结束后 go-judge `list_files()` 为空。详见 §14.3。
 - [x] 相关回归和静态检查有实测记录，README、配置样例、交付报告及实施状态同步，有可回退提交。`tests_unit` **48 passed**；判题/Worker 定向 **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过。
 
+### A8.8 Windows 执行边界补修
+
+代码基线为 `0d1853c`，见 [补修方案与执行 Prompt](WINDOWS_JUDGE_FOLLOWUP.md)。
+
+- [x] `OJ_WINDOWS_PYTHON` 指向含空格的路径，真实 Windows Worker 使用该解释器经 go-judge v1.14.0 完成提交，最终 `FINISHED/AC`。原因是 `cmd /S` 会剥掉命令首尾引号；Windows 运行前缀改为 `cmd /d /c`。真实路径 `C:\Temp\oj judge space\vpy\Scripts\python.exe` 经 Worker 得到 **AC**（31 ms，attempt 1）；`test_judge_windows.py` 全量 **3 passed，20.34 s**，Python/C++、原始字节、空输出、OLE 与缓存清理均通过。详见交付报告 §15.1。
+- [x] Windows 运行时只下载 stdout。测试替身验证正确 stdout 仍获 AC，stderr 下载未调用，输入、stdout 与 stderr 缓存均尝试删除。新增 `test_windows_downloads_only_stdout_and_deletes_stderr_cache`，断言下载列表仅 `out-1`，删除集合为 `err-1`、`input-1`、`out-1`。详见 §15.2。
+- [x] 相关回归与静态检查有实测记录，Linux 共用路径冒烟通过，文档同步并有可回退提交。`tests_unit` **49 passed**；判题/Worker 定向 **37 passed、1 skipped**；真实 Linux AC 冒烟 **1 passed，2.06 s**；Ruff、`ruff format --check`、mypy 通过。
+
 ## A9 高优先级回归集合
 
 每次改动认证、版本、判题状态或比赛计分时，优先回归以下行为。

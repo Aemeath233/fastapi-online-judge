@@ -69,7 +69,7 @@ wsl -d Ubuntu -- bash -lc 'cd /mnt/d/Code/Python/fastapi-oj/deploy && docker com
 C:\Temp\oj_win_judge\go-judge.exe -http-addr 127.0.0.1:5055 -auth-token win-judge-token -parallelism 2
 ```
 
-2. 安装 MinGW-w64（需要 `g++.exe`，本次验收为 15.2.0）。不在 `PATH` 时用 `OJ_WINDOWS_GPP` 指向完整路径；Python 默认使用 Worker 自身解释器，也可用 `OJ_WINDOWS_PYTHON` 覆盖。
+2. 安装 MinGW-w64（需要 `g++.exe`，本次验收为 15.2.0）。不在 `PATH` 时用 `OJ_WINDOWS_GPP` 指向完整路径；Python 默认使用 Worker 自身解释器，也可用 `OJ_WINDOWS_PYTHON` 覆盖。解释器路径可以包含空格（已用 `C:\Temp\oj judge space\...` 实测），无需 8.3 短路径。
 3. 在 `backend/.env` 或进程环境中设置：
 
 ```dotenv
@@ -80,7 +80,7 @@ OJ_JUDGE_PLATFORM=windows
 
 4. 正常启动 API、Dispatcher 与 Worker。Worker 必须在 Windows 进程内运行；平台配置会为子进程重建 `PATH`（g++ 所在目录、`System32`、`Windows`）并设置 `SystemRoot` 与 Python UTF-8 变量。
 
-Windows 模式使用原生进程、相对文件名与 `main.exe`。运行阶段通过 `cmd.exe /d /s /c` 把 stdout/stderr 重定向到任务临时文件，再用 `copyOutCached` + `/file/{id}` 取回原始字节，避免 `files` 的 JSON 字符串破坏非 UTF-8 输出；`copyOutMax` 与下载后的字节长度共同映射 OLE，空输出按合法零字节处理。由于没有 cgroup/ulimit，CPU、内存和进程数依赖 go-judge 的 Windows 原生限制，隔离强度弱于 Linux 容器，只建议用于开发与本机验收。Windows 内置 C++17/Python 命令；其他语言回退数据库 `language_profiles` 配置。
+Windows 模式使用原生进程、相对文件名与 `main.exe`。运行阶段通过 `cmd.exe /d /c` 把 stdout/stderr 重定向到任务临时文件，再用 `copyOutCached` + `/file/{id}` 取回原始字节，避免 `files` 的 JSON 字符串破坏非 UTF-8 输出；不使用 `/S`，避免含空格的解释器路径引号被剥掉。`copyOutMax` 与下载后的字节长度共同映射 OLE，空输出按合法零字节处理。由于没有 cgroup/ulimit，CPU、内存和进程数依赖 go-judge 的 Windows 原生限制，隔离强度弱于 Linux 容器，只建议用于开发与本机验收。Windows 内置 C++17/Python 命令；其他语言回退数据库 `language_profiles` 配置。
 
 ### 同源预览生产构建
 

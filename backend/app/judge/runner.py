@@ -495,8 +495,7 @@ async def _run_case_windows(
             actual = b""
         else:
             actual = await client.download_file(out_id)
-        if err_id is not None:
-            await client.download_file(err_id)  # 仅用于触发缓存清理，stderr 不落库
+        # stderr 不参与判定，不下载；finally 仍按缓存 ID 清理。
         if result.status == "Output Limit Exceeded" or len(actual) > output_bytes:
             return (
                 "OLE",

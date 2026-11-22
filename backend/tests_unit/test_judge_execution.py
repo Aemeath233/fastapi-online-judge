@@ -9,7 +9,7 @@ import pytest
 
 from app.core.config import Settings
 from app.judge import runner
-from app.judge.client import JudgeResult
+from app.judge.client import JudgeProtocolError, JudgeResult
 from app.judge.execution import build_execution_profile, detect_platform
 
 WINDOWS_GPP = r"C:\Tools\mingw64\bin\g++.exe"
@@ -183,3 +183,64 @@ async def test_linux_worker_requests_use_each_bound_profile(
         assert run_request["copyIn"] == {run_path: {"fileId": "artifact-1"}}
         assert run_request["args"][3:] == [run_path, f"--variant={index}"]
         assert run_request["copyOutCached"] == ["/w/.out", "/w/.err"]
+
+
+class _WindowsStderrClient:
+    def __init__(self) -> None:
+        self.downloaded: list[str] = []
+        self.deleted: list[str] = []
+        self.requests: list[dict[str, Any]] = []
+
+    async def run(self, request: dict[str, Any]) -> JudgeResult:
+        self.requests.append(request)
+        return JudgeResult(
+            status="Accepted",
+            exit_status=0,
+            file_ids={"__oj_stdout.bin": "out-1", "__oj_stderr.bin": "err-1"},
+        )
+
+    async def upload_file(self, name: str, content: bytes) -> str:
+        return "input-1"
+
+    async def download_file(self, file_id: str) -> bytes:
+        if file_id == "err-1":
+            raise JudgeProtocolError("stderr 不应被下载")
+        self.downloaded.append(file_id)
+        return b"ok\n"
+
+    async def delete_file(self, file_id: str) -> None:
+        self.deleted.append(file_id)
+
+
+async def test_windows_downloads_only_stdout_and_deletes_stderr_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        runner,
+        "execution_profile",
+        build_execution_profile("windows", Settings(_env_file=None)),
+    )
+    monkeypatch.setattr(runner, "_read_case_file", lambda storage_key, rel_path: b"ok\n")
+    client = _WindowsStderrClient()
+    ctx = SimpleNamespace(
+        profile=_profile(
+            "custom",
+            source_filename="main.py",
+            run_argv=[WINDOWS_PYTHON, "main.py"],
+        ),
+        submission=SimpleNamespace(source_code="print('ok')"),
+        version=SimpleNamespace(checker="tokens"),
+        limits={"cpu_ms": 1000, "wall_ms": 2000, "memory_bytes": 65536, "output_bytes": 1024},
+        storage_key="suite",
+    )
+    case = SimpleNamespace(id=1, input_key="001.in", answer_key="001.out", ordinal=1)
+
+    verdict, *_ = await runner._run_case(client, ctx, None, "print('ok')", case)
+
+    assert verdict == "AC"
+    assert client.downloaded == ["out-1"]
+    assert sorted(client.deleted) == ["err-1", "input-1", "out-1"]
+    run_request = client.requests[0]["cmd"][0]
+    assert "/s" not in run_request["args"]
+    assert run_request["args"][3:5] == [WINDOWS_PYTHON, "main.py"]
+    assert run_request["copyOutCached"] == ["__oj_stdout.bin", "__oj_stderr.bin"]

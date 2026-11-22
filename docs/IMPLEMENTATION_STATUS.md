@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。P7-R 部署收尾通过定向独立验收；Windows 判题兼容补修完成 A8.7 定向验证，发版前集中验证待执行。
+最后更新为 2026-11-22。P7-R 部署收尾通过定向独立验收，Windows 判题兼容补修完成 A8.7、A8.8 定向验证；发版前集中验证待执行。
 
 ## 当前进度
 
@@ -16,9 +16,9 @@
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
-| Windows 原生判题适配 | ✅ A8.6 代表性用例与 A8.7 兼容补修均通过定向验证 | A8.6、A8.7；完整 E2E/压测待发版候选 |
+| Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过 | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
 
-当前阶段为 **Windows 判题兼容补修已完成 A8.7 定向验证**。代码基线 `6f63166`，补修见 [兼容补修方案](WINDOWS_JUDGE_REMEDIATION_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题原交付见 §13，兼容补修见 §14。发版前集中验证仍依据 A8。
+当前阶段为 **Windows 判题执行边界补修已完成 A8.8 定向验证**。代码基线 `0d1853c`，补修见 [执行边界方案](WINDOWS_JUDGE_FOLLOWUP.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题原交付见 §13，A8.7 见 §14，A8.8 见 §15。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1519,3 +1519,18 @@ README 补充显式 `DATABASE_URL` 场景的恢复库切换与回退说明。后
 | 回归 | `tests_unit` **48 passed**；判题/Worker 定向 **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过 |
 
 Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强度弱于 Linux；本批未覆盖完整 E2E、压测、故障演练及 Windows MLE/RE Worker 集成。回退方式为撤销本轮提交，无数据库迁移或部署拓扑变更。
+
+## Windows 执行边界独立复核（2026-11-22）
+
+复核 `0d1853c`，`tests_unit` 48 passed，判题/Worker 定向 37 passed、1 skipped，Ruff、格式检查和 mypy 通过。Windows shell 探针复现含空格的路径被拆开，Worker 替身复现 stderr 下载失败中断 stdout 比较。按 [补修方案](WINDOWS_JUDGE_FOLLOWUP.md) 一次处理两项。
+
+## Windows 执行边界补修完成（2026-11-22）
+
+| 检查 | 结果 |
+| --- | --- |
+| 含空格解释器 | `cmd /S` 剥掉路径引号导致拆行；改为 `cmd /d /c`。真实 `C:\Temp\oj judge space\vpy\Scripts\python.exe` 经 Worker **FINISHED/AC**，31 ms、attempt 1 |
+| Windows 全量定向 | `tests/test_judge_windows.py` **3 passed，20.34 s**；Python/C++、CE/TLE、非 UTF-8 exact、空输出、OLE 与缓存清理通过 |
+| stderr 缓存 | 运行阶段只下载 stdout；替身测试断言 AC、下载列表仅 `out-1`、删除 `err-1`/`input-1`/`out-1` |
+| 回归/静态 | `tests_unit` **49 passed**；判题/Worker **37 passed、1 skipped**；真实 Linux AC **1 passed，2.06 s**；Ruff、格式、mypy 通过 |
+
+启动方式不变，`OJ_WINDOWS_PYTHON` 可直接使用含空格路径。Windows 仍无 cgroup/ulimit，只用于开发/本机验收；完整 E2E、压测、故障演练留到发版候选。回退方式为撤销本轮提交，无数据库迁移或部署拓扑变更。

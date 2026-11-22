@@ -234,6 +234,32 @@ async def test_windows_native_worker_python_cpp_and_errors(admin, alice, worker_
             assert run.compile_log
 
 
+async def test_windows_native_python_interpreter_path_with_spaces(
+    admin, alice, worker_queue
+) -> None:
+    python_path = os.environ.get("OJ_WINDOWS_PYTHON", "")
+    if not python_path or " " not in python_path or not os.path.isfile(python_path):
+        pytest.skip("需要 OJ_WINDOWS_PYTHON 指向含空格的有效 Python 可执行文件")
+    problem_id = await _publish_exact(
+        admin,
+        slug=f"win-space-{uuid.uuid4().hex[:8]}",
+        answer=python_path.encode(),
+        output_bytes=1024,
+    )
+    source = "import sys\nsys.stdout.write(sys.executable)"
+    run = await _submit(alice, worker_queue, problem_id, source, label="space-python")
+    print(
+        f"case=space-python python={python_path!r} verdict={run.verdict} "
+        f"attempts={run.attempt_count} cpu_ms={run.max_cpu_ms} "
+        f"memory={run.max_memory_bytes}"
+    )
+    assert run.verdict == "AC", (
+        run.verdict,
+        run.internal_error_code,
+        run.compile_log,
+    )
+
+
 async def test_windows_native_raw_bytes_exact_and_output_limit(admin, alice, worker_queue) -> None:
     await _clear_judge_files()
     single_problem = await _publish_exact(

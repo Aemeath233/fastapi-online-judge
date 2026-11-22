@@ -87,7 +87,8 @@ def build_execution_profile(
             name="windows",
             compile_env=env,
             run_env=env,
-            shell=(r"C:\Windows\System32\cmd.exe", "/d", "/s", "/c"),
+            # 不用 /S：/S 会剥掉命令首尾引号，导致含空格的解释器路径被拆开。
+            shell=(r"C:\Windows\System32\cmd.exe", "/d", "/c"),
             output_paths=("__oj_stdout.bin", "__oj_stderr.bin"),
             languages={
                 "cpp17": LanguageSpec(
