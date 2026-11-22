@@ -337,8 +337,8 @@ def _map_run_result(
 async def _run_case(
     client: GoJudgeClient, ctx: AttemptContext, artifact_id: str | None, source: str, case: TestCase
 ) -> tuple[str, int, int, int | None, int | None, int | None]:
-    if execution_profile.output_mode == "files":
-        return await _run_case_files(client, ctx, artifact_id, source, case)
+    if execution_profile.name == "windows":
+        return await _run_case_windows(client, ctx, artifact_id, source, case)
     return await _run_case_copy_out(client, ctx, artifact_id, source, case)
 
 
@@ -358,10 +358,9 @@ async def _run_case_copy_out(
     blocks = max(2, (output_bytes * 3) // 1024)
 
     copy_in: dict[str, Any] = {}
-    if artifact_id:
-        copy_in[execution_profile.run_artifact_path or spec.artifact_name or "main"] = {
-            "fileId": artifact_id
-        }
+    destination = execution_profile.artifact_destination(spec)
+    if artifact_id and destination:
+        copy_in[destination] = {"fileId": artifact_id}
     else:
         copy_in[spec.source_filename] = {"content": source}
     request: dict[str, Any] = {
@@ -427,10 +426,10 @@ async def _run_case_copy_out(
                 await client.delete_file(file_id)
 
 
-async def _run_case_files(
+async def _run_case_windows(
     client: GoJudgeClient, ctx: AttemptContext, artifact_id: str | None, source: str, case: TestCase
 ) -> tuple[str, int, int, int | None, int | None, int | None]:
-    """Windows：原生进程 + files 收集；输出上限由 go-judge 的 files.max 判定。"""
+    """Windows：cmd 重定向到文件，copyOutCached 取回 stdout/stderr 原始字节。"""
     spec = execution_profile.language_spec(ctx.profile)
     limits = ctx.limits
     input_bytes = _read_case_file(ctx.storage_key, case.input_key)
@@ -438,25 +437,36 @@ async def _run_case_files(
     input_file_id = await client.upload_file(f"case-{case.id}.in", input_bytes)
     output_bytes = limits["output_bytes"]
     stderr_max = max(settings.judge_stderr_bytes, output_bytes + 65536)
+    copy_out_max = max(output_bytes, stderr_max) + 65536
+    output_paths = execution_profile.output_paths
 
     copy_in: dict[str, Any] = {}
-    if artifact_id:
-        copy_in[execution_profile.run_artifact_path or spec.artifact_name or "main.exe"] = {
-            "fileId": artifact_id
-        }
+    destination = execution_profile.artifact_destination(spec)
+    if artifact_id and destination:
+        copy_in[destination] = {"fileId": artifact_id}
     else:
         copy_in[spec.source_filename] = {"content": source}
     request: dict[str, Any] = {
         "cmd": [
             {
-                "args": list(spec.run_argv),
+                "args": [
+                    *execution_profile.shell,
+                    *spec.run_argv,
+                    ">",
+                    output_paths[0],
+                    "2>",
+                    output_paths[1],
+                ],
                 "env": list(execution_profile.run_env),
+                # Windows 沙箱要求恰好三个标准句柄；实际输出由 cmd 重定向到文件。
                 "files": [
                     {"fileId": input_file_id},
-                    {"name": "stdout", "max": output_bytes},
+                    {"name": "stdout", "max": stderr_max},
                     {"name": "stderr", "max": stderr_max},
                 ],
                 "copyIn": copy_in,
+                "copyOutCached": list(output_paths),
+                "copyOutMax": copy_out_max,
                 "cpuLimit": limits["cpu_ms"] * 1_000_000,
                 "clockLimit": limits["wall_ms"] * 1_000_000,
                 "memoryLimit": limits["memory_bytes"],
@@ -464,9 +474,29 @@ async def _run_case_files(
             }
         ]
     }
+    out_id: str | None = None
+    err_id: str | None = None
     try:
         result = await client.run(request)
-        actual = (result.files.get("stdout") or "").encode("utf-8")
+        out_id = _pick_file_id(result, (output_paths[0],))
+        err_id = _pick_file_id(result, (output_paths[1],))
+        if out_id is None:
+            if _has_size_error(result) or result.status == "Output Limit Exceeded":
+                return (
+                    "OLE",
+                    ns_to_ms(result.time_ns),
+                    ns_to_ms(result.run_time_ns),
+                    result.memory_bytes,
+                    None,
+                    None,
+                )
+            if result.status == "Accepted" and result.exit_status == 0:
+                raise InfrastructureError("JUDGE_OUTPUT_MISSING", "沙箱未返回 stdout 文件")
+            actual = b""
+        else:
+            actual = await client.download_file(out_id)
+        if err_id is not None:
+            await client.download_file(err_id)  # 仅用于触发缓存清理，stderr 不落库
         if result.status == "Output Limit Exceeded" or len(actual) > output_bytes:
             return (
                 "OLE",
@@ -476,8 +506,6 @@ async def _run_case_files(
                 None,
                 None,
             )
-        if "stdout" not in result.files and result.status == "Accepted" and result.exit_status == 0:
-            raise InfrastructureError("JUDGE_OUTPUT_MISSING", "沙箱未返回 stdout")
         verdict, exit_code, signal, memory = _map_run_result(
             result, actual, expected, ctx.version.checker, output_bytes
         )
@@ -490,7 +518,9 @@ async def _run_case_files(
             signal,
         )
     finally:
-        await client.delete_file(input_file_id)
+        for file_id in (out_id, err_id, input_file_id):
+            if file_id:
+                await client.delete_file(file_id)
 
 
 def _has_size_error(result: JudgeResult) -> bool:

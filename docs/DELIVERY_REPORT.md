@@ -5,7 +5,66 @@
 - 报告范围：A8.1 最终闭环、A8.2 压测方法、A8.3 交付模板
 - 结论：**本地同源闭环、权限边界、备份恢复与队列恢复已实测通过；真实 go-judge 沙箱与 Nginx 容器运行环境本轮不可用，属于上线阻断待验项。**
 
-> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13**；各环境结果分别保留。
+> **P7-R 目标环境复验（2026-11-21，代码基线 `1f43f55`）**：以下 §1–§10 为 P7 本地交付（Windows + Vite preview）的历史记录；P7-R 在 WSL2 Linux Docker 环境的复验、R1–R4 证据与 A8.4 结果见 §11。**P7-R 部署收尾（R5–R7，2026-11-22，代码基线 `93f05ce`）见 §12；Windows 原生判题适配（2026-11-22，代码基线 `03d7c14`）见 §13；Windows 判题兼容补修（2026-11-22，代码基线 `6f63166`）见 §14**；各环境与批次结果分别保留。
+
+## 14. Windows 判题兼容补修（2026-11-22）
+
+代码基线 `6f63166`（父提交 `03d7c14`）。本批修复独立复核发现的三处问题：平台配置未读取 `.env`、Linux 按语言名覆盖历史语言命令、Windows `files` 字符串破坏非 UTF-8 输出。A8.6/§13 保留原始交付记录；其中 Windows 输出收集方式已被 §14.3 替代。
+
+### 14.1 平台与工具链配置
+
+- `Settings` 新增 `oj_judge_platform`（默认 `linux`，空值回落 `linux`）、`oj_windows_gpp`、`oj_windows_python`；`backend/.env` 与进程环境均可配置，进程环境优先。
+- 平台不再按 Worker 所在操作系统推断：Windows Worker 连接 WSL2 Linux 判题服务时默认走 Linux；Windows 原生判题必须显式 `OJ_JUDGE_PLATFORM=windows`。
+- Windows 工具链路径进入平台配置：`OJ_WINDOWS_GPP` 同时决定编译命令与子进程 `PATH`，`OJ_WINDOWS_PYTHON` 决定 Python 编译/运行解释器。
+
+| 验证 | 结果 |
+| --- | --- |
+| 默认平台 + Windows Worker → 真实 Linux 沙箱 | `test_real_default_platform_worker_uses_linux_judge` **1 passed，5.25 s**，最终 **AC** |
+| 临时 `backend/.env` 驱动 Windows 模式 | `OJ_JUDGE_PLATFORM=windows`、工具路径、`JUDGE_URL/TOKEN` 全部写入 `.env`，原始字节测试 **1 passed，8.21 s** |
+| 进程环境覆盖 `.env` | `.env` 为 `windows`、进程环境为 `linux`，`get_execution_profile()` 输出 `linux` |
+| 单测 | 默认值、仅 `.env`、进程覆盖、两个工具路径与空值回落均覆盖 |
+
+### 14.2 Linux 按提交绑定语言配置执行
+
+Linux 不再按 `language_key` 使用内置命令；`language_spec` 直接读取提交关联 `language_profile_id` 的 `source_filename`、`artifact_name`、`compile_argv`、`run_argv`。Linux 平台配置只负责 `/w` 环境、shell/ulimit 与输出收集，运行阶段把产物落到 `/w/<artifact_name>`。Windows 开发配置仍保留 C++17/Python 平台专用命令，未知语言回退数据库。
+
+定向单测使用同一 `cpp17` 键的两份不同配置（不同源码名、产物名、优化参数与运行参数），逐项断言 Worker 实际请求：
+
+- 编译 `args` 与 `copyIn` 源码名、`copyOutCached` 产物名均来自当前绑定配置；
+- 运行 `copyIn` 落位为 `/w/<artifact_name>`，`args` 保留原运行参数；
+- 旧实现会按 `cpp17` 覆盖为 `main.cpp`/`main`，该测试在旧实现上失败。
+
+真实 Linux 冒烟使用现有 `fastapi-oj-judge:1.14.0`：C++ AC 编译一次、两个测试点复用、缓存清理，Python AC，合计 **2 passed，2.61 s**。
+
+### 14.3 Windows 原始字节输出
+
+Windows go-judge 的 `files` 收集器返回 JSON 字符串，非 UTF-8 字节会被替换为 `efbfbd`。本批改为：
+
+1. 运行命令前置 `C:\Windows\System32\cmd.exe /d /s /c`，命令参数与 `>` / `2>` 作为独立 argv 传入；
+2. stdout/stderr 重定向到任务临时文件 `__oj_stdout.bin`、`__oj_stderr.bin`；
+3. 请求保留 3 个标准句柄（stdin + stdout/stderr 收集器，Windows 沙箱要求 `len(files)==3`），并用 `copyOutCached` 取回两个文件；
+4. 通过 `GoJudgeClient.download_file` 读取原始 bytes 后交给比较器；stderr 仅下载以触发缓存清理。
+
+输出上限保留：`copyOutMax` 防止超大缓存，下载后按实际字节长度判定 OLE；`CopyOutSizeExceeded` 或 `Output Limit Exceeded` 映射 OLE；`Accepted` 且缺少 stdout 文件映射 `JUDGE_OUTPUT_MISSING`，合法的零字节文件不被误判。
+
+真实 Windows Worker 测试（Windows 10 19044、go-judge v1.14.0、MinGW g++ 15.2.0）**2 passed，15.22 s**：
+
+| 用例 | 输出 | 期望答案 | 结果 |
+| --- | --- | --- | --- |
+| ff-ac | 单字节 `ff` | `ff` | **AC** |
+| fe-wa | 单字节 `fe` | `ff` | **WA** |
+| ff-limit-ac | 1024 字节 `ff` | 1024 字节 `ff`（输出上限 1024） | **AC** |
+| ff-overflow | 1025 字节 `ff` | 1024 字节 `ff` | **OLE** |
+| empty-ac | 空 | 空 | **AC** |
+
+同一测试在结束后等待并断言 go-judge `list_files()` 为空；编译产物、输入文件、stdout/stderr 缓存均由本次任务清理。基础 Python AC/C++17 AC/Python CE/Python TLE 也随同复跑通过。
+
+### 14.4 回归与限制
+
+- `tests_unit` **48 passed**；判题/Worker 定向 `test_judge_units.py`、`test_judge_budget.py`、`test_p5_worker.py` **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过。
+- Windows 无 cgroup/ulimit；`copyOutMax` 只限制缓存取回，不阻止进程在沙箱临时目录继续写盘，隔离与资源计量强度仍弱于 Linux 容器，只用于本机开发/验收。
+- 本批未重复完整 E2E、全量压测与故障演练，按计划留到发版候选提交集中执行；Windows 侧未纳入 MLE/RE 的 Worker 集成用例。
+- 回退：撤销本批次提交即可；无数据库迁移、无部署拓扑变更。删除 `OJ_JUDGE_PLATFORM` 或设为 `linux` 即恢复默认 Linux 行为。
 
 ## 13. Windows 原生判题适配（2026-11-22）
 

@@ -635,6 +635,17 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 回归与交付记录：`tests_unit` 45 passed；判题/Worker 定向 `test_judge_units.py`、`test_judge_budget.py`、`test_p5_worker.py` **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过；README 记录两种启动方式，交付报告与实施状态已更新；保留可回退提交。Windows 无 cgroup/ulimit，隔离强度弱于 Linux，只用于开发/本机验收。
 - [ ] 完整 E2E、压测与故障演练按计划留到发版候选版本统一执行；Windows 侧 MLE/RE 的 Worker 集成用例未纳入本批。
 
+> A8.6 保留原始交付记录；其中 Windows 的 `files` 文本收集已在 A8.7 改为 `copyOutCached` 原始字节通道。
+
+### A8.7 Windows 判题兼容补修
+
+代码基线为 `6f63166`，见 [兼容补修方案与执行 Prompt](WINDOWS_JUDGE_REMEDIATION_PLAN.md)。A8.6 保留本批原始实测记录。
+
+- [x] 平台选择由 Settings 统一读取 `.env` 与进程环境。Windows Worker 默认连接 Linux 沙箱可 AC，原生 Windows 可显式启用，工具链路径配置有效。新增 `oj_judge_platform`（默认 `linux`）、`oj_windows_gpp`、`oj_windows_python`；单测覆盖默认值、仅 `.env`、进程环境覆盖与工具路径。Windows Worker 未设平台时经真实 Linux 沙箱 **AC（5.25 s）**；临时 `backend/.env` 驱动 Windows 原始字节测试通过（8.21 s），进程环境覆盖 `.env` 实测返回 `linux`。
+- [x] Linux 执行旧提交时使用绑定的旧语言配置。Linux 不再按 `language_key` 覆盖命令，源码名、产物名、编译与运行参数全部来自 `language_profile_id`。单测用同一 `cpp17` 键的两份不同命令核对 Worker 实际请求的源码名、编译参数、`copyOutCached` 产物与运行落位；真实 Linux 冒烟 **2 passed，2.61 s**（C++ 编译一次/两点复用/缓存清理，Python AC）。详见交付报告 §14.2。
+- [x] 真实 Windows 节点使用原始字节比较。运行阶段由 `cmd /d /s /c` 重定向到任务临时文件，`copyOutCached` + `/file/{id}` 下载原始 bytes；exact 用例：`ff` vs `ff` **AC**、`fe` vs `ff` **WA**、1024 字节 `ff` 恰好等于上限 **AC**、1025 字节 **OLE**、空输出对空答案 **AC**。真实 Worker 测试 **2 passed，15.22 s**，结束后 go-judge `list_files()` 为空。详见 §14.3。
+- [x] 相关回归和静态检查有实测记录，README、配置样例、交付报告及实施状态同步，有可回退提交。`tests_unit` **48 passed**；判题/Worker 定向 **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过。
+
 ## A9 高优先级回归集合
 
 每次改动认证、版本、判题状态或比赛计分时，优先回归以下行为。

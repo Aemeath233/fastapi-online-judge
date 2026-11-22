@@ -564,6 +564,48 @@ async def _wait_run_state(run_id: int, states: set[str], timeout: float = 20.0) 
     raise AssertionError(f"run {run_id} 未进入状态 {states}")
 
 
+async def test_real_default_platform_worker_uses_linux_judge(admin, alice):
+    """Windows Worker 未显式配置平台时默认连接 Linux 沙箱。"""
+    from app.tasks.celery_app import celery_app
+    from tests.test_p5_worker import BACKEND_DIR as WORKER_DIR
+    from tests.test_p5_worker import _worker_command
+
+    assert runner.execution_profile.name == "linux"
+    problem_id, _, _ = await publish_flow(admin, slug=f"real-default-{time.time_ns()}")
+    headers = await get_csrf(alice)
+    headers["Idempotency-Key"] = f"real-default-{time.time_ns()}"
+    response = await alice.post(
+        "/api/v1/submissions",
+        headers=headers,
+        json={"problem_id": problem_id, "language_key": "python3", "source_code": PY_AC},
+    )
+    assert response.status_code == 202, response.text
+    run_id = int(response.json()["current_run_id"])
+
+    queue = f"real-default-{time.time_ns()}"
+    worker = subprocess.Popen(  # noqa: S603
+        _worker_command(queue),
+        cwd=WORKER_DIR,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        await asyncio.sleep(3)
+        dispatched = await dispatcher.dispatch_once(
+            sender=lambda rid: celery_app.send_task("oj.judge_run", args=[rid], queue=queue)
+        )
+        assert dispatched >= 1
+        run = await _wait_run_state(run_id, {"FINISHED"})
+        assert run.verdict == "AC", (run.verdict, run.internal_error_code, run.compile_log)
+    finally:
+        worker.terminate()
+        try:
+            worker.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait(timeout=10)
+
+
 async def test_real_worker_killed_mid_run_recovers(admin, alice, real):
     manifest = {
         "format_version": 1,

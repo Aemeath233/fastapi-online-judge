@@ -1,12 +1,14 @@
 """Windows 原生 go-judge：提交 → 真实 Worker → 结果（OJ_WINDOWS_JUDGE=1）。
 
-覆盖 Python/C++ AC、Python 编译错误与 Python 超时；Linux 仍走现有镜像与
-`test_judge_real.py`，本文件在非 Windows 或未显式启用时跳过。
+覆盖 Python/C++ AC、Python 编译错误与超时，以及 exact 非 UTF-8、空输出和
+输出上限。Linux 仍走现有镜像与 `test_judge_real.py`，本文件在非 Windows
+或未显式启用时跳过。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -15,14 +17,17 @@ import uuid
 
 import httpx
 import pytest
+import pytest_asyncio
 
 from app.core.db import session_scope
 from app.judge import dispatcher
+from app.judge.client import GoJudgeClient
 from app.models import JudgeRun
-from tests.conftest import get_csrf, login, register
+from tests.conftest import get_csrf, login, register, write
 from tests.test_admin_accounts import make_admin
-from tests.test_admin_problems import ADMIN_PASSWORD, publish_flow
+from tests.test_admin_problems import ADMIN_PASSWORD, create_problem, publish_flow
 from tests.test_p5_worker import BACKEND_DIR, _worker_command
+from tests.test_package_validation import build_zip
 
 pytestmark = [
     pytest.mark.judge_real,
@@ -36,6 +41,64 @@ PY_AC = "import sys\na,b=map(int,sys.stdin.read().split())\nprint(a+b)"
 PY_CE = "print("
 PY_TLE = "while True:\n    pass"
 CPP_AC = "#include <iostream>\nint main(){long long a,b;std::cin>>a>>b;std::cout<<a+b;}"
+PY_FF = "import sys\nsys.stdout.buffer.write(bytes([255]))"
+PY_FE = "import sys\nsys.stdout.buffer.write(bytes([254]))"
+PY_FF_LIMIT = "import sys\nsys.stdout.buffer.write(bytes([255]) * 1024)"
+PY_FF_OVER = "import sys\nsys.stdout.buffer.write(bytes([255]) * 1025)"
+PY_EMPTY = "pass"
+
+
+@pytest_asyncio.fixture
+async def admin(app):
+    await make_admin()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        assert (await login(client, "root", ADMIN_PASSWORD)).status_code == 200
+        yield client
+
+
+@pytest_asyncio.fixture
+async def alice(app):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        assert (await register(client, "win-alice")).status_code == 201
+        yield client
+
+
+@pytest.fixture(autouse=True)
+def relax_submit_limits(monkeypatch):
+    from app.services import submission_service
+
+    monkeypatch.setattr(submission_service.settings, "submit_min_interval_ms", 0)
+    monkeypatch.setattr(submission_service.settings, "submit_rate_per_minute", 10000)
+    monkeypatch.setattr(submission_service.settings, "submit_pending_limit", 20)
+
+
+@pytest_asyncio.fixture
+async def worker_queue():
+    queue = f"win-native-{uuid.uuid4().hex[:10]}"
+    worker = subprocess.Popen(
+        _worker_command(queue),
+        cwd=BACKEND_DIR,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        await asyncio.sleep(3)
+        yield queue
+        assert worker.poll() is None, "Worker 在处理期间退出"
+    finally:
+        worker.terminate()
+        try:
+            worker.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait(timeout=10)
+        if worker.returncode not in (0, 1, 143, 15, -15):
+            output = worker.stdout.read().decode(errors="replace") if worker.stdout else ""
+            print(f"worker_exit={worker.returncode}\n{output[-4000:]}")
 
 
 async def _wait_terminal(run_id: int, timeout: float = 120.0) -> JudgeRun:
@@ -49,29 +112,104 @@ async def _wait_terminal(run_id: int, timeout: float = 120.0) -> JudgeRun:
     raise AssertionError(f"run {run_id} 未在 {timeout}s 内到达终态")
 
 
-async def test_windows_native_worker_python_cpp_and_errors(app, monkeypatch):
-    from app.services import submission_service
+async def _submit(
+    alice: httpx.AsyncClient,
+    queue: str,
+    problem_id: str,
+    source: str,
+    *,
+    language: str = "python3",
+    label: str = "case",
+) -> JudgeRun:
     from app.tasks.celery_app import celery_app
 
-    monkeypatch.setattr(submission_service.settings, "submit_min_interval_ms", 0)
-    monkeypatch.setattr(submission_service.settings, "submit_rate_per_minute", 10000)
-    monkeypatch.setattr(submission_service.settings, "submit_pending_limit", 20)
-
-    await make_admin()
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-    ) as admin:
-        assert (await login(admin, "root", ADMIN_PASSWORD)).status_code == 200
-        problem_id, _version_id, _suite_id = await publish_flow(
-            admin, slug=f"win-native-{uuid.uuid4().hex[:8]}"
+    headers = await get_csrf(alice)
+    headers["Idempotency-Key"] = f"win-{label}-{uuid.uuid4().hex}"
+    response = await alice.post(
+        "/api/v1/submissions",
+        json={"problem_id": str(problem_id), "language_key": language, "source_code": source},
+        headers=headers,
+    )
+    assert response.status_code == 202, response.text
+    run_id = int(response.json()["current_run_id"])
+    deadline = time.monotonic() + 10
+    dispatched = 0
+    while time.monotonic() < deadline and dispatched == 0:
+        dispatched = await dispatcher.dispatch_once(
+            sender=lambda rid: celery_app.send_task("oj.judge_run", args=[rid], queue=queue)
         )
+        if dispatched == 0:
+            await asyncio.sleep(0.1)
+    assert dispatched >= 1
+    return await _wait_terminal(run_id)
 
-    queue = f"win-native-{uuid.uuid4().hex[:10]}"
-    worker = subprocess.Popen(
-        _worker_command(queue),
-        cwd=BACKEND_DIR,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+
+async def _publish_exact(
+    admin: httpx.AsyncClient, *, slug: str, answer: bytes, output_bytes: int = 1024
+) -> str:
+    detail = await create_problem(admin, slug=slug)
+    problem_id = detail["id"]
+    version_id = detail["versions"][0]["id"]
+    manifest = {
+        "format_version": 1,
+        "name": "windows raw bytes",
+        "cases": [{"id": "001", "input": "tests/001.in", "answer": "tests/001.out"}],
+    }
+    package = build_zip(
+        {
+            "manifest.json": json.dumps(manifest).encode(),
+            "tests/001.in": b"",
+            "tests/001.out": answer,
+        }
+    )
+    uploaded = await write(
+        admin,
+        "POST",
+        f"/api/v1/admin/problems/{problem_id}/test-suites",
+        files={"file": ("pkg.zip", package, "application/zip")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    patched = await write(
+        admin,
+        "PATCH",
+        f"/api/v1/admin/versions/{version_id}",
+        json={
+            "statement_md": "Windows 原始字节验证",
+            "test_suite_id": int(uploaded.json()["test_suite_id"]),
+            "checker": "exact",
+            "limits": {
+                "cpu_ms": 2000,
+                "wall_ms": 4000,
+                "memory_bytes": 67108864,
+                "output_bytes": output_bytes,
+            },
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    published = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert published.status_code == 200, published.text
+    return problem_id
+
+
+async def _clear_judge_files() -> None:
+    async with GoJudgeClient() as client:
+        for file_id in await client.list_files():
+            await client.delete_file(file_id)
+
+
+async def _wait_cache_empty(timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        async with GoJudgeClient() as client:
+            if await client.list_files() == {}:
+                return
+        await asyncio.sleep(0.25)
+    raise AssertionError("go-judge 缓存未在超时内清空")
+
+
+async def test_windows_native_worker_python_cpp_and_errors(admin, alice, worker_queue) -> None:
+    problem_id, _version_id, _suite_id = await publish_flow(
+        admin, slug=f"win-native-{uuid.uuid4().hex[:8]}"
     )
     cases = [
         ("python-ac", "python3", PY_AC, "AC"),
@@ -79,52 +217,80 @@ async def test_windows_native_worker_python_cpp_and_errors(app, monkeypatch):
         ("python-ce", "python3", PY_CE, "CE"),
         ("python-tle", "python3", PY_TLE, "TLE"),
     ]
-    try:
-        await asyncio.sleep(3)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-        ) as alice:
-            assert (await register(alice, "win-alice")).status_code == 201
-            for label, language, source, expected in cases:
-                headers = await get_csrf(alice)
-                headers["Idempotency-Key"] = f"win-{label}-{uuid.uuid4().hex}"
-                response = await alice.post(
-                    "/api/v1/submissions",
-                    json={
-                        "problem_id": str(problem_id),
-                        "language_key": language,
-                        "source_code": source,
-                    },
-                    headers=headers,
-                )
-                assert response.status_code == 202, response.text
-                run_id = int(response.json()["current_run_id"])
-                dispatched = await dispatcher.dispatch_once(
-                    sender=lambda rid: celery_app.send_task("oj.judge_run", args=[rid], queue=queue)
-                )
-                assert dispatched >= 1
-                run = await _wait_terminal(run_id)
-                print(
-                    f"case={label} verdict={run.verdict} attempts={run.attempt_count} "
-                    f"cpu_ms={run.max_cpu_ms} memory={run.max_memory_bytes} "
-                    f"compile_log={(run.compile_log or '')[:80]!r}"
-                )
-                assert run.verdict == expected, (
-                    label,
-                    run.verdict,
-                    run.internal_error_code,
-                    run.compile_log,
-                )
-                if expected == "CE":
-                    assert run.compile_log
-        assert worker.poll() is None, "Worker 在处理期间退出"
-    finally:
-        worker.terminate()
-        try:
-            worker.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            worker.kill()
-            worker.wait(timeout=10)
-        if worker.returncode not in (0, 1, 143, 15, -15):
-            output = worker.stdout.read().decode(errors="replace") if worker.stdout else ""
-            print(f"worker_exit={worker.returncode}\n{output[-4000:]}")
+    for label, language, source, expected in cases:
+        run = await _submit(alice, worker_queue, problem_id, source, language=language, label=label)
+        print(
+            f"case={label} verdict={run.verdict} attempts={run.attempt_count} "
+            f"cpu_ms={run.max_cpu_ms} memory={run.max_memory_bytes} "
+            f"compile_log={(run.compile_log or '')[:80]!r}"
+        )
+        assert run.verdict == expected, (
+            label,
+            run.verdict,
+            run.internal_error_code,
+            run.compile_log,
+        )
+        if expected == "CE":
+            assert run.compile_log
+
+
+async def test_windows_native_raw_bytes_exact_and_output_limit(admin, alice, worker_queue) -> None:
+    await _clear_judge_files()
+    single_problem = await _publish_exact(
+        admin, slug=f"win-bytes-{uuid.uuid4().hex[:8]}", answer=b"\xff", output_bytes=1024
+    )
+    for label, source, expected in [
+        ("ff-ac", PY_FF, "AC"),
+        ("fe-wa", PY_FE, "WA"),
+    ]:
+        run = await _submit(alice, worker_queue, single_problem, source, label=label)
+        print(
+            f"case={label} verdict={run.verdict} attempts={run.attempt_count} "
+            f"cpu_ms={run.max_cpu_ms} memory={run.max_memory_bytes} "
+            f"error={run.internal_error_code}"
+        )
+        assert run.verdict == expected, (
+            label,
+            run.verdict,
+            run.internal_error_code,
+            run.compile_log,
+        )
+
+    limit_problem = await _publish_exact(
+        admin,
+        slug=f"win-limit-{uuid.uuid4().hex[:8]}",
+        answer=b"\xff" * 1024,
+        output_bytes=1024,
+    )
+    for label, source, expected in [
+        ("ff-limit-ac", PY_FF_LIMIT, "AC"),
+        ("ff-overflow", PY_FF_OVER, "OLE"),
+    ]:
+        run = await _submit(alice, worker_queue, limit_problem, source, label=label)
+        print(
+            f"case={label} verdict={run.verdict} attempts={run.attempt_count} "
+            f"cpu_ms={run.max_cpu_ms} memory={run.max_memory_bytes} "
+            f"error={run.internal_error_code}"
+        )
+        assert run.verdict == expected, (
+            label,
+            run.verdict,
+            run.internal_error_code,
+            run.compile_log,
+        )
+
+    empty_problem = await _publish_exact(
+        admin, slug=f"win-empty-{uuid.uuid4().hex[:8]}", answer=b"", output_bytes=1024
+    )
+    empty_run = await _submit(alice, worker_queue, empty_problem, PY_EMPTY, label="empty-ac")
+    print(
+        f"case=empty-ac verdict={empty_run.verdict} attempts={empty_run.attempt_count} "
+        f"cpu_ms={empty_run.max_cpu_ms} memory={empty_run.max_memory_bytes}"
+    )
+    assert empty_run.verdict == "AC", (
+        empty_run.verdict,
+        empty_run.internal_error_code,
+        empty_run.compile_log,
+    )
+
+    await _wait_cache_empty()

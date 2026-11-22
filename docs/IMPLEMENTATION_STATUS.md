@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。P7-R 部署收尾通过定向独立验收；Windows 原生判题适配完成代表性验证，发版前集中验证待执行。
+最后更新为 2026-11-22。P7-R 部署收尾通过定向独立验收；Windows 判题兼容补修完成 A8.7 定向验证，发版前集中验证待执行。
 
 ## 当前进度
 
@@ -16,9 +16,9 @@
 | P5 比赛 | ✅ 完成并通过独立验收（2026-11-19） | A6、A6R，A4 的比赛截止重放条目通过 |
 | P6 运维管理 | ✅ 完成并通过独立复核（2026-11-21，`b88e50e`） | A7、A7R.1–A7R.7、A4 批量重判 |
 | P7 联调、压测与交付 | ✅ P7-R 部署收尾通过定向独立验收（`03d7c14`） | A8.4、A8.5；发版前完整验证待执行 |
-| Windows 原生判题适配 | ✅ 代表性用例通过（2026-11-22，基线 `03d7c14`） | A8.6；完整 E2E/压测待发版候选 |
+| Windows 原生判题适配 | ✅ A8.6 代表性用例与 A8.7 兼容补修均通过定向验证 | A8.6、A8.7；完整 E2E/压测待发版候选 |
 
-当前阶段为 **P7-R 部署收尾已验收、Windows 原生判题适配已完成代表性验证**。后续开发基线为 `03d7c14`，按功能批次推进。发版前的集中验证依据 A8。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题见 §13。
+当前阶段为 **Windows 判题兼容补修已完成 A8.7 定向验证**。代码基线 `6f63166`，补修见 [兼容补修方案](WINDOWS_JUDGE_REMEDIATION_PLAN.md)。P7-R 实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §12，Windows 判题原交付见 §13，兼容补修见 §14。发版前集中验证仍依据 A8。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1500,3 +1500,22 @@ README 补充显式 `DATABASE_URL` 场景的恢复库切换与回退说明。后
 | 单元/静态 | `tests_unit` 45 passed；Ruff、`ruff format --check`、mypy 通过 |
 
 启动与平台差异见 [README](../README.md) 的“判题执行模式”一节，完整实测见 [DELIVERY_REPORT.md](DELIVERY_REPORT.md) §13。Windows 无 cgroup/ulimit，隔离强度弱于 Linux，只用于开发/本机验收；本批未覆盖完整 E2E、压测、故障演练及 Windows MLE/RE 的 Worker 集成用例。回退方式为撤销本批次提交，无数据库迁移或部署配置变更。
+
+## Windows 判题独立复核与补修入口
+
+复核 `6f63166`，后端纯逻辑 **45 passed**，Ruff、格式检查与 mypy 通过。复现三处兼容问题。其一，Windows Worker 连接 WSL2 判题时默认为 Windows，`.env` 中的平台配置未生效。其二，Linux 的 C++17 与 Python 请求按语言名覆盖了提交绑定的语言命令。其三，用现有 Linux go-judge 的相同 REST 收集接口确认，JSON 字符串回传改变非 UTF-8 输出，而缓存文件下载保留原始字节。Windows 原生启动被本地执行策略拦截，真实 Windows 字节链路待验。
+
+按 [兼容补修 Prompt](WINDOWS_JUDGE_REMEDIATION_PLAN.md#6-完整执行-prompt) 一次修齐三项并跑定向验收。完整 E2E、压测与故障演练留到发版候选提交集中执行。
+
+## Windows 判题兼容补修完成（2026-11-22）
+
+在 `6f63166` 上完成三项修复，交付提交见本轮 git 记录。
+
+| 检查 | 结果 |
+| --- | --- |
+| 平台配置 | `Settings` 读取 `OJ_JUDGE_PLATFORM`（默认 `linux`）、`OJ_WINDOWS_GPP`、`OJ_WINDOWS_PYTHON`；`.env` 与进程环境均生效，进程优先。默认平台 + Windows Worker → 真实 Linux 沙箱 **AC，5.25 s**；临时 `.env` 驱动 Windows 原始字节测试 **1 passed，8.21 s** |
+| Linux 语言版本 | Linux 直接使用提交绑定的 `language_profile_id`，不再按 `language_key` 覆盖；同键两份不同命令的单测核对源码名、编译、产物与运行落位；真实 Linux 冒烟 **2 passed，2.61 s** |
+| Windows 原始字节 | `cmd /d /s /c` 重定向 + `copyOutCached` + `/file/{id}`；`ff` AC、`fe` WA、1024 字节恰好等于上限 AC、1025 字节 OLE、空输出 AC；真实 Windows Worker **2 passed，15.22 s**，缓存清空 |
+| 回归 | `tests_unit` **48 passed**；判题/Worker 定向 **37 passed、1 skipped**；Ruff、`ruff format --check`、mypy 通过 |
+
+Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强度弱于 Linux；本批未覆盖完整 E2E、压测、故障演练及 Windows MLE/RE Worker 集成。回退方式为撤销本轮提交，无数据库迁移或部署拓扑变更。

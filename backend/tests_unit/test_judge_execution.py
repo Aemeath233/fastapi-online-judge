@@ -1,69 +1,185 @@
-"""平台执行配置：Linux/Windows 两套命令、路径、环境与输出收集。"""
+"""平台执行配置：Settings 选择、两套命令与 Linux 历史语言配置。"""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from app.core.config import Settings
+from app.judge import runner
+from app.judge.client import JudgeResult
 from app.judge.execution import build_execution_profile, detect_platform
 
-
-def _profile(language_key: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        language_key=language_key,
-        source_filename="fallback.txt",
-        artifact_name=None,
-        compile_argv=["fallback-compile"],
-        run_argv=["fallback-run"],
-    )
+WINDOWS_GPP = r"C:\Tools\mingw64\bin\g++.exe"
+WINDOWS_PYTHON = r"C:\Python312\python.exe"
 
 
-def test_linux_profile_keeps_copy_out_and_w_workdir() -> None:
-    profile = build_execution_profile("linux")
-    assert profile.output_mode == "copy_out"
+@pytest.fixture(autouse=True)
+def _clear_platform_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("OJ_JUDGE_PLATFORM", "OJ_WINDOWS_GPP", "OJ_WINDOWS_PYTHON"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _profile(language_key: str, **overrides: object) -> SimpleNamespace:
+    values: dict[str, object] = {
+        "language_key": language_key,
+        "source_filename": "fallback.txt",
+        "artifact_name": None,
+        "compile_argv": ["fallback-compile"],
+        "run_argv": ["fallback-run"],
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def test_settings_default_to_linux_without_env_file() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.oj_judge_platform == "linux"
+    assert detect_platform(settings) == "linux"
+
+    profile = build_execution_profile("linux", settings)
+    assert profile.name == "linux"
+    assert profile.shell == ("/bin/sh", "-c")
     assert profile.output_paths == ("/w/.out", "/w/.err")
-    assert profile.run_artifact_path == "/w/main"
-    assert "HOME=/tmp" in profile.run_env
+    # Linux 的语言命令必须来自提交绑定的 language_profile。
+    assert profile.languages == {}
 
+
+def test_env_file_sets_windows_platform_and_tool_paths(tmp_path) -> None:
+    env_file = tmp_path / "judge.env"
+    env_file.write_text(
+        f"OJ_JUDGE_PLATFORM=windows\n"
+        f"OJ_WINDOWS_GPP={WINDOWS_GPP}\n"
+        f"OJ_WINDOWS_PYTHON={WINDOWS_PYTHON}\n",
+        encoding="utf-8",
+    )
+    settings = Settings(_env_file=env_file)
+    assert settings.oj_judge_platform == "windows"
+    assert detect_platform(settings) == "windows"
+
+    profile = build_execution_profile("windows", settings)
     cpp = profile.language_spec(_profile("cpp17"))
-    assert cpp.artifact_name == "main"
-    assert cpp.run_argv == ("/w/main",)
-    assert cpp.compile_argv[-1] == "main"
-
     python = profile.language_spec(_profile("python3"))
-    assert python.artifact_name is None
-    assert python.run_argv == ("/usr/bin/python3", "main.py")
-
-
-def test_windows_profile_uses_native_files_and_exe_artifact() -> None:
-    profile = build_execution_profile("windows")
-    assert profile.output_mode == "files"
-    assert profile.output_paths == ("stdout", "stderr")
-    assert profile.run_artifact_path == "main.exe"
-    assert any(env.startswith("PATH=") and "Windows" in env for env in profile.run_env)
-    assert any(env.startswith("SystemRoot=") for env in profile.run_env)
-
-    cpp = profile.language_spec(_profile("cpp17"))
+    assert cpp.compile_argv[0] == WINDOWS_GPP
     assert cpp.artifact_name == "main.exe"
-    assert cpp.compile_argv[-2:] == ("-o", "main.exe")
-    assert cpp.run_argv == ("main.exe",)
-
-    python = profile.language_spec(_profile("python3"))
-    assert python.artifact_name is None
-    assert python.source_filename == "main.py"
-
-
-def test_unknown_language_falls_back_to_database_profile() -> None:
-    profile = build_execution_profile("linux")
-    spec = profile.language_spec(_profile("custom"))
-    assert spec.source_filename == "fallback.txt"
-    assert spec.compile_argv == ("fallback-compile",)
-    assert spec.run_argv == ("fallback-run",)
+    assert python.compile_argv[0] == WINDOWS_PYTHON
+    assert python.run_argv == (WINDOWS_PYTHON, "main.py")
+    compiler_dir = WINDOWS_GPP.rsplit("\\", 1)[0]
+    assert f"PATH={compiler_dir};C:\\Windows\\System32;C:\\Windows" in profile.run_env
+    assert r"SystemRoot=C:\Windows" in profile.run_env
+    assert profile.shell[-1] == "/c"
 
 
-def test_platform_detection_honors_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OJ_JUDGE_PLATFORM", "windows")
-    assert detect_platform() == "windows"
+def test_process_env_overrides_env_file(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_file = tmp_path / "judge.env"
+    env_file.write_text("OJ_JUDGE_PLATFORM=windows\n", encoding="utf-8")
     monkeypatch.setenv("OJ_JUDGE_PLATFORM", "linux")
-    assert detect_platform() == "linux"
+    assert Settings(_env_file=env_file).oj_judge_platform == "linux"
+
+
+def test_empty_platform_value_falls_back_to_linux(tmp_path) -> None:
+    env_file = tmp_path / "judge.env"
+    env_file.write_text("OJ_JUDGE_PLATFORM=\n", encoding="utf-8")
+    assert Settings(_env_file=env_file).oj_judge_platform == "linux"
+
+
+def test_linux_uses_bound_language_profile_not_key_defaults() -> None:
+    profile = build_execution_profile("linux", Settings(_env_file=None))
+    legacy = _profile(
+        "cpp17",
+        source_filename="legacy.cpp",
+        artifact_name="legacy.bin",
+        compile_argv=["/usr/bin/g++", "legacy.cpp", "-O1", "-o", "legacy.bin"],
+        run_argv=["/w/legacy.bin", "--legacy"],
+    )
+    spec = profile.language_spec(legacy)
+    assert spec.source_filename == "legacy.cpp"
+    assert spec.artifact_name == "legacy.bin"
+    assert spec.compile_argv == ("/usr/bin/g++", "legacy.cpp", "-O1", "-o", "legacy.bin")
+    assert spec.run_argv == ("/w/legacy.bin", "--legacy")
+    assert profile.artifact_destination(spec) == "/w/legacy.bin"
+
+
+def test_windows_keeps_platform_commands_and_falls_back_for_unknown() -> None:
+    profile = build_execution_profile("windows", Settings(_env_file=None))
+    cpp = profile.language_spec(_profile("cpp17"))
+    assert cpp.compile_argv[0] != "fallback-compile"
+    assert cpp.artifact_name == "main.exe"
+    assert profile.artifact_destination(cpp) == "main.exe"
+
+    custom = profile.language_spec(_profile("custom"))
+    assert custom.compile_argv == ("fallback-compile",)
+    assert custom.run_argv == ("fallback-run",)
+
+
+class _RecordingClient:
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.deleted: list[str] = []
+
+    async def run(self, request: dict[str, Any]) -> JudgeResult:
+        self.requests.append(request)
+        cmd = request["cmd"][0]
+        if cmd["args"][0] == "/usr/bin/g++":
+            artifact = cmd["copyOutCached"][0]
+            return JudgeResult(status="Accepted", file_ids={artifact: "artifact-1"})
+        return JudgeResult(
+            status="Accepted",
+            file_ids={"/w/.out": "out-1", "/w/.err": "err-1"},
+        )
+
+    async def upload_file(self, name: str, content: bytes) -> str:
+        return "input-1"
+
+    async def download_file(self, file_id: str) -> bytes:
+        return b"ok\n" if file_id == "out-1" else b""
+
+    async def delete_file(self, file_id: str) -> None:
+        self.deleted.append(file_id)
+
+
+async def test_linux_worker_requests_use_each_bound_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        runner, "execution_profile", build_execution_profile("linux", Settings(_env_file=None))
+    )
+    monkeypatch.setattr(runner, "_read_case_file", lambda storage_key, rel_path: b"ok\n")
+    client = _RecordingClient()
+    case = SimpleNamespace(id=1, input_key="001.in", answer_key="001.out", ordinal=1)
+    profiles = [
+        ("legacy-a.cpp", "legacy-a.bin", "-O1", "/w/legacy-a.bin"),
+        ("legacy-b.cpp", "legacy-b.bin", "-O0", "/w/legacy-b.bin"),
+    ]
+    for index, (source_name, artifact, opt, run_path) in enumerate(profiles):
+        profile = _profile(
+            "cpp17",
+            source_filename=source_name,
+            artifact_name=artifact,
+            compile_argv=["/usr/bin/g++", source_name, opt, "-o", artifact],
+            run_argv=[run_path, f"--variant={index}"],
+        )
+        ctx = SimpleNamespace(
+            profile=profile,
+            submission=SimpleNamespace(source_code="int main(){}"),
+            version=SimpleNamespace(checker="tokens"),
+            limits={"cpu_ms": 1000, "wall_ms": 2000, "memory_bytes": 65536, "output_bytes": 1024},
+            storage_key="suite",
+        )
+        compiled = await runner._compile(client, ctx, ctx.submission.source_code)
+        assert compiled.ok and compiled.artifact_id == "artifact-1"
+        compile_request = client.requests[-1]["cmd"][0]
+        assert compile_request["args"] == ["/usr/bin/g++", source_name, opt, "-o", artifact]
+        assert compile_request["copyIn"] == {source_name: {"content": "int main(){}"}}
+        assert compile_request["copyOutCached"] == [artifact]
+
+        verdict, *_ = await runner._run_case(
+            client, ctx, compiled.artifact_id, "int main(){}", case
+        )
+        assert verdict == "AC"
+        run_request = client.requests[-1]["cmd"][0]
+        assert run_request["copyIn"] == {run_path: {"fileId": "artifact-1"}}
+        assert run_request["args"][3:] == [run_path, f"--variant={index}"]
+        assert run_request["copyOutCached"] == ["/w/.out", "/w/.err"]

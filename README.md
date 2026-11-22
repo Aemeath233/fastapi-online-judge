@@ -51,9 +51,9 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 ### 判题执行模式（Windows 原生 / Linux 镜像）
 
-编译命令、工作路径、环境变量、产物名与输出收集集中在 `backend/app/judge/execution.py`。选择顺序：`OJ_JUDGE_PLATFORM=windows|linux` 显式覆盖；未设置时，Windows 上的 Worker 选 Windows，其他环境选 Linux。
+编译命令、工作路径、环境变量、产物名与输出收集集中在 `backend/app/judge/execution.py`，平台与 Windows 工具路径由现有 `Settings` 从 `backend/.env` 或进程环境读取（进程环境优先）。默认 `linux`：Windows Worker 连接 WSL2/Linux 沙箱无需额外配置；Windows 原生判题必须显式设置 `OJ_JUDGE_PLATFORM=windows`。
 
-**Linux（生产与验收默认）**：使用 `deploy/judge` 构建的 `fastapi-oj-judge:1.14.0`，工作目录 `/w`，`/bin/sh` + `ulimit -f` 限制输出，`copyOutCached` 收集原始字节，C++ 产物为 `main`，编译/运行命令为 `/usr/bin/g++`、`/usr/bin/python3`。
+**Linux（生产与验收默认）**：使用 `deploy/judge` 构建的 `fastapi-oj-judge:1.14.0`，工作目录 `/w`，`/bin/sh` + `ulimit -f` 限制输出，`copyOutCached` 收集原始字节。编译/运行命令、源码名与产物名来自提交绑定的 `language_profiles` 版本（默认种子为 `/usr/bin/g++`、`/usr/bin/python3`、产物 `main`），历史提交重判仍使用原绑定的语言配置。
 
 ```bash
 # go-judge 与 API/Worker 同机：compose.dev.yml 已发布 5050
@@ -80,7 +80,7 @@ OJ_JUDGE_PLATFORM=windows
 
 4. 正常启动 API、Dispatcher 与 Worker。Worker 必须在 Windows 进程内运行；平台配置会为子进程重建 `PATH`（g++ 所在目录、`System32`、`Windows`）并设置 `SystemRoot` 与 Python UTF-8 变量。
 
-Windows 模式使用原生进程、相对文件名与 `main.exe`，stdout/stderr 由 go-judge `files` 直接收集，输出上限由 `files.max` 判定；不使用 shell 重定向、`ulimit` 或 `copyOutCached`。由于没有 cgroup/ulimit，CPU、内存和进程数依赖 go-judge 的 Windows 原生限制，隔离强度弱于 Linux 容器，只建议用于开发与本机验收。未知语言仍回退数据库 `language_profiles` 中的 Linux 命令。
+Windows 模式使用原生进程、相对文件名与 `main.exe`。运行阶段通过 `cmd.exe /d /s /c` 把 stdout/stderr 重定向到任务临时文件，再用 `copyOutCached` + `/file/{id}` 取回原始字节，避免 `files` 的 JSON 字符串破坏非 UTF-8 输出；`copyOutMax` 与下载后的字节长度共同映射 OLE，空输出按合法零字节处理。由于没有 cgroup/ulimit，CPU、内存和进程数依赖 go-judge 的 Windows 原生限制，隔离强度弱于 Linux 容器，只建议用于开发与本机验收。Windows 内置 C++17/Python 命令；其他语言回退数据库 `language_profiles` 配置。
 
 ### 同源预览生产构建
 

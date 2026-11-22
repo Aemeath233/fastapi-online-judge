@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -82,6 +83,10 @@ class Settings(BaseSettings):
     judge_stderr_bytes: int = 262144
     judge_compile_log_bytes: int = 262144
     judge_budget_overhead_seconds: int = 5
+    # 平台执行配置：默认连接 Linux 沙箱；Windows 原生判题须显式启用
+    oj_judge_platform: Literal["linux", "windows"] = "linux"
+    oj_windows_gpp: str = ""
+    oj_windows_python: str = ""
 
     # 提交限流与待判配额（API_CONTRACT §5.1；[可逆] 默认值）
     submit_rate_per_minute: int = 30
@@ -108,6 +113,15 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
     log_json: bool = False
+
+    @field_validator("oj_judge_platform", mode="before")
+    @classmethod
+    def _normalize_judge_platform(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "linux"
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @model_validator(mode="after")
     def _build_database_url(self) -> Settings:
