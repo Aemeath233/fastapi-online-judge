@@ -1791,7 +1791,7 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 
 | 配置 | 50 并发 p95 | 100 并发 p95 | 实测吞吐 |
 | --- | --- | --- | --- |
-| 1 API | 674.1 ms | 1,313.7 ms | 约 141–144 rps |
+| 1 API | 548.9–674.1 ms | 1,313.7 ms | 约 141–148 rps |
 | 2 API | **360.0–441.1 ms** | 1,108.4 ms | 约 234–277 rps |
 
 资源：1 API 100 并发 backend CPU 94–99%、PG 46–63%、47 连接；2 API 100 并发各 API 94–98%、PG 89–99%、47 连接；2 API 50 并发各约 95%、PG 98–106%。`max_connections=100`，API 合计 40、worker/dispatcher 各 20+20，采样峰值 49，无 pool timeout 日志；应用未暴露池等待指标。
