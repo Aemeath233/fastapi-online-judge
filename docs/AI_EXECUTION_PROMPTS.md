@@ -2,7 +2,7 @@
 
 配套文档为 `IMPLEMENTATION_PLAN.md` 与 `ACCEPTANCE_CHECKLIST.md`。先把三份文件放进执行 AI 的工作区，再发送下面的总控 Prompt。后续按 P0 至 P7 逐阶段发送任务。
 
-A12R 在 `d398937` 通过独立复核。下一步执行 [首个发版候选 Prompt](RELEASE_CANDIDATE_PLAN.md#5-完整执行-prompt)，按 A8.9 集中验证。
+首个发版候选 `d398937` 的 A8.9 实测已记录。下一步按 [容量复测 Prompt](RELEASE_CANDIDATE_PLAN.md#6-a89-容量复测-prompt) 补齐受理速率与目标读取容量。
 
 建议每阶段保留一个可回退提交。由执行者在阶段结束时更新实施状态，下一次对话先读取状态文件继续。
 
