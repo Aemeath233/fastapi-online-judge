@@ -656,6 +656,17 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 
 **独立复核通过（`db1b216`）**。独立启动原生 Windows go-judge v1.14.0，`tests/test_judge_windows.py` **3 passed，20.35 s**。`tests_unit` **49 passed**（含 stderr 下载/清理回归），判题/Worker 定向 **37 passed、1 skipped**，Ruff、格式检查、mypy 通过。跳过项为真实 Linux Worker 集成用例，本轮沿用交付报告 §15.3 的 Linux AC 冒烟证据。
 
+### A8.9 首个发版候选
+
+候选代码基线 `d398937`，见 [发版候选方案与 Prompt](RELEASE_CANDIDATE_PLAN.md)。
+
+- [x] 生产形态空库启动与单迁移通过，锁文件、镜像标识、后端全量及前端构建结果有记录。WSL2 生产 Compose 项目 `oj-rc` 空库启动，`oj-rc-migrate-1` 退出码 0，HTTP/HTTPS `live/ready` 200；候选 `d398937`、`uv.lock`/`pnpm-lock.yaml` SHA256、六个镜像 ID/digest 已记录。后端全量 **344 passed / 56 skipped**，真实判题 **28 passed**，备份用例 **25 passed**，Ruff/格式/mypy/`uv lock --check` 通过；前端冻结锁文件安装、**101 passed**、类型检查与生产构建通过。详见交付报告 A8.9 §1–§2。
+- [x] 实测真实 Linux go-judge 与 Worker；Windows 开发模式实测或待验单独注明。go-judge v1.14.0（privileged、cgroupns=host、parallelism=2，g++ 13.3.0 / Python 3.12.3）下 `OJ_REAL_JUDGE=1` 跑 `tests/test_judge_real.py tests/test_p5_worker.py` **28 passed，45.12 s**；C++/Python 判定与 Worker 连续任务均通过。Windows 原生本轮未在 Linux 候选栈重跑，沿用 A8R 的 3 passed 证据，MLE/RE 仍待验证。详见 §2–§3。
+- [x] 真实 Nginx 同源 HTTPS、会话 Cookie/CSRF、权限边界及用户和管理员浏览器闭环通过。`tls` nginx（1.27-alpine，18443）→ nginx → backend；`oj_session` 为 `HttpOnly; SameSite=Lax; Secure`，缺 CSRF 403 `CSRF_TOKEN_MISSING`、错令牌 403 `CSRF_TOKEN_INVALID`，登录限流 429 且伪造 XFF 无效。浏览器走通管理员选题/排序/保存/发布/重开、批量重判与开赛锁定 409、账号禁用启用与一次性密码恢复；用户注册/练习 AC/状态与练习榜、比赛报名/私有题 AC/比赛榜；匿名私有题与他人源码均 404。截图见 `docs/rc-evidence/`，详见 §4。
+- [x] 记录 50/100 并发读取、20 次/秒提交、排队和执行、持续判题查榜结果与容量结论。50 并发 **182.9 rps、p95 448.4 ms**（达标、0 错误）；100 并发 **p95 1,112.9 ms**（未达 500 ms，单 API 进程 CPU 约 95% 为瓶颈）。20 次/秒提交 600 次尝试、480 受理且全部 AC、0 SE、attempts 均 1；等待 p95 40.98 s、执行 p95 0.29 s；持续判题时榜单 6.3–18.6 ms。详见 §5。
+- [x] 实测任务故障恢复、备份切换与重建后的历史重判，记录耗时与回退路径。判题中强杀 Worker 后 attempts=2、约 77 s 终态 TLE；broker 丢失后约 60 s 重投、67 s 终态 AC；judge 重启后提交 1 s 内 AC。备份 0.26 s、恢复 0.76 s 到空库与卷内新目录，计数与逐文件 SHA256 一致，重建榜单后新 API/Worker 对历史比赛提交重判 generation 3 AC 且仍绑定私有题 v1。回退镜像标签与备份路径见 §6–§7。
+- [x] 交付报告绑定候选提交，逐项标明通过、跳过、失败与上线阻断。交付报告新增 A8.9 章节，绑定 `d398937`、环境、镜像、命令、通过/跳过项、容量与恢复数据、已知限制及回退路径。结论：候选范围无上线阻断缺陷；100 并发 p95 超 500 ms 为目标未达，建议扩容 API 或按 50 并发容量上线。
+
 ## A9 高优先级回归集合
 
 每次改动认证、版本、判题状态或比赛计分时，优先回归以下行为。
@@ -729,3 +740,5 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 切换比赛后，旧详情响应无法覆盖当前标题与绑定，旧表单不可提交。`AdminContestDetailView.spec.ts` 用挂起的 A GET 切到 B：B 展示后释放 A，标题与绑定仍为 B；B 详情返回前页面无“保存配置”。`load()` 每次切赛递增页面代次、清空旧 `contest` 与表单，旧成功/失败/finally 均不更新。
 - [x] 保存、发布、取消的目标 ID 在发起时固定，具备确认、CSRF 和响应的有效性保护。切赛或卸载后尚未发出的操作失效。保存/发布/取消在发起时捕获 `targetId + pageSeq`，`store.write` 回调内于 CSRF 获取/刷新后、发送前复检；响应与 finally 仅更新仍拥有该操作的页面。用例覆盖：A 保存等待 CSRF 时切 B 不发 PATCH；取消确认挂起时切 B 不取消；已发送保存的迟到响应不覆盖 B。浏览器甲保存后回切仍显示 v1。
 - [x] 重选同一题保持原绑定的历史版本，切换题目仍按原逻辑选版本。组件用例以已绑定 v1、当前发布 v2 重选同题，`versionId/versionNo` 保持 v1 且不重复请求版本；切换不同题仍清空旧版本并按当前发布预选，既有换题倒序响应与排序用例继续通过。服务端回读比赛甲 `A:1/1/v1`（重选并保存后未变）。
+
+**独立复核通过（`d398937`）**。切赛与选题定向 Vitest **10 passed**，全量前端 **101 passed**，`pnpm type-check` 通过。构建和浏览器证据沿用交付记录。下一步按 A8.9 验证首个发版候选。

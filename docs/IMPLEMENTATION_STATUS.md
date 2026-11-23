@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-22。A12 及 A12R 切赛与历史绑定补修完成；可按 A8 准备首个发版候选。
+最后更新为 2026-11-23。A12R 已通过独立复核，首个发版候选待验证。
 
 ## 当前进度
 
@@ -19,9 +19,10 @@
 | Windows 原生判题适配 | ✅ A8.6–A8.8 定向验证通过，A8.8 独立复核通过（`db1b216`） | A8.6、A8.7、A8.8；完整 E2E/压测待发版候选 |
 | 账号管理与密码恢复 | ✅ A10 已交付，A10R 独立复核通过（`aa62e29`） | A10、A10R；完整 E2E/压测待发版候选 |
 | 题库练习进度与通过率 | ✅ A11 已交付，A11R 独立复核通过（`1c4efe3`） | A11、A11R；完整 E2E/压测待发版候选 |
-| 比赛后台选题与版本绑定 | ✅ A12 已交付（`10a5e7c`），A12R 补修完成（2026-11-22） | A12、A12R；完整 E2E/压测待发版候选 |
+| 比赛后台选题与版本绑定 | ✅ A12 已交付，A12R 独立复核通过（`d398937`） | A12、A12R |
+| 首个发版候选 | 方案完成，待验证 | A8.9 |
 
-**A12R 已完成定向补修。** A12R 复核后按 A8 集中验证同源 HTTPS、真实判题、完整 E2E、容量与恢复。
+**从 `d398937` 执行 [首个发版候选验证](RELEASE_CANDIDATE_PLAN.md)。** 按 A8.9 集中验证同源 HTTPS、真实判题、完整 E2E、容量与恢复。
 
 仓库状态：git 已 init；已存在 `AGENTS.md`、`.gitignore`、`backend/`（含 `uv.lock`、`data/testdata` 已 gitignore）、`frontend/`（含 `pnpm-lock.yaml`、`src/api/schema.d.ts`、Monaco 依赖）、`deploy/`（`compose.dev.yml`、`compose.test.yml`、`judge/`、`nginx/oj.conf`）、`docs/openapi.json`；P1–P6 阶段均已保留可回退提交。
 
@@ -1735,3 +1736,41 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 浏览器路径：比赛甲（绑定历史 v1）→ 重选同一私有题仍为 v1 → 保存后仍 v1 → 切比赛乙显示乙与公开题 → 回切甲仍为 v1。服务端回读 `contest=1 A:1/1/v1`、`contest=2 A:2/3/v1`。
 
 未验项：完整 E2E、全量后端回归、压测、故障演练与 HTTPS 留到发版候选。回退方式为撤销本轮提交。
+
+**独立复核（`d398937`，2026-11-23）**。`pnpm test src/views/admin/AdminContestDetailView.spec.ts src/components/ContestProblemBindings.spec.ts` **10 passed**，`pnpm test` **101 passed**，`pnpm type-check` 通过。切赛时的详情、等待 CSRF 的保存、取消确认、已发送保存的迟到结果与重选同题均有用例覆盖。构建和浏览器采用交付时的证据。
+
+## A8.9 首个发版候选验证完成（2026-11-23）
+
+候选基线 `d398937`，在 WSL2 生产 Compose 隔离栈 `oj-rc` 完成验收；详情、命令与证据见[交付报告](DELIVERY_REPORT.md) A8.9 章节。
+
+### 1. 启动与门禁
+
+- 空库启动 + 单迁移容器退出 0；HTTP/HTTPS `live`/`ready` 均 200。
+- 后端 `pytest -q tests tests_unit` **344 passed / 56 skipped（117.39 s）**；真实判题 `OJ_REAL_JUDGE=1` 跑 `test_judge_real.py test_p5_worker.py` **28 passed（45.12 s）**；备份用例 **25 passed（107.67 s）**。
+- Ruff、`format --check`、mypy、`uv lock --check` 通过；前端冻结锁文件安装、**101 passed**、类型检查和生产构建通过。
+- 候选提交、两个锁文件 SHA256、镜像 ID/digest、PostgreSQL 17.11、Redis 7.4.12、go-judge v1.14.0（g++ 13.3.0 / Python 3.12.3）均已记录。
+
+### 2. HTTPS 与浏览器闭环
+
+- `tls` nginx 1.27-alpine 同源 HTTPS：`oj_session` 为 `HttpOnly; SameSite=Lax; Secure`；无/错 CSRF 分别 403 `CSRF_TOKEN_MISSING`/`CSRF_TOKEN_INVALID`；登录限流 429，伪造 XFF 无效。
+- 管理员：选题加题→上下移→保存→重开绑定保持→发布；批量重判比赛提交 generation 2 AC；开赛后只读且 PATCH 409；禁用/启用账号、发放一次性凭据。
+- 用户：注册→练习提交 AC→题库“已通过”与练习榜→比赛报名→私有题 AC→比赛榜；重置密码后新密码可登录、旧密码被拒。
+- 权限：匿名私有题 404；匿名与他人源码 404；他人访问私有题 404。截图见 `docs/rc-evidence/`。
+
+### 3. 容量
+
+- 1,000 题 / 10,000 提交 / 100 账号（SQL 种子，60 个受控会话）。
+- 50 并发混合读取：**182.9 rps，p95 448.4 ms，0 错误**，达到 500 ms 目标。
+- 100 并发：**p95 1,112.9 ms**，0 错误，未达目标；backend 单 API 进程 CPU 89.8–96.8%，为瓶颈，建议 `--workers`/多副本扩容后复测。
+- 20 次/秒提交 30 s：600 次尝试，480 受理（120 次 429 账号间隔限流），480/480 AC、0 SE、attempts 均 1；等待 p95 40.98 s，执行 p95 0.29 s；持续判题时比赛榜 6.3–18.6 ms。
+
+### 4. 故障恢复与备份切换
+
+- 判题中强杀 Worker：租约回收后重试，attempts=2，约 77 s 终态 TLE，单一 run。
+- Redis broker 丢失：约 60 s 后 Dispatcher 重投，67 s 终态 AC，attempts=1，单 run、2 条 outbox。
+- go-judge 重启后提交 1 s 内 AC。
+- 备份 0.26 s（users 103 / problems 1002 / submissions 10485 / suites 3 / cases 6，逐文件 SHA256）；恢复 0.76 s 到空库与卷内新目录，计数与哈希一致；重建练习榜 102 条、比赛榜 1 条；恢复目标 API/Worker 对历史比赛提交重判 generation 3 AC，仍绑定私有题 v1。
+
+### 5. 结论、限制与回退
+
+候选范围内无上线阻断缺陷，可作首个发版候选。已知限制：100 并发 p95 超 500 ms；Windows 原生判题本轮未重跑（MLE/RE 待验证）；容量数据为 SQL 种子；外层 TLS 代理未单独验证。回退：保留 `rc-d398937` 镜像与备份 `rc-20261123T0445Z`，按交付报告 A8.9 §7 恢复上一镜像/数据。

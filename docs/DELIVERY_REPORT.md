@@ -717,3 +717,132 @@ TARGET_TEST_DATA_DIR=/srv/oj-restored/testdata bash deploy/backup/restore.sh
 | 持续判题时查询排行榜 | 未执行（无沙箱）；读取压测含比赛榜 |
 | 缓存失效后榜单重建 | 通过（冷 38.7 ms / 重建 1.71 s） |
 | 超载限流与积压恢复 | 积压恢复通过；超载突发未执行 |
+
+## A8.9 首个发版候选验证（`d398937`，2026-11-23）
+
+在 WSL2 Linux 上用生产 Compose、真实 Nginx HTTPS、真实 go-judge 与独立测试栈完成候选验证。除本文档改动外，候选源码即 `d398937`。结论：**候选范围内未发现上线阻断缺陷**；100 并发读取 p95 1.11 s 未达 500 ms 目标，建议上线前按 API 多进程/多副本扩容，详见 §6。
+
+### 1. 候选、锁文件与环境
+
+| 项 | 实测 |
+| --- | --- |
+| 候选提交 | `d398937f5468e92fb0f6d282ef4d59c9531abdaa`（工作区仅 A12R 复核文档改动） |
+| `backend/uv.lock` SHA256 | `9ee188447d0090f0663567a44c560b95c6629b2f894eda0abe56fb9f669aee3f` |
+| `frontend/pnpm-lock.yaml` SHA256 | `a2d4deb1de5b3ac3a6d868d31776c2dc6c0981be07507154a9a8e48d072f4534` |
+| 主机 | WSL2 Linux 6.18.58.1-microsoft-standard，16 vCPU，MemTotal 4,009,860 kB |
+| Docker / Compose | Docker 29.9.3 / Compose v5.7.0 |
+| PostgreSQL / Redis | PostgreSQL 17.11 / Redis 7.4.12 |
+| 判题沙箱 | go-judge v1.14.0，`privileged=true`、`cgroupns=host`，`-parallelism=2`；g++ 13.3.0、Python 3.12.3 |
+| 编排 | Compose 项目 `oj-rc`，HTTP 18080、HTTPS 18443、judge-proxy 127.0.0.1:15050，库 `oj_rc`，独立 pgdata/redisdata/testdata/backups 卷 |
+| 镜像 | backend `fastapi-oj-backend:rc-d398937`（`e9697cad2752`，digest `sha256:e9697cad…872c`）；frontend `fastapi-oj-frontend:rc-d398937`（`eb892d2c8a4e`）；judge `fastapi-oj-judge:1.14.0`（`025435e36cfb`）；postgres:17 `748a18a54d38`；redis:7 `2e3eb11462c4`；nginx:1.27-alpine `65645c7bb6a0` |
+| 迁移 | `oj-rc-migrate-1` 退出码 0（2026-11-23T04:10:41Z）；`live`/`ready` 在 HTTP 与 HTTPS 均 200 |
+| 独立测试栈 | `fastapi-oj-test`（15432/16379），与 RC 数据隔离 |
+
+构建与启动命令（工作区根目录）：
+
+```bash
+docker compose -p oj-rc -f deploy/compose.prod.yml --env-file /mnt/c/Users/mjr/AppData/Local/Temp/oj-rc/oj-rc.env \
+  -f /mnt/c/Users/mjr/AppData/Local/Temp/oj-rc/override.yml up -d --build
+```
+
+### 2. 回归与静态门禁
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| 后端全量 | `pytest -q tests tests_unit` | **344 passed / 56 skipped，117.39 s** |
+| 真实判题 | `OJ_REAL_JUDGE=1 JUDGE_URL=http://127.0.0.1:15050 JUDGE_AUTH_TOKEN=… pytest tests/test_judge_real.py tests/test_p5_worker.py` | **28 passed，45.12 s** |
+| 备份用例 | 生产镜像内 `UV_PROJECT_ENVIRONMENT=/tmp/venv pytest tests/test_p6r_backup.py` | **25 passed，107.67 s** |
+| 后端静态 | `ruff check .`、`ruff format --check .`、`mypy app`、`uv lock --check` | 全部通过 |
+| 前端依赖 | `pnpm install --frozen-lockfile` | 通过 |
+| 前端测试 | `pnpm test` | **18 files / 101 passed** |
+| 前端类型/构建 | `pnpm type-check`、`pnpm build` | 通过（仅既有 Monaco chunk 体积提示） |
+
+跳过项为需显式启用的真实沙箱/Windows 原生/外部依赖用例；真实沙箱与备份用例已在上表单列实跑。Windows 原生开发模式本轮未在 Linux 候选栈重跑，沿用 A8R 的 `tests/test_judge_windows.py` **3 passed** 证据，MLE/RE 仍为待验证项。
+
+### 3. HTTPS、Cookie、CSRF 与限流
+
+入口链：浏览器 → `tls`（nginx 1.27-alpine，18443，自签证书）→ `nginx`（80）→ `backend`（8000）。实际传入 `SESSION_COOKIE_SECURE=true`，`ALLOWED_ORIGINS=https://127.0.0.1:18443,https://localhost:18443`。
+
+| 项 | 实测 |
+| --- | --- |
+| 会话 Cookie | `Set-Cookie: oj_session=…; HttpOnly; SameSite=lax; Secure` |
+| 无 CSRF 的写请求 | 403 `CSRF_TOKEN_MISSING` |
+| 错误 CSRF | 403 `CSRF_TOKEN_INVALID` |
+| 登录限流 | 同 IP 连续失败 8 次后 429，`Retry-After: 42`；伪造 `X-Forwarded-For` 仍被 429（只信任 Nginx 地址） |
+| 健康检查 | HTTP 18080 / HTTPS 18443 的 `live`、`ready` 均 200 |
+
+### 4. 浏览器闭环（真实 Nginx HTTPS）
+
+Playwright + 本机 Chrome，`ignoreHTTPSErrors`，截图见 [rc-evidence](rc-evidence/)。
+
+| 路径 | 断言 | 证据 |
+| --- | --- | --- |
+| 管理员编辑比赛 | 加公开题为第二题、上下移动恢复原序、保存成功 | [01](rc-evidence/01-admin-reordered.png) |
+| 重开详情 | 顺序与绑定保持 `A=私有题 v1(id 2/2)`、`B=公开题 v1(id 1/1)` | [02](rc-evidence/02-admin-bindings-reopen.png)、[03](rc-evidence/03-admin-published.png) |
+| 发布 | 状态 `published`，phase `upcoming`，绑定版本不变 | 同上 |
+| 普通用户练习 | 注册→搜索→提交 C++→终态 AC | [04](rc-evidence/04-user-practice-ac.png) |
+| 练习状态与榜单 | 题库行显示“已通过”；练习榜出现 rcuser（solved=1） | [05](rc-evidence/05-user-practice-status.png)、[06](rc-evidence/06-user-practice-ranking.png) |
+| 比赛 | 报名→到点开赛→打开私有题 A→提交→AC | [09](rc-evidence/09-user-contest-ac.png) |
+| 比赛榜 | rcuser 排名 1、通过 1、非临时结果 | [10](rc-evidence/10-user-contest-standings.png) |
+| 管理员批量重判 | 提批成功；`/contests/1/submissions/11002` 回读 generation 2、verdict/effective 均 AC、绑定 `problem_version.id=2/v1`、attempts=1 | [12](rc-evidence/12-admin-batch-rejudge.png)、[21](rc-evidence/21-standings-after-rejudge.png) |
+| 开赛后锁定 | 页面提示“比赛已开始，配置只读”；PATCH 返回 409 `CONTEST_STARTED`；绑定仍 v1 | [13](rc-evidence/13-admin-contest-locked.png) |
+| 账号禁用/启用 | 禁用后登录被拒“账号已被禁用，请联系管理员”；启用成功 | [14](rc-evidence/14-admin-user-disabled.png)、[15](rc-evidence/15-disabled-login-rejected.png) |
+| 一次性密码恢复 | 管理端发放凭据→`/reset-password` 设置新密码→新密码登录；旧密码报“用户名或密码错误” | [17](rc-evidence/17-new-password-login.png)、[20](rc-evidence/20-old-password-rejected.png)（凭据截图未入库） |
+| 权限边界 | 匿名访问私有题 404；匿名/他人访问练习提交源码均 404；他人访问私有题 404 | [18](rc-evidence/18-anon-private-404.png)、[19](rc-evidence/19-other-user-permissions.png) |
+
+说明：练习提交详情接口对 `context=contest` 的提交按契约返回 404，比赛提交通过 `/api/v1/contests/{id}/submissions/{sid}` 读取；重判证据以该接口与数据库回读为准。
+
+### 5. 容量实测
+
+数据准备：SQL 种子 1,000 道公开已发布题、10,000 条已终态提交（8,000 AC / 2,000 WA）、100 个普通账号；预置 60 个受控会话绕过登录 IP 限流。RC 数据在种子前为 2 题、1 提交，压测后总量约 10,485 提交。
+
+读取（30 s 混合：匿名/登录题库 55%、个人页 25%、练习榜 15%、比赛榜 5%，HTTPS）：
+
+| 并发 | 请求数 | RPS | 错误率 | p50 | p95 | p99 | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 50 | 5,518 | 182.9 | 0 | 256.6 ms | **448.4 ms** | 517.3 ms | 达到 500 ms 目标 |
+| 100（2×50 客户端进程） | 4,807 | 约 157.6 | 0 | 608.3 ms | **1,112.9 ms** | 1,468.9 ms | 未达目标 |
+
+资源采样：backend CPU 89.8–96.8%（单 uvicorn 进程接近单核饱和），PostgreSQL 42.9–60.0%，Redis <4%，Nginx <9%，负载均值 ≤1.45；DB 连接池 20+20。单客户端进程跑 100 并发时 p95 2,096 ms，确认客户端 TLS/解析也会成为瓶颈，故 100 并发采用双客户端合并统计。**结论：当前单 API 进程形态在 50 并发混合读取下达标（约 183 rps），100 并发需扩容 API 进程/副本。**
+
+提交与积压（20 次/秒 × 30 秒，60 账号轮转，Python 3，真实测试集）：
+
+| 指标 | 实测 |
+| --- | --- |
+| 受理 | 600 次尝试，**480 受理（202）**，120 次 429 `RATE_LIMITED`（`retry_after=2`，账号间隔限流），无 5xx |
+| 判题结果 | 480/480 **AC**，0 SE；全部 generation=1、attempts=1；无同提交多 run |
+| 队列等待 | p50 22.95 s，p95 40.98 s；提交窗口结束后约 30 s 排空 |
+| 执行耗时 | p50 0.27 s，p95 0.29 s |
+| outbox | 481 条事件、无重复 dispatch_seq（多出 1 条为被清理的失败预跑事件，非重复投递） |
+| 持续判题时榜单 | 20 次采样全部 200，6.3–18.6 ms |
+
+第一次提交压测误用了无测试集的容量种子题，产生 556 条 SE；该批数据已删除并在真实测试集上重跑，上表为有效重跑结果，不计为产品缺陷。
+
+### 6. 故障恢复（仅候选隔离栈）
+
+| 场景 | 操作与结果 |
+| --- | --- |
+| 判题中强杀 Worker | 提交 12039 在 COMPILING 时 `docker kill` Worker（04:41:47），租约 04:42:47；75 s 后回到 QUEUED（attempt 1）；04:43:00 启动 Worker，04:43:04 终态 **TLE、attempts=2**，单一 run，无重复结果 |
+| Redis broker 丢失 | 停 Worker 后提交 12040（run 12041），Dispatcher 已发布后 `FLUSHDB 1`；run 保持 QUEUED；04:43:18 启动 Worker，Dispatcher 于约 60 s 后追加 seq=2 重投，04:44:19 **AC、attempts=1**，单 run、2 条 outbox |
+| go-judge 重启 | 04:44:27 重启 judge，04:44:30 提交，04:44:31 **AC、attempts=1** |
+
+### 7. 备份与切换
+
+| 阶段 | 实测 |
+| --- | --- |
+| 备份 | `deploy/backup/backup.sh`（生产镜像 + 仓库挂载）0.26 s；`db.dump` 791,039 B、SHA256 `7c985acd…b8df99`；`testdata.tar.gz` 579 B、SHA256 `5fda16f5…c2d74`；清单 v2 记录 users 103 / problems 1002 / versions 1003 / submissions 10485 / contests 1 / suites 3 / cases 6，12 个测试数据文件引用逐一校验 |
+| 恢复 | `deploy/backup/restore.sh` 0.76 s 恢复到**空库 `oj_rc_restored` + 卷内 `/data/testdata/restored`**；状态文件 `stage=complete`；`oj_restore_marker` 存在；计数与清单一致，001/002 输入输出 SHA256 与清单一致 |
+| 重建榜单 | 恢复目标 `rankings/practice/rebuild` 返回 102 条；`contests/1/standings/rebuild` 返回 1 条；读取榜单正常 |
+| 重建容器与历史重判 | 以恢复库/目录启动独立 API、Dispatcher、Worker（独立 Redis DB 3/4/5，复用 RC judge），`ready=200`；对历史比赛提交 11002 提批重判，生成 generation 3（run 12043）**AC、attempts=1**，`problem_version_id=2`（私有题 v1），恢复库 gen1–gen3 均为 ver=2 |
+
+回退路径：候选镜像按 `rc-d398937` 标签保留；回退部署即恢复上一镜像标签（工作区已有 `p7r` 镜像）。数据回退使用上述备份清单与 `restore.sh --force` 回到独立库/目录，再切回原 `oj_rc`；本次未删除原库与原测试数据卷。
+
+### 8. 已知限制与结论
+
+1. 100 并发读取 p95 1,113 ms，超过 500 ms 目标；瓶颈为单 API 进程（CPU 约 95%）与连接池，建议 `--workers`/多副本 + 连接池调优后复测。50 并发 p95 448 ms 达标。
+2. 20 次/秒提交在现有账号间隔限流下实际受理约 16/s（480/600），120 次 429 属预期限流；判题队列 p95 等待 41 s，执行 p95 0.29 s。
+3. Windows 原生判题本轮未重跑，MLE/RE 仍为待验证；容量数据为 SQL 种子，非 UI 创建。
+4. 外层 TLS 仅验证候选自带的 `tls` nginx 终止；若上线改为外层代理，需按实际代理链复核受信地址与 Cookie 域。
+5. 前端 Monaco chunk 体积提示仍在，不影响功能。
+
+**上线决策建议**：功能与安全路径通过，可作为首个发版候选；容量按 50 并发混合读取或先扩容 API 后上线。回退见上节。
