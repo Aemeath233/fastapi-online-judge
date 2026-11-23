@@ -169,3 +169,106 @@ describe('InlineSubmissionResult', () => {
     wrapper.unmount()
   })
 })
+
+
+describe('不可读结果停止轮询（A13R R3）', () => {
+  it.each([403, 404])('当前请求 %s 后停止，推进 6 秒与可见性变化不再请求', async (status) => {
+    vi.useFakeTimers()
+    try {
+      mocks.getSubmission.mockRejectedValue(
+        new ApiError({ code: status === 404 ? 'NOT_FOUND' : 'FORBIDDEN', message: '结果不可读' }, status),
+      )
+      const wrapper = mountResult()
+      await flushPromises()
+      expect(mocks.getSubmission).toHaveBeenCalledOnce()
+      expect(wrapper.text()).toContain('结果不可读')
+
+      vi.advanceTimersByTime(6000)
+      await flushPromises()
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(mocks.getSubmission).toHaveBeenCalledOnce()
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    }
+  })
+
+  it('手动重试只发 GET，仍不可读时再次停止且最多一个在途', async () => {
+    vi.useFakeTimers()
+    try {
+    let rejectRetry!: (error: unknown) => void
+    mocks.getSubmission
+      .mockRejectedValueOnce(
+        new ApiError({ code: 'NOT_FOUND', message: '结果不可读' }, 404),
+      )
+      .mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          rejectRetry = reject
+        }),
+      )
+    const wrapper = mountResult()
+    await flushPromises()
+    const retry = wrapper.findAll('button').find((button) => button.text() === '重试读取')
+    expect(retry).toBeDefined()
+
+    const firstClick = retry!.trigger('click')
+    const secondClick = retry!.trigger('click')
+    await Promise.all([firstClick, secondClick])
+    await flushPromises()
+    // 首次自动 GET + 一个仍在途的手动重试；同一轮连点被忽略
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(2)
+    rejectRetry(new ApiError({ code: 'NOT_FOUND', message: '结果不可读' }, 404))
+    await flushPromises()
+    vi.advanceTimersByTime(6000)
+    await flushPromises()
+    expect(mocks.getSubmission).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('短暂网络故障恢复后到终态并停止', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.getSubmission
+        .mockRejectedValueOnce(new TypeError('network'))
+        .mockResolvedValueOnce(detail())
+      const wrapper = mountResult()
+      await flushPromises()
+      expect(mocks.getSubmission).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(2000)
+      await flushPromises()
+      expect(mocks.getSubmission).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).toContain('通过 2/3')
+      vi.advanceTimersByTime(10000)
+      await flushPromises()
+      expect(mocks.getSubmission).toHaveBeenCalledTimes(2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('切号后的迟到 401 不注销新账号', async () => {
+    let rejectRequest!: (error: unknown) => void
+    mocks.getSubmission.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        rejectRequest = reject
+      }),
+    )
+    const wrapper = mountResult()
+    await flushPromises()
+    mocks.store.user = { id: '2' }
+    rejectRequest(new ApiError({ code: 'AUTH_REQUIRED', message: '登录已失效' }, 401))
+    await flushPromises()
+    expect(mocks.expireSession).not.toHaveBeenCalled()
+    expect(mocks.store.user?.id).toBe('2')
+    wrapper.unmount()
+  })
+})

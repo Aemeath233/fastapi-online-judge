@@ -88,11 +88,20 @@ const { start, stop, dispose, polling } = useRunPolling<View>({
   },
   onError: (error) => {
     if (disposed) return
-    if (error instanceof StaleResultError) {
+    if (error instanceof StaleResultError || !ownsResult()) {
       stop()
       return
     }
     loading.value = false
+    if (
+      error instanceof ApiError &&
+      (error.status === 403 || error.status === 404)
+    ) {
+      // 无权限或资源不存在是终态：保留可展示文案并停止自动刷新
+      stop()
+      errorMessage.value = error.message
+      return
+    }
     if (
       error instanceof ApiError &&
       (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
@@ -165,6 +174,7 @@ const effectiveTime = computed(() => {
 })
 
 function retry(): void {
+  if (polling.value) return
   errorMessage.value = ''
   loading.value = true
   start()

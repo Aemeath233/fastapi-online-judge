@@ -763,3 +763,13 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 个人中心 `/profile` 保留本人统计、已通过题目与提交入口，并增加「账号设置」；公开页 `/users/:username` 权限与口径不变，只有本人显示设置入口。设置页路径 `/settings` 直达验证通过。
 - [x] 管理写操作核对：题目保存/版本保存/发布/新建版本/上传/归档、比赛发布、批量重判、榜单重建、账号启停与重置凭据。已有逐行 pending、确认框、生命周期与目标 ID 保护保留；补齐题目详情各动作在途守卫与目标 ID 复核、比赛列表发布按行去重、取消报名守卫、运维重判/重建守卫与按钮禁用。
 - [x] 验证：前端 Vitest **21 files / 118 passed**，`pnpm type-check` 通过，`pnpm build` 通过（Monaco chunk 告警沿用）；后端 Ruff check、`format --check`（114 files）、mypy（75 files）通过，`tests_unit` **51 passed**。真实 Windows go-judge v1.14.0：alice 练习 C++ AC（页内 `通过 2/2`，URL 不变，详情可用）与比赛题 AC（URL 不变，比赛详情链接可用）。完整后端全量、发版压测、故障演练与 Linux E2E 按下一发版候选集中执行。
+
+## A13R A13 独立复核补修
+
+代码基线 `0e217f3`。复核在基线上复现三条失败：迟到昵称 PATCH 把新账号 `user.id` 写回旧账号；后台题目卸载后归档确认仍调用一次；内联详情 404 后 6 秒内轮询 4 次。本轮按会话、后台动作、轮询修复，A13 历史证据保留。
+
+- [x] 会话归属在 store 落实。`updateNickname`、`logout`、`changePassword` 在发起时捕获 `sessionSeq + 用户 ID`，首次取得 CSRF 后、CSRF 刷新重试前、写入 store 前复核；旧响应返回 `null/false`，不提示、不导航、不清理新会话。`ensureCsrf` 的旧 Promise 只清理自身，不释放新会话在途请求；旧 401 通过 `notifyUnauthorized:false` 先交调用方，只有当前会话 401 才 `expireSession()`。`authSession.spec.ts` **13 passed**：旧昵称 200 切到 B 后 `user.id` 仍为 B；旧 401 不注销 B 且不触发全局处理器；同账号重登旧响应作废；当前保存更新昵称、当前 401 清空登录态；换号后旧 403 不取新令牌、不重发，仅 1 次 PATCH；旧 CSRF finally 不释放新 Promise；旧退出/改密 200 与 401 均不清 B；正常退出/改密清空；当前 CSRF 失效只刷新并重试一次。
+- [x] 后台题目操作在确认后、CSRF 后与发送前复核归属。`AdminProblemDetailView.vue` 以 `lifecycle + user ID + isAdmin + sessionGeneration + problemId` 绑定动作，版本动作再绑定 `versionId`；表单/文件/目标在发起时快照。路由复用切换题目时递增 lifecycle、清空旧表单并加载新目标；详情、版本列表与版本读取的迟到响应按目标丢弃。归档确认挂起后卸载 → `archiveProblem` 0 次；确认通过但 CSRF 挂起时切题 → 0 次；保存等待 CSRF 时切题 → `updateProblem` 0 次；上传返回时已切到版本 12 → 不发送草稿绑定；有效归档只调用一次，取消后可重试。`AdminProblemDetailView.spec.ts` **6 passed**，切题后页面显示 `Problem 2`。
+- [x] 页内评测 403/404 收敛。`InlineSubmissionResult.vue` 对当前有效请求的 403/404 显示服务端文案并 `stop()`；6 秒推进与隐藏/可见切换不再发 GET。手动重试只发 GET，同一轮连点最多一个在途，再次 403/404 保持停止；短暂网络故障可按 2s/5s 恢复至 `FINISHED` 并停止；旧会话 401 不注销新账号，当前会话 401 仍按既有规则失效。`InlineSubmissionResult.spec.ts` **10 passed**（新增 403、404、手动重试、网络恢复、迟到 401 五项）。
+- [x] 定向与全量门禁：`pnpm test` **23 files / 142 passed**；`pnpm type-check` 通过；`pnpm build` 通过（Monaco chunk 告警沿用）。后端本轮无改动，沿用 A13 的 `tests_unit` 51 passed、Ruff 114 文件、mypy 75 文件记录。
+- [x] 浏览器边界：本轮未重启隔离栈，三个竞态由受控 Promise/假定时器确定性覆盖；A13 的真实 Windows go-judge 练习/比赛 AC 与页内结果证据继续有效。离页归档、404 轮询与换号迟到 401 的浏览器故障注入列为待跑项。

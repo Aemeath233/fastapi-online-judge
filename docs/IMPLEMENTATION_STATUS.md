@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-23。首个发版候选已完成隔离环境验证与容量复测；本机试用第一轮修订已交付，待独立验收。
+最后更新为 2026-11-23。本机试用 A13R 补修已交付，待独立复核。
 
 ## 当前进度
 
@@ -1812,7 +1812,7 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 
 2026-11-23 开始记录。试用期间收集现象与复现线索，集中出方案和修复。以下条目均待处理。
 
-第一轮修订已交付（本轮提交，父 `4b28c61`），见 [实施方案](LOCAL_TRIAL_REMEDIATION_PLAN.md)、[验收 A13](ACCEPTANCE_CHECKLIST.md#a13-本机试用第一轮修订) 和 [执行 Prompt](AI_EXECUTION_PROMPTS.md#15-本机试用第一轮修订-prompt)。
+第一轮修订已交付（`0e217f3`，父 `4b28c61`）；A13 独立复核补修已交付（本轮提交），见 [验收 A13](ACCEPTANCE_CHECKLIST.md#a13-本机试用第一轮修订)、[A13R](ACCEPTANCE_CHECKLIST.md#a13r-a13-独立复核补修) 与 [方案第 7 节](LOCAL_TRIAL_REMEDIATION_PLAN.md#7-a13r-独立复核补修)。
 
 ### 注册成功后又提示用户名已被使用
 
@@ -1871,3 +1871,43 @@ Windows 无 cgroup/ulimit，`copyOutMax` 不阻止进程继续写盘，隔离强
 ### 下一步
 
 等待独立验收本轮修订；通过后按目标部署配置和负载确定上线容量，再进入下一发版候选的完整回归。
+
+### A13 独立复核（`0e217f3`）
+
+复跑 `pnpm test` 得 21 文件 / 118 项通过，`uv run --frozen pytest -q tests_unit` 得 51 项通过。另用受控响应和假定时器验证三个现有用例未覆盖的边界，三项均复现。
+
+| 问题 | 复现与结果 | 复验要求 |
+| --- | --- | --- |
+| 迟到资料保存覆盖新账号 | 用真实 Pinia store 挂起账号 A 的昵称 PATCH，切换并登录账号 B，再返回 A 的成功响应。`updateNickname` 把 `user.id` 从 B 改回 A。 | 在 store 落状态前确认会话归属；旧成功和旧 401 不能改变新账号的登录态，真正有效的保存仍会更新昵称。复查改密和退出的会话写入。 |
+| 离开题目后台后仍发出归档 | 打开题目 A 的归档确认，卸载页面，再完成确认。`archiveProblem(A)` 仍被调用一次。 | 在确认之后和获取 CSRF 之后、实际发送之前复检页面、账号与目标。用同类时序核对保存、发布和上传。 |
+| 不可读的评测详情持续轮询 | 模拟当前内联详情返回 404，推进 6 秒，累计请求 4 次。 | 403/404 权限或资源终止时停止后台轮询，暂时网络错误仍可恢复；重试读取只发 GET。 |
+
+A13 主流程的 Windows 浏览器证据沿用交付记录。上述边界补修并复验后再关闭独立验收。
+
+A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](LOCAL_TRIAL_REMEDIATION_PLAN.md#7-a13r-独立复核补修)、[验收 A13R](ACCEPTANCE_CHECKLIST.md#a13r-a13-独立复核补修) 和 [执行 Prompt 第 16 节](AI_EXECUTION_PROMPTS.md#16-a13r-独立复核补修-prompt)。
+
+
+## A13R A13 独立复核补修（2026-11-23）
+
+代码基线 `0e217f3`，父提交 `4b28c61`。方案见 [LOCAL_TRIAL_REMEDIATION_PLAN.md §7](LOCAL_TRIAL_REMEDIATION_PLAN.md#7-a13r-独立复核补修)，验收见 A13R。
+
+### 已完成
+
+| 项 | 实现 |
+| --- | --- |
+| 会话归属 | `updateNickname`/`logout`/`changePassword` 捕获会话版本与用户 ID；首次 CSRF、刷新重试、写入 store 前复核；旧响应返回 `null/false`，不提示不导航；旧 401 走 `notifyUnauthorized:false` 由调用方先判归属；CSRF Promise 旧 finally 不释放新请求 |
+| 后台题目 | 页面 lifecycle + 会话代次 + 管理员角色 + 题目 ID 绑定，版本动作再绑版本 ID；路由复用清空并重载；归档确认后、CSRF 后、发送前复核；保存/发布/新建/上传/草稿绑定同规则；上传返回已切版本不再绑定 |
+| 页内轮询 | 当前 403/404 显示错误并停止；6 秒与可见性变化不再 GET；手动重试只 GET 且单在途；网络故障可恢复；旧 401 不影响新账号 |
+
+### 实际验证
+
+- `pnpm test` **23 files / 142 passed**；`pnpm type-check` 通过；`pnpm build` 通过（Monaco chunk 告警沿用）。
+- `authSession.spec.ts` **13 passed**，覆盖旧昵称 200/401、同号重登、当前保存/401、CSRF 刷新一次、旧 finally、旧退出/改密 200/401、正常退出/改密。
+- `AdminProblemDetailView.spec.ts` **6 passed**，覆盖离页确认、确认后 CSRF 挂起切题、保存等待 CSRF 切题、上传切版本不绑定、有效归档与取消重试。
+- `InlineSubmissionResult.spec.ts` **10 passed**，覆盖 403/404 停止、6 秒/可见性、手动重试单请求、网络恢复终态、迟到 401。
+- 后端本轮无改动，沿用 A13 的 `tests_unit` 51 passed、Ruff 114 文件、mypy 75 文件记录。
+- 浏览器：本轮未重启隔离栈，三个竞态由受控 Promise/假定时器覆盖；A13 真实 Windows go-judge 证据继续有效，浏览器故障注入列为待跑。
+
+### 下一步
+
+等待 A13R 独立复核；通过后关闭 A13，再按目标部署配置和负载进入下一发版候选。

@@ -946,3 +946,15 @@ uv run --with httpx --python 3.12 python submission_load_120.py
 | 真实评测 | Windows go-judge v1.14.0：练习 C++ AC（`通过 2/2`）与比赛题 AC，均在题目页内显示且 URL 不变；详情页 AC 可读 |
 
 未跑：完整后端全量、Linux E2E、发版压测与故障演练，按下一发版候选集中执行。
+
+## A13R A13 独立复核补修（2026-11-23）
+
+基线 `0e217f3`，父提交 `4b28c61`。方案见 [LOCAL_TRIAL_REMEDIATION_PLAN.md §7](LOCAL_TRIAL_REMEDIATION_PLAN.md#7-a13r-独立复核补修)。
+
+| 项 | 修复与证据 |
+| --- | --- |
+| 会话串号 | 昵称、改密、退出绑定会话版本与用户 ID；首次 CSRF、刷新前、写 store 前复核。旧昵称 200/401、同号重登、旧 403 不重发、旧退出/改密 200/401 均不改新账号；当前保存/401/CSRF 刷新正向通过。`authSession.spec.ts` 13 passed |
+| 后台离页归档 | 页面 lifecycle + 会话代次 + 管理员 + 题目/版本 ID 作用域；归档确认后、CSRF 后、发送前复核；切题清空并重载。离页确认、CSRF 挂起切题、保存挂起切题、上传切版本不绑定均 0 写入；有效归档一次、取消可重试。`AdminProblemDetailView.spec.ts` 6 passed |
+| 页内 403/404 | 当前请求 403/404 显示错误并停止；6 秒与隐藏/可见不再请求；手动重试只 GET 且单在途；网络故障可恢复终态；旧 401 不注销新账号。`InlineSubmissionResult.spec.ts` 10 passed |
+
+门禁：`pnpm test` **23 files / 142 passed**；`pnpm type-check`、`pnpm build` 通过。后端本轮无改动，沿用 A13 `tests_unit` 51 passed、Ruff 114 文件、mypy 75 文件记录。浏览器故障注入未重启隔离栈，列为待跑；A13 真实 Windows go-judge 证据保留。

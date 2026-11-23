@@ -52,9 +52,9 @@ function mountNav() {
 }
 
 function deferred() {
-  let resolve!: () => void
+  let resolve!: (value: boolean) => void
   let reject!: (error: unknown) => void
-  const promise = new Promise<void>((res, rej) => {
+  const promise = new Promise<boolean>((res, rej) => {
     resolve = res
     reject = rej
   })
@@ -118,7 +118,7 @@ describe('AppNav', () => {
     await button.trigger('click')
     await button.trigger('click')
     expect(mocks.logout).toHaveBeenCalledOnce()
-    pending.resolve()
+    pending.resolve(true)
     await flushPromises()
     expect(mocks.push).toHaveBeenCalledWith({ name: 'home' })
     wrapper.unmount()

@@ -25,8 +25,8 @@ async function saveProfile() {
   const actorId = store.user?.id
   savingProfile.value = true
   try {
-    await store.updateNickname(profile.nickname)
-    if (disposed || store.user?.id !== actorId) return
+    const updated = await store.updateNickname(profile.nickname)
+    if (!updated || disposed || store.user?.id !== actorId) return
     ElMessage.success('昵称已更新')
   } catch (error) {
     if (disposed || store.user?.id !== actorId) return
@@ -49,8 +49,8 @@ async function savePassword() {
   const actorId = store.user?.id
   savingPassword.value = true
   try {
-    await store.changePassword(password.current, password.next)
-    if (disposed) return
+    const changed = await store.changePassword(password.current, password.next)
+    if (!changed || disposed) return
     ElMessage.success('密码已修改，请重新登录')
     await router.push({ name: 'login' })
   } catch (error) {

@@ -14,6 +14,8 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const csrfToken = ref<string | null>(null)
   const sessionStatus = ref<SessionStatus>('uninitialized')
+  // 会话代次（A13R）：登录/退出/改密/失效均递增，用于作废旧页面操作
+  const sessionGeneration = ref(0)
 
   const isAuthenticated = computed(() => user.value !== null)
   const isAdmin = computed(() => user.value?.role === 'admin')
@@ -25,30 +27,70 @@ export const useAuthStore = defineStore('auth', () => {
   let csrfPromise: Promise<string> | null = null
   let csrfSeq = 0
 
+  interface SessionTicket {
+    version: number
+    userId: string | null
+  }
+
+  /** 旧会话操作：安静结束，不提示、不导航、不写当前账号。 */
+  class SessionStaleError extends Error {}
+
+  function currentTicket(): SessionTicket {
+    return { version: sessionSeq, userId: user.value?.id ?? null }
+  }
+
+  function ticketValid(ticket: SessionTicket): boolean {
+    return sessionSeq === ticket.version && (user.value?.id ?? null) === ticket.userId
+  }
+
+  function isAuthExpiry(error: unknown): boolean {
+    return (
+      error instanceof ApiError &&
+      (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
+    )
+  }
+
   async function ensureCsrf(force = false): Promise<string> {
     if (csrfToken.value && !force) return csrfToken.value
     if (csrfPromise) return csrfPromise
     const mySeq = ++csrfSeq
-    csrfPromise = authApi
-      .getCsrf()
-      .then((resp) => {
-        if (mySeq === csrfSeq) csrfToken.value = resp.csrf_token
-        return resp.csrf_token
-      })
-      .finally(() => {
-        csrfPromise = null
-      })
-    return csrfPromise
+    const request = authApi.getCsrf().then((resp) => {
+      if (mySeq === csrfSeq) csrfToken.value = resp.csrf_token
+      return resp.csrf_token
+    })
+    csrfPromise = request
+    // 旧会话的 finally 只清理自己持有的 Promise，不能释放新会话的在途请求
+    void request.then(
+      () => {
+        if (csrfPromise === request) csrfPromise = null
+      },
+      () => {
+        if (csrfPromise === request) csrfPromise = null
+      },
+    )
+    return request
   }
 
-  /** 携带 CSRF 的写请求；令牌失效时自动重取并重试一次。 */
-  async function write<T>(fn: (csrf: string) => Promise<T>): Promise<T> {
+  /**
+   * 携带 CSRF 的写请求；令牌失效时自动重取并重试一次。
+   * 传入 ticket 时，在首次取 CSRF 后、刷新令牌前后、真正发送前都复核会话归属。
+   */
+  async function write<T>(
+    fn: (csrf: string) => Promise<T>,
+    options: { ticket?: SessionTicket } = {},
+  ): Promise<T> {
+    const ticket = options.ticket
+    if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
     const csrf = await ensureCsrf()
+    if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
     try {
       return await fn(csrf)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'CSRF_TOKEN_INVALID') {
+        // 旧会话失效后不得刷新新会话令牌再重发旧请求
+        if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
         const refreshed = await ensureCsrf(true)
+        if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
         return await fn(refreshed)
       }
       throw error
@@ -58,6 +100,7 @@ export const useAuthStore = defineStore('auth', () => {
   /** 会话变化：作废在途恢复与 CSRF 响应（登录/注册/退出/改密后调用）。 */
   function invalidateSession(): void {
     sessionSeq += 1
+    sessionGeneration.value += 1
     csrfSeq += 1
     initPromise = null
     csrfPromise = null
@@ -138,25 +181,61 @@ export const useAuthStore = defineStore('auth', () => {
     return resp.user
   }
 
-  async function logout(): Promise<void> {
-    await write((csrf) => apiFetch<void>('/auth/logout', { method: 'POST', csrf }))
+  async function logout(): Promise<boolean> {
+    const ticket = currentTicket()
+    try {
+      await write(
+        (csrf) =>
+          apiFetch<void>('/auth/logout', {
+            method: 'POST',
+            csrf,
+            notifyUnauthorized: false,
+          }),
+        { ticket },
+      )
+    } catch (error) {
+      if (error instanceof SessionStaleError) return false
+      if (isAuthExpiry(error)) {
+        if (!ticketValid(ticket)) return false
+        expireSession()
+        return true
+      }
+      throw error
+    }
+    if (!ticketValid(ticket)) return false
     invalidateSession()
     user.value = null
     sessionStatus.value = 'anonymous'
+    return true
   }
 
-  async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
-    await write((csrf) =>
-      apiFetch<void>('/auth/change-password', {
-        method: 'POST',
-        body: { current_password: currentPassword, new_password: newPassword },
-        csrf,
-      }),
-    )
+  async function changePassword(currentPassword: string, newPassword: string): Promise<boolean> {
+    const ticket = currentTicket()
+    try {
+      await write(
+        (csrf) =>
+          apiFetch<void>('/auth/change-password', {
+            method: 'POST',
+            body: { current_password: currentPassword, new_password: newPassword },
+            csrf,
+            notifyUnauthorized: false,
+          }),
+        { ticket },
+      )
+    } catch (error) {
+      if (error instanceof SessionStaleError) return false
+      if (isAuthExpiry(error)) {
+        if (ticketValid(ticket)) expireSession()
+        return false
+      }
+      throw error
+    }
+    if (!ticketValid(ticket)) return false
     // 服务端撤销全部会话
     invalidateSession()
     user.value = null
     sessionStatus.value = 'anonymous'
+    return true
   }
 
   /** 匿名一次性凭据重置；成功后服务端撤销全部会话，本地同步清空会话与 CSRF。 */
@@ -173,18 +252,37 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStatus.value = 'anonymous'
   }
 
-  async function updateNickname(nickname: string): Promise<MeResponse> {
-    const resp = await write((csrf) =>
-      apiFetch<MeResponse>('/users/me', { method: 'PATCH', body: { nickname }, csrf }),
-    )
-    user.value = resp.user
-    return resp
+  async function updateNickname(nickname: string): Promise<MeResponse | null> {
+    const ticket = currentTicket()
+    try {
+      const resp = await write(
+        (csrf) =>
+          apiFetch<MeResponse>('/users/me', {
+            method: 'PATCH',
+            body: { nickname },
+            csrf,
+            notifyUnauthorized: false,
+          }),
+        { ticket },
+      )
+      if (!ticketValid(ticket)) return null
+      user.value = resp.user
+      return resp
+    } catch (error) {
+      if (error instanceof SessionStaleError) return null
+      if (isAuthExpiry(error)) {
+        if (ticketValid(ticket)) expireSession()
+        return null
+      }
+      throw error
+    }
   }
 
   return {
     user,
     csrfToken,
     sessionStatus,
+    sessionGeneration,
     isAuthenticated,
     isAdmin,
     ensureCsrf,

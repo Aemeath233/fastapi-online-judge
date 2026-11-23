@@ -168,8 +168,8 @@ describe('注册与登录防重入', () => {
 
 describe('设置页写操作防重入', () => {
   it('保存资料与修改密码各自在途时只发一次', async () => {
-    const profilePending = deferred<void>()
-    const passwordPending = deferred<void>()
+    const profilePending = deferred<unknown>()
+    const passwordPending = deferred<boolean>()
     mocks.updateNickname.mockReturnValue(profilePending.promise)
     mocks.changePassword.mockReturnValue(passwordPending.promise)
     const wrapper = mount(SettingsView, { global: globalStubs() })
@@ -187,8 +187,8 @@ describe('设置页写操作防重入', () => {
     await forms[1].trigger('submit')
     expect(mocks.changePassword).toHaveBeenCalledOnce()
 
-    profilePending.resolve()
-    passwordPending.resolve()
+    profilePending.resolve({ user: mocks.user })
+    passwordPending.resolve(true)
     await flushPromises()
     wrapper.unmount()
   })
