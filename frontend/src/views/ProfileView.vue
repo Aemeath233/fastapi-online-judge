@@ -109,11 +109,16 @@ watch(
           <p class="username">@{{ myProfile.user.username }}</p>
           <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
         </div>
-        <router-link
-          :to="{ name: 'submissions', query: { username: myProfile.user.username } }"
-        >
-          <el-button type="primary" plain>查看提交</el-button>
-        </router-link>
+        <div class="head-actions">
+          <router-link :to="{ name: 'settings' }">
+            <el-button plain>账号设置</el-button>
+          </router-link>
+          <router-link
+            :to="{ name: 'submissions', query: { username: myProfile.user.username } }"
+          >
+            <el-button type="primary" plain>查看提交</el-button>
+          </router-link>
+        </div>
       </header>
 
       <el-alert
@@ -156,11 +161,16 @@ watch(
           <p class="username">@{{ profile.user.username }}</p>
           <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
         </div>
-        <router-link
-          :to="{ name: 'submissions', query: { username: profile.user.username } }"
-        >
-          <el-button type="primary" plain>查看提交</el-button>
-        </router-link>
+        <div class="head-actions">
+          <router-link v-if="isSelf" :to="{ name: 'settings' }">
+            <el-button plain>账号设置</el-button>
+          </router-link>
+          <router-link
+            :to="{ name: 'submissions', query: { username: profile.user.username } }"
+          >
+            <el-button type="primary" plain>查看提交</el-button>
+          </router-link>
+        </div>
       </header>
 
       <h3>公开练习统计</h3>
@@ -229,6 +239,12 @@ watch(
 <style scoped>
 .profile {
   min-height: 240px;
+}
+
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .head {

@@ -43,6 +43,7 @@ const filters = reactive<{
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
+const publishingId = ref<string | null>(null)
 const formError = ref('')
 const form = reactive<{
   title: string
@@ -178,6 +179,8 @@ async function submitCreate(): Promise<void> {
 }
 
 async function publish(row: AdminContestSummary): Promise<void> {
+  if (publishingId.value !== null) return
+  publishingId.value = row.id
   actionError.value = ''
   try {
     const detail = await store.write((csrf) => adminPublishContest(row.id, csrf))
@@ -185,6 +188,8 @@ async function publish(row: AdminContestSummary): Promise<void> {
     await load()
   } catch (error) {
     actionError.value = error instanceof ApiError ? error.message : '网络错误，发布失败'
+  } finally {
+    publishingId.value = null
   }
 }
 
@@ -253,6 +258,8 @@ onMounted(load)
             v-if="row.status === 'draft'"
             size="small"
             type="success"
+            :loading="publishingId === row.id"
+            :disabled="publishingId !== null"
             @click="publish(row)"
           >
             发布

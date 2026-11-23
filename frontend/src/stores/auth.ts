@@ -110,6 +110,13 @@ export const useAuthStore = defineStore('auth', () => {
     return initPromise
   }
 
+  /** 401 会话失效：清空登录态（全局处理器与按调用校验后共用）。 */
+  function expireSession(): void {
+    invalidateSession()
+    user.value = null
+    sessionStatus.value = 'anonymous'
+  }
+
   async function login(username: string, password: string): Promise<User> {
     const resp = await write((csrf) =>
       apiFetch<{ user: User }>('/auth/login', { method: 'POST', body: { username, password }, csrf }),
@@ -189,5 +196,6 @@ export const useAuthStore = defineStore('auth', () => {
     changePassword,
     resetPassword,
     updateNickname,
+    expireSession,
   }
 })

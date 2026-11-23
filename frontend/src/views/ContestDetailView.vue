@@ -141,19 +141,22 @@ async function retryProblems(): Promise<void> {
 }
 
 async function onUnregister(): Promise<void> {
-  if (!contest.value) return
+  if (!contest.value || actionLoading.value) return
   const id = contest.value.id
+  const generation = loadGeneration
+  const authenticated = store.isAuthenticated
   actionLoading.value = true
   actionError.value = ''
   try {
     await store.write((csrf) => unregisterContest(id, csrf))
-    if (disposed) return
+    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
     const detail = await getContest(id)
-    if (isCurrent(id, loadGeneration)) contest.value = detail
+    if (isCurrent(id, generation)) contest.value = detail
   } catch (error) {
+    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
     actionError.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    actionLoading.value = false
+    if (isCurrent(id, generation)) actionLoading.value = false
   }
 }
 
@@ -204,7 +207,7 @@ onBeforeUnmount(() => {
             <el-button
               v-else-if="isRegistered"
               :loading="actionLoading"
-              :disabled="!canUnregister"
+              :disabled="!canUnregister || actionLoading"
               @click="onUnregister"
             >
               取消报名

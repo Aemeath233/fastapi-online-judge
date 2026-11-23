@@ -40,11 +40,9 @@ from app.services.test_package import validate_package
 
 DEMO_SLUG = "a-plus-b"
 DEMO_TITLE = "A+B 问题"
-DEMO_STATEMENT = """## 题目描述
+DEMO_STATEMENT = """给定两个整数 A 和 B，输出 A+B。
 
-给定两个整数 A 和 B，输出 A+B。
-
-![示意图](https://static.example.com/aplusb.png)
+输入与输出均在同一行内以空格分隔；结果可能为负数。
 """
 DEMO_INPUT_SPEC = "一行两个整数 `A` 和 `B`（-1000 ≤ A, B ≤ 1000），以空格分隔。"
 DEMO_OUTPUT_SPEC = "一行一个整数，表示 A+B。"

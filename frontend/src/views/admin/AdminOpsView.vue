@@ -85,6 +85,7 @@ function parseIds(): string[] {
 }
 
 async function submitBatch(): Promise<void> {
+  if (batchSubmitting.value) return
   const ids = parseIds()
   batchError.value = ''
   batchResult.value = null
@@ -108,6 +109,7 @@ async function submitBatch(): Promise<void> {
 }
 
 async function onRebuildPractice(): Promise<void> {
+  if (rebuildLoading.value) return
   rebuildLoading.value = true
   rebuildMessage.value = ''
   try {
@@ -122,6 +124,7 @@ async function onRebuildPractice(): Promise<void> {
 }
 
 async function onRebuildContest(): Promise<void> {
+  if (rebuildLoading.value) return
   const id = contestId.value.trim()
   if (!id) {
     rebuildMessage.value = '请输入比赛编号'
@@ -240,7 +243,7 @@ onMounted(() => {
       />
       <el-input v-model="batchReason" class="reason" maxlength="200" placeholder="原因（可选，1–200 字）" />
       <div class="actions">
-        <el-button type="primary" :loading="batchSubmitting" @click="submitBatch">
+        <el-button type="primary" :loading="batchSubmitting" :disabled="batchSubmitting" @click="submitBatch">
           提批重判
         </el-button>
         <span v-if="batchError" class="error">{{ batchError }}</span>
@@ -257,9 +260,9 @@ onMounted(() => {
     <section class="block">
       <h3>榜单重建</h3>
       <div class="actions">
-        <el-button :loading="rebuildLoading" @click="onRebuildPractice">重建练习榜</el-button>
+        <el-button :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildPractice">重建练习榜</el-button>
         <el-input v-model="contestId" class="contest-input" placeholder="比赛编号" />
-        <el-button :loading="rebuildLoading" @click="onRebuildContest">重建比赛榜</el-button>
+        <el-button :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildContest">重建比赛榜</el-button>
       </div>
       <p v-if="rebuildMessage" class="hint">{{ rebuildMessage }}</p>
     </section>

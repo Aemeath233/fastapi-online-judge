@@ -14,6 +14,7 @@ const form = reactive({ username: '', password: '' })
 const loading = ref(false)
 
 async function onSubmit() {
+  if (loading.value) return
   if (!form.username || !form.password) {
     ElMessage.warning('请输入用户名和密码')
     return
@@ -50,10 +51,15 @@ async function onSubmit() {
           autocomplete="current-password"
           placeholder="密码"
           show-password
-          @keyup.enter="onSubmit"
         />
       </el-form-item>
-      <el-button type="primary" native-type="submit" :loading="loading" class="submit">
+      <el-button
+        type="primary"
+        native-type="submit"
+        :loading="loading"
+        :disabled="loading"
+        class="submit"
+      >
         登录
       </el-button>
     </el-form>

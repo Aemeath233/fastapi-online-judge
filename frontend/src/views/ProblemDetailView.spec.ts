@@ -13,7 +13,20 @@ import { useAuthStore } from '@/stores/auth'
 const mocks = vi.hoisted(() => ({
   getProblem: vi.fn(),
   getLanguages: vi.fn(),
+  createSubmission: vi.fn(),
   push: vi.fn(),
+}))
+
+vi.mock('@/api/auth', () => ({
+  getCsrf: vi.fn(async () => ({ csrf_token: 'csrf-test', expires_at: '2026-11-06T00:00:00.000Z' })),
+}))
+
+vi.mock('@/api/submissions', () => ({
+  createSubmission: mocks.createSubmission,
+  getSubmission: vi.fn(() => new Promise(() => {})),
+  STATE_LABELS: { QUEUED: '排队中', COMPILING: '编译中', RUNNING: '运行中', FINISHED: '已完成' },
+  VERDICT_LABELS: { AC: '通过', WA: '答案错误', CE: '编译错误', SE: '系统错误' },
+  verdictType: () => 'info',
 }))
 
 vi.mock('@/api/problems', () => ({
@@ -120,6 +133,7 @@ async function mountView(userId = '1') {
         'el-result': true,
         'el-alert': true,
         RouterLink: true,
+        InlineSubmissionResult: true,
       },
       directives: { loading: {} },
     },
@@ -159,6 +173,8 @@ beforeEach(async () => {
   ).__route
   routeRef.params.slug = 'a-plus-b'
   mocks.getProblem.mockResolvedValue(problem)
+  mocks.createSubmission.mockReset()
+  mocks.push.mockReset()
   mocks.getLanguages.mockResolvedValue({
     items: [
       { language_key: 'cpp17', display_name: 'C++17', enabled: true },
@@ -264,5 +280,74 @@ describe('ProblemDetailView 草稿切换', () => {
     await flushPromises()
     expect(current.text()).toContain('Other')
     expect(current.text()).not.toContain('A+B 问题')
+  })
+})
+
+describe('ProblemDetailView 页内提交结果', () => {
+  function accepted(id: string) {
+    return {
+      submission_id: id,
+      context: 'practice',
+      problem_id: '1',
+      language_key: 'cpp17',
+      state: 'QUEUED',
+      verdict: null,
+      current_run_id: `run-${id}`,
+      generation: 1,
+      submitted_at: '2026-11-23T00:00:00.000Z',
+      location: `/submissions/${id}`,
+    }
+  }
+
+  function submitButton(current: ReturnType<typeof mount>) {
+    return current.findAll('button').find((button) => button.text() === '提交')
+  }
+
+  it('受理后不跳转，原地显示结果卡；再次主动提交使用新幂等键', async () => {
+    mocks.createSubmission
+      .mockResolvedValueOnce(accepted('101'))
+      .mockResolvedValueOnce(accepted('102'))
+    const current = await mountView()
+    await typeSource(current, 'int main(){}')
+
+    await submitButton(current)!.trigger('click')
+    await flushPromises()
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(current.find('inline-submission-result-stub').exists()).toBe(true)
+    const firstKey = mocks.createSubmission.mock.calls[0][1]
+
+    await submitButton(current)!.trigger('click')
+    await flushPromises()
+    const secondKey = mocks.createSubmission.mock.calls[1][1]
+    expect(secondKey).not.toBe(firstKey)
+    expect(current.find('inline-submission-result-stub').exists()).toBe(true)
+  })
+
+  it('慢请求期间连续点击只发一次 POST', async () => {
+    const pending = deferred<ReturnType<typeof accepted>>()
+    mocks.createSubmission.mockReturnValue(pending.promise)
+    const current = await mountView()
+    await typeSource(current, 'int main(){}')
+
+    const button = submitButton(current)!
+    await button.trigger('click')
+    await button.trigger('click')
+    expect(mocks.createSubmission).toHaveBeenCalledOnce()
+    pending.resolve(accepted('103'))
+    await flushPromises()
+  })
+
+  it('切题后旧提交响应不落到新题面', async () => {
+    const pending = deferred<ReturnType<typeof accepted>>()
+    mocks.createSubmission.mockReturnValue(pending.promise)
+    const current = await mountView()
+    await typeSource(current, 'int main(){}')
+    await submitButton(current)!.trigger('click')
+
+    routeRef.params.slug = 'other'
+    await flushPromises()
+    pending.resolve(accepted('104'))
+    await flushPromises()
+    expect(current.find('inline-submission-result-stub').exists()).toBe(false)
   })
 })

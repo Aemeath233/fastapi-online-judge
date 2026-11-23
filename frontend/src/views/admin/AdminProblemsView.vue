@@ -94,6 +94,7 @@ function removeTag(name: string) {
 }
 
 async function submitCreate() {
+  if (submitting.value) return
   formError.value = ''
   if (!form.title.trim()) {
     formError.value = '标题不能为空'
@@ -265,7 +266,7 @@ onMounted(load)
       <el-alert v-if="formError" type="error" :closable="false" :title="formError" />
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitCreate">创建</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="submitCreate">创建</el-button>
       </template>
     </el-dialog>
   </section>

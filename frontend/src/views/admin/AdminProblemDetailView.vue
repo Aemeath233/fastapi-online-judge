@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -84,6 +84,9 @@ const savingProblem = ref(false)
 const savingVersion = ref(false)
 const publishing = ref(false)
 const uploading = ref(false)
+const creatingVersion = ref(false)
+const archiving = ref(false)
+let disposed = false
 const uploadReport = ref<ValidationReport | null>(null)
 const uploadError = ref('')
 const publishErrors = ref<{ code: string; message: string; path?: string | null }[]>([])
@@ -154,6 +157,8 @@ async function refreshVersions() {
 }
 
 async function saveProblem() {
+  if (savingProblem.value) return
+  const targetId = problemId.value
   savingProblem.value = true
   try {
     const csrf = await store.ensureCsrf()
@@ -161,8 +166,8 @@ async function saveProblem() {
       .split(/[,，]/)
       .map((tag) => tag.trim())
       .filter(Boolean)
-    problem.value = await updateProblem(
-      problemId.value,
+    const updated = await updateProblem(
+      targetId,
       {
         title: problemForm.title.trim(),
         slug: problemForm.slug.trim(),
@@ -172,8 +177,11 @@ async function saveProblem() {
       },
       csrf,
     )
+    if (disposed || problemId.value !== targetId) return
+    problem.value = updated
     ElMessage.success('题目信息已保存')
   } catch (error) {
+    if (disposed || problemId.value !== targetId) return
     ElMessage.error(error instanceof ApiError ? error.message : '保存失败')
   } finally {
     savingProblem.value = false
@@ -196,13 +204,15 @@ function moveSample(index: number, offset: number) {
 }
 
 async function saveVersion() {
-  if (!version.value) return
+  if (!version.value || savingVersion.value) return
+  const targetId = problemId.value
+  const versionId = version.value.id
   savingVersion.value = true
   publishErrors.value = []
   try {
     const csrf = await store.ensureCsrf()
     const detail = await updateVersion(
-      version.value.id,
+      versionId,
       {
         statement_md: versionForm.statement_md,
         input_spec_md: versionForm.input_spec_md,
@@ -222,10 +232,12 @@ async function saveVersion() {
       },
       csrf,
     )
+    if (disposed || problemId.value !== targetId || version.value?.id !== versionId) return
     fillVersion(detail)
     ElMessage.success('草稿已保存')
     await refreshVersions()
   } catch (error) {
+    if (disposed || problemId.value !== targetId || version.value?.id !== versionId) return
     ElMessage.error(error instanceof ApiError ? error.message : '保存失败')
   } finally {
     savingVersion.value = false
@@ -233,15 +245,19 @@ async function saveVersion() {
 }
 
 async function publish() {
-  if (!version.value) return
+  if (!version.value || publishing.value) return
+  const targetId = problemId.value
+  const versionId = version.value.id
   publishing.value = true
   publishErrors.value = []
   try {
     const csrf = await store.ensureCsrf()
-    await publishVersion(version.value.id, csrf)
+    await publishVersion(versionId, csrf)
+    if (disposed || problemId.value !== targetId) return
     ElMessage.success('版本已发布')
     await refreshVersions()
   } catch (error) {
+    if (disposed || problemId.value !== targetId) return
     if (error instanceof ApiError && error.code === 'VALIDATION_ERROR') {
       const details = error.details as { errors?: typeof publishErrors.value } | null
       publishErrors.value = details?.errors ?? []
@@ -255,18 +271,29 @@ async function publish() {
 }
 
 async function newVersion() {
+  if (creatingVersion.value || publishing.value) return
+  const targetId = problemId.value
+  creatingVersion.value = true
   try {
     const csrf = await store.ensureCsrf()
-    const created = await createVersion(problemId.value, '新建修订版本', csrf)
+    const created = await createVersion(targetId, '新建修订版本', csrf)
+    if (disposed || problemId.value !== targetId) return
     ElMessage.success(`已创建 v${created.version_no}`)
     await refreshVersions()
     await selectVersion(created.id)
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '创建版本失败')
+    if (!disposed && problemId.value === targetId) {
+      ElMessage.error(error instanceof ApiError ? error.message : '创建版本失败')
+    }
+  } finally {
+    creatingVersion.value = false
   }
 }
 
 async function onFileChange(event: Event) {
+  if (uploading.value) return
+  const targetId = problemId.value
+  const versionId = version.value?.id
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -276,20 +303,24 @@ async function onFileChange(event: Event) {
   uploadError.value = ''
   try {
     const csrf = await store.ensureCsrf()
-    const result = await uploadTestSuite(problemId.value, file, csrf)
+    const result = await uploadTestSuite(targetId, file, csrf)
+    if (disposed || problemId.value !== targetId || version.value?.id !== versionId) return
     uploadReport.value = result.report
     versionForm.test_suite_id = result.test_suite_id
     // 上传成功后立即把测试集绑定到当前草稿（避免用户忘记保存导致发布校验失败）
-    if (version.value?.status === 'draft') {
-      version.value = await updateVersion(
-        version.value.id,
+    if (version.value?.status === 'draft' && version.value.id === versionId) {
+      const bound = await updateVersion(
+        versionId,
         { test_suite_id: Number(result.test_suite_id) },
         csrf,
       )
+      if (disposed || problemId.value !== targetId || version.value?.id !== versionId) return
+      version.value = bound
       versionForm.test_suite_id = version.value.test_suite_id ?? result.test_suite_id
     }
     ElMessage.success(`数据包已上传（${result.report.case_count} 个测试点）`)
   } catch (error) {
+    if (disposed || problemId.value !== targetId || version.value?.id !== versionId) return
     if (error instanceof ApiError) {
       const details = error.details as { errors?: { code: string; message: string; path?: string }[] } | null
       uploadReport.value = details?.errors
@@ -314,7 +345,9 @@ async function onFileChange(event: Event) {
 }
 
 async function onArchive() {
-  if (!problem.value) return
+  if (!problem.value || archiving.value) return
+  const targetId = problemId.value
+  archiving.value = true
   try {
     await ElMessageBox.confirm('归档后题目将从公开题库移除，确认继续？', '归档题目', {
       type: 'warning',
@@ -322,15 +355,21 @@ async function onArchive() {
       cancelButtonText: '取消',
     })
   } catch {
+    archiving.value = false
     return
   }
   try {
     const csrf = await store.ensureCsrf()
-    await archiveProblem(problemId.value, csrf)
+    await archiveProblem(targetId, csrf)
+    if (disposed || problemId.value !== targetId) return
     ElMessage.success('题目已归档')
     await loadProblem()
   } catch (error) {
-    ElMessage.error(error instanceof ApiError ? error.message : '归档失败')
+    if (!disposed && problemId.value === targetId) {
+      ElMessage.error(error instanceof ApiError ? error.message : '归档失败')
+    }
+  } finally {
+    archiving.value = false
   }
 }
 
@@ -340,6 +379,9 @@ function formatBytes(value: number): string {
 }
 
 onMounted(loadProblem)
+onBeforeUnmount(() => {
+  disposed = true
+})
 </script>
 
 <template>
@@ -370,7 +412,7 @@ onMounted(loadProblem)
         </div>
         <div class="actions">
           <el-button @click="router.push('/admin/problems')">返回列表</el-button>
-          <el-button type="danger" plain :disabled="isArchived" @click="onArchive">归档</el-button>
+          <el-button type="danger" plain :disabled="isArchived || archiving" @click="onArchive">归档</el-button>
         </div>
       </header>
 
@@ -411,7 +453,7 @@ onMounted(loadProblem)
             <el-input v-model="problemForm.tagsText" placeholder="逗号分隔，例如：入门, 模拟" :disabled="isArchived" />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="savingProblem" :disabled="isArchived" @click="saveProblem">
+            <el-button type="primary" :loading="savingProblem" :disabled="isArchived || savingProblem" @click="saveProblem">
               保存题目信息
             </el-button>
           </el-form-item>
@@ -422,7 +464,7 @@ onMounted(loadProblem)
         <template #header>
           <div class="block-head">
             <strong>版本</strong>
-            <el-button size="small" type="primary" :disabled="isArchived" @click="newVersion">
+            <el-button size="small" type="primary" :disabled="isArchived || creatingVersion" @click="newVersion">
               新建版本
             </el-button>
           </div>
@@ -451,10 +493,10 @@ onMounted(loadProblem)
               v{{ version.version_no }} 编辑（{{ version.status === 'draft' ? '草稿' : '已发布 · 只读' }}）
             </strong>
             <div>
-              <el-button v-if="isDraft" type="primary" :loading="savingVersion" @click="saveVersion">
+              <el-button v-if="isDraft" type="primary" :loading="savingVersion" :disabled="savingVersion" @click="saveVersion">
                 保存草稿
               </el-button>
-              <el-button v-if="isDraft" type="success" :loading="publishing" @click="publish">
+              <el-button v-if="isDraft" type="success" :loading="publishing" :disabled="publishing" @click="publish">
                 发布
               </el-button>
             </div>

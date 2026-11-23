@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { reactive, ref } from 'vue'
+import { onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -14,17 +14,22 @@ const savingProfile = ref(false)
 
 const password = reactive({ current: '', next: '', confirm: '' })
 const savingPassword = ref(false)
+let disposed = false
 
 async function saveProfile() {
+  if (savingProfile.value) return
   if (!profile.nickname) {
     ElMessage.warning('昵称不能为空')
     return
   }
+  const actorId = store.user?.id
   savingProfile.value = true
   try {
     await store.updateNickname(profile.nickname)
+    if (disposed || store.user?.id !== actorId) return
     ElMessage.success('昵称已更新')
   } catch (error) {
+    if (disposed || store.user?.id !== actorId) return
     ElMessage.error(error instanceof ApiError ? error.message : '网络错误')
   } finally {
     savingProfile.value = false
@@ -32,6 +37,7 @@ async function saveProfile() {
 }
 
 async function savePassword() {
+  if (savingPassword.value) return
   if (password.next.length < 8) {
     ElMessage.warning('新密码至少 8 位')
     return
@@ -40,17 +46,24 @@ async function savePassword() {
     ElMessage.warning('两次输入的新密码不一致')
     return
   }
+  const actorId = store.user?.id
   savingPassword.value = true
   try {
     await store.changePassword(password.current, password.next)
+    if (disposed) return
     ElMessage.success('密码已修改，请重新登录')
     await router.push({ name: 'login' })
   } catch (error) {
+    if (disposed || (actorId !== undefined && store.user?.id !== actorId)) return
     ElMessage.error(error instanceof ApiError ? error.message : '网络错误')
   } finally {
     savingPassword.value = false
   }
 }
+
+onBeforeUnmount(() => {
+  disposed = true
+})
 </script>
 
 <template>
@@ -66,7 +79,12 @@ async function savePassword() {
         <el-form-item label="昵称">
           <el-input v-model="profile.nickname" maxlength="32" />
         </el-form-item>
-        <el-button type="primary" :loading="savingProfile" @click="saveProfile">
+        <el-button
+          type="primary"
+          native-type="submit"
+          :loading="savingProfile"
+          :disabled="savingProfile"
+        >
           保存资料
         </el-button>
       </el-form>
@@ -84,7 +102,12 @@ async function savePassword() {
         <el-form-item label="确认新密码">
           <el-input v-model="password.confirm" type="password" show-password />
         </el-form-item>
-        <el-button type="primary" :loading="savingPassword" @click="savePassword">
+        <el-button
+          type="primary"
+          native-type="submit"
+          :loading="savingPassword"
+          :disabled="savingPassword"
+        >
           修改密码
         </el-button>
       </el-form>

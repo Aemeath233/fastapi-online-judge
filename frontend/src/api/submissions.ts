@@ -30,12 +30,14 @@ export function createSubmission(
   body: { problem_id: string; language_key: string; source_code: string },
   idempotencyKey: string,
   csrf: string | null,
+  options: ReadOptions = {},
 ): Promise<SubmissionAccepted> {
   return apiFetch('/submissions', {
     method: 'POST',
     body,
     csrf,
     headers: { 'Idempotency-Key': idempotencyKey },
+    notifyUnauthorized: options.notifyUnauthorized,
   })
 }
 
@@ -54,10 +56,18 @@ export function listSubmissions(params: SubmissionListParams = {}): Promise<Subm
 }
 
 /** 详情可能是 Detail（本人/管理员）或 Summary（其他人/匿名）。 */
+export interface ReadOptions {
+  /** false：401 交调用方按归属处理，不触发全局会话处理器（A11R） */
+  notifyUnauthorized?: boolean
+}
+
 export function getSubmission(
   id: string,
+  options: ReadOptions = {},
 ): Promise<SubmissionDetail | SubmissionSummary> {
-  return apiFetch(`/submissions/${encodeURIComponent(id)}`)
+  return apiFetch(`/submissions/${encodeURIComponent(id)}`, {
+    notifyUnauthorized: options.notifyUnauthorized,
+  })
 }
 
 export function getSubmissionSource(id: string): Promise<SubmissionSource> {

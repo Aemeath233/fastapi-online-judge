@@ -145,12 +145,14 @@ export function createContestSubmission(
   body: ContestSubmissionCreate,
   idempotencyKey: string,
   csrf: string | null,
+  options: { notifyUnauthorized?: boolean } = {},
 ): Promise<SubmissionAccepted> {
   return apiFetch(`/contests/${encodeURIComponent(id)}/submissions`, {
     method: 'POST',
     body,
     csrf,
     headers: { 'Idempotency-Key': idempotencyKey },
+    notifyUnauthorized: options.notifyUnauthorized,
   })
 }
 
@@ -177,9 +179,11 @@ export function listContestSubmissions(
 export function getContestSubmission(
   id: string,
   submissionId: string,
+  options: { notifyUnauthorized?: boolean } = {},
 ): Promise<ContestSubmissionDetail | ContestSubmissionSummary> {
   return apiFetch(
     `/contests/${encodeURIComponent(id)}/submissions/${encodeURIComponent(submissionId)}`,
+    { notifyUnauthorized: options.notifyUnauthorized },
   )
 }
 

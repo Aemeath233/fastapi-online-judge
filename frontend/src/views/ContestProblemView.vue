@@ -9,12 +9,14 @@ import {
   getContestProblem,
   type ContestDetail,
   type ContestProblemDetail,
+  type SubmissionAccepted,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { renderMarkdown } from '@/api/markdown'
 import { LANGUAGE_LABELS } from '@/api/problems'
 import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
+import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import {
   LANGUAGE_TEMPLATES,
   clearDraft,
@@ -42,8 +44,12 @@ const source = ref('')
 const submitting = ref(false)
 const submitError = ref('')
 const draftHint = ref('')
+const activeSubmission = ref<SubmissionAccepted | null>(null)
+
+class StaleSubmissionError extends Error {}
 
 const submitter = new IdempotentSubmitter()
+let submitEpoch = 0
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: { key: DraftKey; source: string } | null = null
 let disposed = false
@@ -120,7 +126,6 @@ function loadSource(): void {
   const draft = loadDraft(draftKey.value)
   source.value = draft ?? LANGUAGE_TEMPLATES[language.value] ?? ''
   draftHint.value = draft !== null ? '已恢复本地草稿' : ''
-  submitter.reset()
 }
 
 function scheduleSave(key: DraftKey, value: string): void {
@@ -153,7 +158,6 @@ function clearLocalDraft(): void {
   clearDraft(draftKey.value)
   source.value = LANGUAGE_TEMPLATES[language.value] ?? ''
   draftHint.value = '草稿已清空'
-  submitter.reset()
 }
 
 function onLanguageChange(value: string): void {
@@ -166,6 +170,10 @@ function onLanguageChange(value: string): void {
 
 async function load(id: string, problemLabel: string): Promise<void> {
   const generation = ++loadGeneration
+  submitEpoch += 1
+  submitting.value = false
+  activeSubmission.value = null
+  submitter.reset()
   if (problem.value) flushDraft(snapshotKey())
   loading.value = true
   errorMessage.value = ''
@@ -202,7 +210,7 @@ async function load(id: string, problemLabel: string): Promise<void> {
 }
 
 async function onSubmit(): Promise<void> {
-  if (!problem.value) return
+  if (!problem.value || submitting.value) return
   if (source.value.trim() === '') {
     submitError.value = '源码不能为空'
     return
@@ -215,34 +223,58 @@ async function onSubmit(): Promise<void> {
     await router.push({ name: 'login', query: { next: route.fullPath } })
     return
   }
+  const attempt = {
+    epoch: ++submitEpoch,
+    userId: store.user?.id ?? null,
+    contestId: contestId.value,
+    label: label.value,
+    problemId: problem.value.id,
+    language: language.value,
+    source: source.value,
+  }
+  const payload = {
+    problem_label: attempt.label,
+    language_key: attempt.language,
+    source_code: attempt.source,
+  }
+  const ownsAttempt = (): boolean =>
+    !disposed &&
+    attempt.epoch === submitEpoch &&
+    store.user?.id === attempt.userId &&
+    contestId.value === attempt.contestId &&
+    label.value === attempt.label &&
+    problem.value?.id === attempt.problemId
+
   submitting.value = true
   submitError.value = ''
-  const payload = {
-    problem_label: label.value,
-    language_key: language.value,
-    source_code: source.value,
-  }
   try {
     flushDraft(snapshotKey())
-    const id = contestId.value
     const accepted = await store.write((csrf) =>
-      submitWithRetry(submitter, payload, (body, key) =>
-        createContestSubmission(id, body, key, csrf),
-      ),
+      submitWithRetry(submitter, payload, (body, key) => {
+        // 切赛、切题、切号或离开页面后，禁止把旧操作发到旧目标
+        if (!ownsAttempt()) throw new StaleSubmissionError()
+        return createContestSubmission(attempt.contestId, body, key, csrf, {
+          notifyUnauthorized: false,
+        })
+      }),
     )
+    if (!ownsAttempt()) return
+    submitter.reset()
+    activeSubmission.value = accepted
     ElMessage.success('提交已受理')
-    await router.push(`/contests/${id}/submissions/${accepted.submission_id}`)
   } catch (error) {
+    if (!ownsAttempt()) return
     if (
       error instanceof ApiError &&
       (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED')
     ) {
+      store.expireSession()
       await router.push({ name: 'login', query: { next: route.fullPath } })
       return
     }
     submitError.value = error instanceof ApiError ? error.message : '网络错误，提交未受理'
   } finally {
-    submitting.value = false
+    if (attempt.epoch === submitEpoch) submitting.value = false
   }
 }
 
@@ -259,6 +291,10 @@ watch(
 watch(
   () => store.user?.id,
   (_id, oldId) => {
+    submitEpoch += 1
+    submitting.value = false
+    activeSubmission.value = null
+    submitter.reset()
     if (!problem.value) return
     flushDraft({ ...snapshotKey(), userId: oldId ?? null })
     loadSource()
@@ -274,6 +310,8 @@ onBeforeUnmount(() => {
   if (problem.value) flushDraft(snapshotKey())
   clearSaveTimer()
   disposed = true
+  submitEpoch += 1
+  activeSubmission.value = null
 })
 </script>
 
@@ -421,7 +459,7 @@ onBeforeUnmount(() => {
           <el-button
             type="primary"
             :loading="submitting"
-            :disabled="availableLanguages.length === 0"
+            :disabled="submitting || availableLanguages.length === 0"
             @click="onSubmit"
           >
             提交
@@ -438,6 +476,16 @@ onBeforeUnmount(() => {
           :closable="false"
           :title="submitError"
           class="submit-error"
+        />
+        <InlineSubmissionResult
+          v-if="activeSubmission"
+          :key="`${activeSubmission.submission_id}-${contestId}-${label}-${store.user?.id ?? 'anon'}`"
+          :submission-id="activeSubmission.submission_id"
+          context="contest"
+          :contest-id="contestId"
+          :initial-state="activeSubmission.state"
+          :initial-verdict="activeSubmission.verdict"
+          :owner-id="store.user?.id ?? null"
         />
       </aside>
     </div>
