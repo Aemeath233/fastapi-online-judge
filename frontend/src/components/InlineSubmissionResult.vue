@@ -200,10 +200,9 @@ onBeforeUnmount(() => {
     <div class="result-head">
       <span class="result-title">本次提交 #{{ submissionId }}</span>
       <el-tag :type="statusType" size="small">{{ statusLabel }}</el-tag>
-      <el-tag v-if="current" size="small" type="info" effect="plain">
+      <el-tag v-if="current && current.generation > 1" size="small" type="info" effect="plain">
         第 {{ current.generation }} 代
       </el-tag>
-      <el-tag v-if="polling" size="small" type="warning" effect="plain">轮询中</el-tag>
     </div>
 
     <p v-if="showEffectiveHint" class="effective">
@@ -221,19 +220,13 @@ onBeforeUnmount(() => {
       <el-button link type="primary" @click="retry">重试读取</el-button>
     </p>
 
-    <router-link :to="detailLink" class="detail-link">
-      <el-button link type="primary">查看详情</el-button>
-    </router-link>
+    <router-link :to="detailLink" class="detail-link">查看详情</router-link>
   </section>
 </template>
 
 <style scoped>
 .inline-result {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  background: #fafbfc;
+  padding: 16px;
 }
 
 .result-head {
@@ -246,7 +239,7 @@ onBeforeUnmount(() => {
 .result-title {
   font-size: 14px;
   font-weight: 600;
-  color: #1f2329;
+  color: var(--ink);
 }
 
 .effective,
@@ -254,7 +247,7 @@ onBeforeUnmount(() => {
 .result-error {
   margin: 8px 0 0;
   font-size: 13px;
-  color: #4e5969;
+  color: var(--muted);
 }
 
 .metrics span + span::before {
@@ -262,11 +255,13 @@ onBeforeUnmount(() => {
 }
 
 .result-error {
-  color: #cb2634;
+  color: var(--danger);
 }
 
 .detail-link {
   display: inline-block;
-  margin-top: 4px;
+  margin-top: 8px;
+  font-size: 0.875rem;
+  text-underline-offset: 3px;
 }
 </style>

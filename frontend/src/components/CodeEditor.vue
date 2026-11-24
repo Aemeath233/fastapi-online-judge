@@ -22,10 +22,15 @@ onMounted(() => {
   editor = monaco.editor.create(container.value, {
     value: props.modelValue,
     language: languageId(props.language),
-    theme: 'vs',
+    theme: 'oj-editor',
+    ariaLabel: '代码编辑器',
     automaticLayout: true,
     minimap: { enabled: false },
     fontSize: 14,
+    fontFamily: "'Geist Mono', Consolas, monospace",
+    lineHeight: 22,
+    padding: { top: 12, bottom: 12 },
+    lineNumbersMinChars: 3,
     tabSize: 4,
     scrollBeyondLastLine: false,
     readOnly: props.readonly,
@@ -68,8 +73,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .code-editor {
   width: 100%;
-  border: 1px solid #e5e6eb;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
   border-radius: 6px;
   overflow: hidden;
+}
+
+@media (max-width: 819px) {
+  .code-editor {
+    max-height: 55dvh;
+    min-height: 216px;
+  }
 }
 </style>

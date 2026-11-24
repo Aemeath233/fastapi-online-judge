@@ -105,7 +105,7 @@ watch(
     <template v-else-if="myProfile">
       <header class="head">
         <div class="who">
-          <h2>{{ myProfile.user.nickname }}</h2>
+          <h1 class="page-title">{{ myProfile.user.nickname }}</h1>
           <p class="username">@{{ myProfile.user.username }}</p>
           <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
         </div>
@@ -157,7 +157,7 @@ watch(
     <template v-else-if="profile">
       <header class="head">
         <div class="who">
-          <h2>{{ profile.user.nickname }}</h2>
+          <h1 class="page-title">{{ profile.user.nickname }}</h1>
           <p class="username">@{{ profile.user.username }}</p>
           <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
         </div>
@@ -221,7 +221,7 @@ watch(
       </template>
 
       <h3>已通过题目（{{ solved.length }}）</h3>
-      <el-table :data="solved" empty-text="还没有公开练习通过记录" class="table">
+      <el-table :data="solved" empty-text="还没有公开练习通过记录" class="table oj-table">
         <el-table-column label="题目">
           <template #default="{ row }">
             <router-link :to="`/problems/${row.slug}`">{{ row.title }}</router-link>
@@ -253,16 +253,20 @@ watch(
   align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
+  padding: clamp(16px, 3vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
-.who h2 {
+.who h1 {
   margin: 0 0 6px;
 }
 
 .username,
 .joined {
   margin: 0;
-  color: #4e5969;
+  color: var(--muted);
   font-size: 13px;
 }
 
@@ -277,9 +281,15 @@ h3 {
   gap: 12px;
 }
 
+.stats-grid :deep(.el-card) {
+  --el-card-border-color: var(--line);
+  --el-card-padding: 16px;
+  box-shadow: none;
+}
+
 .stat-label {
   margin: 0;
-  color: #4e5969;
+  color: var(--muted);
   font-size: 13px;
 }
 
@@ -287,11 +297,13 @@ h3 {
   margin: 6px 0 0;
   font-size: 26px;
   font-weight: 600;
+  font-family: var(--mono);
 }
 
 .stat-value.small {
   font-size: 14px;
   font-weight: 400;
+  font-family: inherit;
 }
 
 .state {

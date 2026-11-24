@@ -94,8 +94,8 @@ onMounted(() => {
 
 <template>
   <section class="submissions">
-    <header class="head">
-      <h2>提交列表</h2>
+    <header class="head page-head">
+      <h1 class="page-title">提交记录</h1>
       <div class="filters">
         <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" />
         <el-input v-model="filters.username" placeholder="用户名" clearable class="filter" />
@@ -130,7 +130,7 @@ onMounted(() => {
       <el-button size="small" @click="load">重试</el-button>
     </el-alert>
 
-    <el-table v-loading="loading" :data="items" empty-text="暂无提交" class="table">
+    <el-table v-loading="loading" :data="items" empty-text="暂无提交" class="table oj-table">
       <el-table-column label="#" width="90">
         <template #default="{ row }">
           <router-link :to="`/submissions/${row.id}`">#{{ row.id }}</router-link>

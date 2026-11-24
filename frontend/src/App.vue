@@ -1,33 +1,18 @@
 <script setup lang="ts">
 import AppNav from '@/components/AppNav.vue'
+import '@/assets/ui.css'
 </script>
 
 <template>
   <div class="app-shell">
     <AppNav />
-    <main class="app-main">
+    <main id="main-content" class="app-main">
       <router-view />
     </main>
   </div>
 </template>
 
 <style>
-:root {
-  color-scheme: light;
-  font-family:
-    'PingFang SC',
-    'Microsoft YaHei',
-    system-ui,
-    -apple-system,
-    sans-serif;
-  color: #1f2329;
-  background: #f6f7f9;
-}
-
-body {
-  margin: 0;
-}
-
 .app-shell {
   min-height: 100vh;
   display: flex;
@@ -37,9 +22,9 @@ body {
 .app-main {
   flex: 1;
   width: 100%;
-  max-width: 1100px;
+  max-width: calc(var(--content-width) + 2 * var(--page-gutter));
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 24px 16px 48px;
+  padding: clamp(24px, 4vw, 48px) var(--page-gutter) 56px;
 }
 </style>

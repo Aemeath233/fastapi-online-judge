@@ -4,7 +4,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, inject } from 'vue'
+import { defineComponent } from 'vue'
 
 import ProblemsView from '@/views/ProblemsView.vue'
 import { ApiError } from '@/api/http'
@@ -18,38 +18,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/problems', async () => {
   const actual = await vi.importActual<typeof import('@/api/problems')>('@/api/problems')
   return { ...actual, getTags: mocks.getTags, listProblems: mocks.listProblems }
-})
-
-const ROW_KEY = Symbol('table-row')
-
-const TableRowProvider = defineComponent({
-  props: { row: { type: Object, required: true } },
-  provide() {
-    return { [ROW_KEY]: this.row }
-  },
-  template: '<div class="row"><slot /></div>',
-})
-
-const ElTableStub = defineComponent({
-  components: { TableRowProvider },
-  props: { data: { type: Array, default: () => [] } },
-  template: `
-    <div class="table">
-      <TableRowProvider v-for="row in data" :key="row.id" :row="row">
-        <slot />
-      </TableRowProvider>
-    </div>
-  `,
-})
-
-const ElTableColumnStub = defineComponent({
-  props: { label: String, prop: String },
-  setup() {
-    const row = inject<Record<string, unknown> | null>(ROW_KEY, null)
-    return { row }
-  },
-  template:
-    '<span class="cell"><slot :row="row">{{ row && prop ? row[prop] : "" }}</slot></span>',
 })
 
 const ElSelectStub = defineComponent({
@@ -79,10 +47,6 @@ const ElButtonStub = defineComponent({
 const ElAlertStub = defineComponent({
   props: { title: String },
   template: '<div class="alert">{{ title }}<slot /></div>',
-})
-
-const ElTagStub = defineComponent({
-  template: '<span class="tag"><slot /></span>',
 })
 
 const ElPaginationStub = defineComponent({
@@ -132,7 +96,7 @@ function lastParams(): Record<string, unknown> {
 }
 
 function columnLabels(): string[] {
-  return wrapper!.findAllComponents(ElTableColumnStub).map((column) => column.props('label') ?? '')
+  return wrapper!.findAll('th').map((column) => column.text())
 }
 
 let wrapper: ReturnType<typeof mount> | null = null
@@ -147,15 +111,13 @@ function mountView(user: typeof userAlice | null = null, pinia = createPinia()) 
       plugins: [pinia],
       mocks: { $router: { push: vi.fn() } },
       stubs: {
-        'el-table': ElTableStub,
-        'el-table-column': ElTableColumnStub,
         'el-select': ElSelectStub,
         'el-option': ElOptionStub,
         'el-input': ElInputStub,
         'el-button': ElButtonStub,
         'el-alert': ElAlertStub,
-        'el-tag': ElTagStub,
         'el-pagination': ElPaginationStub,
+        RouterLink: { template: '<a><slot /></a>' },
       },
       directives: { loading: {} },
     },
@@ -178,6 +140,7 @@ function clickButton(text: string) {
     .findAll('button')
     .find((candidate) => candidate.text() === text)
   expect(button, `button ${text}`).toBeTruthy()
+  if (text === '搜索') return wrapper!.get('form').trigger('submit')
   return button!.trigger('click')
 }
 

@@ -174,18 +174,18 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="problems">
-    <header class="head">
-      <h2>题库</h2>
-      <div class="filters">
-        <el-input
-          v-model="filters.q"
-          placeholder="搜索题目标题/编号"
-          clearable
-          class="search"
-          @keyup.enter="search"
-          @clear="search"
-        />
-        <el-select v-model="filters.difficulty" placeholder="难度" clearable class="select">
+    <header class="page-head">
+      <h1>题库</h1>
+    </header>
+
+    <form class="filters" aria-label="筛选题目" @submit.prevent="search">
+      <label class="filter filter-search">
+        <span>搜索题目</span>
+        <el-input v-model="filters.q" placeholder="输入题名或编号" clearable @clear="search" />
+      </label>
+      <label class="filter">
+        <span>难度</span>
+        <el-select v-model="filters.difficulty" aria-label="难度" placeholder="全部难度" clearable>
           <el-option
             v-for="(label, value) in DIFFICULTY_LABELS"
             :key="value"
@@ -193,16 +193,17 @@ onBeforeUnmount(() => {
             :value="value"
           />
         </el-select>
-        <el-select v-model="filters.tag" placeholder="标签" clearable filterable class="select">
+      </label>
+      <label class="filter">
+        <span>标签</span>
+        <el-select v-model="filters.tag" aria-label="标签" placeholder="全部标签" clearable filterable>
           <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
         </el-select>
-        <el-select
-          v-if="isAuthenticated"
-          v-model="filters.practiceStatus"
-          placeholder="全部"
-          class="select"
-        >
-          <el-option label="全部" :value="null" />
+      </label>
+      <label v-if="isAuthenticated" class="filter">
+        <span>练习状态</span>
+        <el-select v-model="filters.practiceStatus" aria-label="练习状态" placeholder="全部状态">
+          <el-option label="全部状态" :value="null" />
           <el-option
             v-for="(label, value) in PRACTICE_STATUS_LABELS"
             :key="value"
@@ -210,10 +211,12 @@ onBeforeUnmount(() => {
             :value="value"
           />
         </el-select>
-        <el-button type="primary" @click="search">搜索</el-button>
-        <el-button @click="reset">重置</el-button>
+      </label>
+      <div class="filter-actions">
+        <el-button type="primary" native-type="submit">搜索</el-button>
+        <el-button native-type="button" @click="reset">重置</el-button>
       </div>
-    </header>
+    </form>
 
     <el-alert
       v-if="errorMessage"
@@ -225,106 +228,276 @@ onBeforeUnmount(() => {
       <el-button size="small" @click="loadProblems">重试</el-button>
     </el-alert>
 
-    <el-table
-      v-else
-      v-loading="loading"
-      :data="items"
-      row-key="id"
-      class="table"
-      empty-text="暂无题目"
-      @row-click="(row: ProblemListItem) => $router.push(`/problems/${row.slug}`)"
-    >
-      <el-table-column prop="id" label="#" width="80" />
-      <el-table-column prop="slug" label="编号" width="180" />
-      <el-table-column prop="title" label="标题" min-width="220" />
-      <el-table-column label="难度" width="100">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.difficulty === 'easy' ? 'success' : row.difficulty === 'hard' ? 'danger' : 'warning'">
-            {{ DIFFICULTY_LABELS[row.difficulty as Difficulty] }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="标签" min-width="160">
-        <template #default="{ row }">
-          <el-tag v-for="tag in row.tags" :key="tag.id" size="small" type="info" class="tag">
-            {{ tag.name }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="isAuthenticated" label="练习状态" width="100">
-        <template #default="{ row }">
-          <el-tag
-            v-if="row.my_practice_status"
-            size="small"
-            :type="PRACTICE_STATUS_TYPES[row.my_practice_status as PracticeStatus]"
-          >
-            {{ PRACTICE_STATUS_LABELS[row.my_practice_status as PracticeStatus] }}
-          </el-tag>
-          <span v-else>—</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="通过率" width="100">
-        <template #default="{ row }">{{ acceptance(row) }}</template>
-      </el-table-column>
-    </el-table>
-
-    <div v-if="!errorMessage" class="pager">
-      <el-pagination
-        :current-page="filters.page"
-        :page-size="filters.pageSize"
-        :page-sizes="[10, 20, 50]"
-        :total="total"
-        layout="total, sizes, prev, pager, next"
-        @current-change="onPageChange"
-        @size-change="onSizeChange"
-      />
+    <div v-else class="results" :aria-busy="loading">
+      <div class="results-head">
+        <h2>练习题目</h2>
+        <span>{{ loading ? '正在加载…' : '共 ' + total + ' 题' }}</span>
+      </div>
+      <table v-if="items.length" class="problem-table" aria-label="练习题目">
+        <thead>
+          <tr>
+            <th scope="col">题目</th>
+            <th scope="col">难度</th>
+            <th v-if="isAuthenticated" scope="col">练习状态</th>
+            <th scope="col">通过率</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in items" :key="row.id">
+            <td>
+              <router-link :to="{ name: 'problem-detail', params: { slug: row.slug } }" class="problem-link">
+                <span class="problem-number">#{{ row.id }}</span>
+                <span>{{ row.title }}</span>
+              </router-link>
+              <div v-if="row.tags.length" class="tags">
+                <span v-for="tag in row.tags" :key="tag.id">{{ tag.name }}</span>
+              </div>
+            </td>
+            <td>
+              <span class="difficulty" :class="row.difficulty">{{ DIFFICULTY_LABELS[row.difficulty] }}</span>
+            </td>
+            <td v-if="isAuthenticated" class="practice-cell">
+              <span
+                v-if="row.my_practice_status"
+                class="practice-status"
+                :class="PRACTICE_STATUS_TYPES[row.my_practice_status]"
+              >
+                {{ PRACTICE_STATUS_LABELS[row.my_practice_status] }}
+              </span>
+              <span v-else>—</span>
+            </td>
+            <td class="acceptance">{{ acceptance(row) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else-if="loading" class="empty" role="status">正在加载题目…</p>
+      <p v-else class="empty">没有符合条件的题目。试试修改或重置筛选。</p>
+      <div v-if="total" class="pager">
+        <el-pagination
+          :current-page="filters.page"
+          :page-size="filters.pageSize"
+          :page-sizes="[10, 20, 50]"
+          :total="total"
+          :pager-count="5"
+          layout="sizes, prev, pager, next"
+          @current-change="onPageChange"
+          @size-change="onSizeChange"
+        />
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.problems {
-  padding-top: 8px;
-}
-
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
 .filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: end;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.filter {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  width: min(100%, 156px);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.filter-search {
+  width: auto;
+  flex: 1 1 240px;
+}
+
+.filter :deep(.el-select),
+.filter :deep(.el-input) {
+  width: 100%;
+}
+
+.filter-actions {
+  display: flex;
   gap: 8px;
 }
 
-.search {
-  width: 220px;
+.filter-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
-.select {
-  width: 130px;
+.results {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
-.table {
-  cursor: pointer;
+.results-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  align-items: baseline;
 }
 
-.tag {
-  margin-right: 4px;
+.results-head h2 {
+  margin: 0;
+  font-size: 1rem;
 }
 
-.state {
-  margin-bottom: 12px;
+.results-head span {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.problem-table {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.problem-table th,
+.problem-table td {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.problem-table th {
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.problem-table th:first-child {
+  width: 100%;
+}
+
+.problem-table tbody tr:hover {
+  background: #f5f9f3;
+}
+
+.problem-link {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.problem-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.problem-number,
+.acceptance {
+  color: var(--muted);
+  font: 400 0.8125rem/1.4 var(--mono);
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.difficulty,
+.practice-status {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 3px 7px;
+  color: var(--muted);
+  background: var(--subtle);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.difficulty.easy,
+.practice-status.success {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.difficulty.medium,
+.practice-status.warning {
+  color: var(--amber);
+  background: #f8ecd4;
+}
+
+.difficulty.hard {
+  color: var(--danger);
+  background: #fae8e8;
 }
 
 .pager {
-  margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+  padding: 14px 16px;
+}
+
+.pager :deep(.el-pagination) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.empty {
+  margin: 0;
+  padding: 24px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+@media (max-width: 590px) {
+  .filters {
+    gap: 10px;
+  }
+
+  .filter-search {
+    flex-basis: 100%;
+  }
+
+  .filter:not(.filter-search) {
+    width: auto;
+    flex: 1 0 94px;
+  }
+
+  .filters :deep(.el-input__wrapper),
+  .filters :deep(.el-select__wrapper),
+  .filter-actions :deep(.el-button) {
+    min-height: 40px;
+  }
+
+  .problem-table th,
+  .problem-table td {
+    padding-inline: 8px;
+  }
+
+  .problem-table td:first-child {
+    padding-inline-start: 12px;
+  }
+
+  .problem-link {
+    display: grid;
+    gap: 3px;
+  }
+
+  .difficulty,
+  .practice-status {
+    padding-inline: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 </style>

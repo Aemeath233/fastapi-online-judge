@@ -57,9 +57,9 @@ onMounted(() => void load())
 
 <template>
   <section class="rankings">
-    <header class="head">
+    <header class="head page-head">
       <div>
-        <h2>练习排行榜</h2>
+        <h1 class="page-title">练习排行榜</h1>
         <p class="meta">
           规则 {{ ruleVersion || 'practice-v1' }} · 生成于 {{ formatTime(generatedAt) }}
           <el-tag v-if="cacheHit" size="small" type="info" effect="plain">缓存</el-tag>
@@ -83,7 +83,7 @@ onMounted(() => void load())
       class="state"
     />
 
-    <el-table v-loading="loading" :data="items" class="table" empty-text="暂无排行数据">
+    <el-table v-loading="loading" :data="items" class="table oj-table" empty-text="暂无排行数据">
       <el-table-column prop="rank" label="排名" width="80" />
       <el-table-column label="用户">
         <template #default="{ row }">

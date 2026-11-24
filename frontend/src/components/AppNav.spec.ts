@@ -34,6 +34,7 @@ vi.mock('@/stores/auth', () => ({
 }))
 
 vi.mock('vue-router', () => ({
+  useRoute: () => ({ path: '/' }),
   useRouter: () => ({ push: mocks.push }),
 }))
 

@@ -1,0 +1,144 @@
+@font-face {
+  font-family: Chivo;
+  src: url('./fonts/chivo-latin.woff2') format('woff2');
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./fonts/geist-mono-latin.woff2') format('woff2');
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  font-family: Chivo, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--canvas);
+  --canvas: #f3f5f0;
+  --surface: #fcfdfa;
+  --subtle: #eaf0e9;
+  --line: #d8e2d9;
+  --ink: #182c27;
+  --muted: #4d6359;
+  --accent: #15634d;
+  --accent-strong: #0d493b;
+  --accent-soft: #e1efe6;
+  --amber: #815112;
+  --danger: #a7373d;
+  --mono: 'Geist Mono', Consolas, monospace;
+  --content-width: 1280px;
+  --page-gutter: clamp(16px, 3.6vw, 44px);
+  --radius: 12px;
+  --el-font-family: inherit;
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: #468371;
+  --el-color-primary-light-5: #72a493;
+  --el-color-primary-light-7: #abcbbd;
+  --el-color-primary-light-8: #cee0d6;
+  --el-color-primary-light-9: var(--accent-soft);
+  --el-color-primary-dark-2: var(--accent-strong);
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: var(--muted);
+  --el-text-color-secondary: var(--muted);
+  --el-border-color: var(--line);
+  --el-border-color-light: var(--line);
+  --el-fill-color-light: var(--subtle);
+  --el-bg-color: var(--surface);
+  --el-bg-color-overlay: var(--surface);
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+:where(a, button, summary, input, select):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+
+:where(button, input, select) {
+  font: inherit;
+}
+
+.page-head {
+  margin-block: 0 24px;
+}
+
+.page-head :where(h1, h2),
+.page-title {
+  margin: 0;
+  font-size: clamp(1.8rem, 3.4vw, 2.6rem);
+  line-height: 1.22;
+  letter-spacing: -0.035em;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.page-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+.oj-button {
+  display: inline-flex;
+  min-height: 42px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.oj-button:hover {
+  border-color: var(--accent);
+}
+
+.oj-button--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.oj-button--primary:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.oj-table.el-table {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  --el-table-border-color: var(--line);
+  --el-table-header-bg-color: var(--subtle);
+  --el-table-header-text-color: var(--muted);
+  --el-table-bg-color: var(--surface);
+  --el-table-tr-bg-color: var(--surface);
+  --el-table-row-hover-bg-color: var(--subtle);
+}
+
+.oj-table.el-table a {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.oj-table.el-table a:hover {
+  text-decoration: underline;
+}

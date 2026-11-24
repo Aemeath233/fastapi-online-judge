@@ -11,6 +11,22 @@ interface MonacoEnvironmentLike {
   getWorker: () => new editorWorker(),
 }
 
+monaco.editor.defineTheme('oj-editor', {
+  base: 'vs-dark',
+  inherit: true,
+  rules: [],
+  colors: {
+    'editor.background': '#172b27',
+    'editor.foreground': '#e4efe8',
+    'editor.lineHighlightBackground': '#233b35',
+    'editorLineNumber.foreground': '#92afa4',
+    'editorLineNumber.activeForeground': '#e4efe8',
+    'editorIndentGuide.background1': '#325048',
+    'editor.selectionBackground': '#365a50',
+    'editorCursor.foreground': '#d4ead0',
+  },
+})
+
 export { monaco }
 
 export function languageId(key: string): string {

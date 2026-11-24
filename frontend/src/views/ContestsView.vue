@@ -70,9 +70,9 @@ onMounted(load)
 
 <template>
   <section class="contests">
-    <header class="head">
+    <header class="head page-head">
       <div>
-        <h2>比赛</h2>
+        <h1 class="page-title">比赛</h1>
         <p class="meta">
           服务器时间：{{ formatTime(serverTime) }} · 赛前仅显示题目数量
         </p>
@@ -107,7 +107,7 @@ onMounted(load)
       :data="items"
       row-key="id"
       empty-text="暂无比赛"
-      class="table"
+      class="table oj-table"
       @row-click="(row: ContestListItem) => router.push(`/contests/${row.id}`)"
     >
       <el-table-column prop="id" label="#" width="70" />

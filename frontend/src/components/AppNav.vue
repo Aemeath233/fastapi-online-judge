@@ -1,17 +1,24 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
+const route = useRoute()
 const router = useRouter()
 
 const accountMenu = ref<HTMLDetailsElement | null>(null)
 const adminMenu = ref<HTMLDetailsElement | null>(null)
 const loggingOut = ref(false)
+const mainLinks = [
+  { title: '题库', to: '/problems' },
+  { title: '比赛', to: '/contests' },
+  { title: '提交记录', to: '/submissions' },
+  { title: '排行榜', to: '/rankings' },
+]
 
 const displayName = () => store.user?.nickname || store.user?.username || '账号'
 
@@ -39,18 +46,25 @@ async function onLogout(): Promise<void> {
 <template>
   <header class="nav">
     <div class="nav-inner">
-      <router-link to="/" class="brand">FastAPI OJ</router-link>
+      <router-link to="/" class="brand">
+        <span class="brand-mark" aria-hidden="true">{ }</span>
+        FastAPI OJ
+      </router-link>
 
       <nav class="links" aria-label="主导航">
-        <router-link to="/problems">题库</router-link>
-        <router-link to="/contests">比赛</router-link>
-        <router-link to="/submissions">提交记录</router-link>
-        <router-link to="/rankings">排行榜</router-link>
+        <router-link
+          v-for="link in mainLinks"
+          :key="link.to"
+          :to="link.to"
+          :class="{ 'current-section': route.path.startsWith(link.to + '/') }"
+        >
+          {{ link.title }}
+        </router-link>
       </nav>
 
       <div class="account">
         <template v-if="store.isAuthenticated">
-          <details v-if="store.isAdmin" ref="adminMenu" class="menu">
+          <details v-if="store.isAdmin" ref="adminMenu" class="menu" @keydown.esc="closeMenus">
             <summary class="menu-trigger">管理</summary>
             <div class="menu-panel" @click="closeMenus">
               <router-link to="/admin/problems">题目管理</router-link>
@@ -75,7 +89,7 @@ async function onLogout(): Promise<void> {
         </template>
         <template v-else>
           <router-link to="/login" class="login-link">登录</router-link>
-          <router-link to="/register" class="register-link">注册</router-link>
+          <router-link to="/register" class="register-link oj-button">注册</router-link>
         </template>
       </div>
     </div>
@@ -84,68 +98,95 @@ async function onLogout(): Promise<void> {
 
 <style scoped>
 .nav {
-  background: #fff;
-  border-bottom: 1px solid #e5e6eb;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 
 .nav-inner {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 8px 16px;
-  min-height: 56px;
-  box-sizing: border-box;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px 20px;
-  flex-wrap: wrap;
+  gap: 8px 16px;
+  max-width: calc(var(--content-width) + 2 * var(--page-gutter));
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 10px var(--page-gutter) 0;
 }
 
 .brand {
-  font-weight: 700;
-  font-size: 18px;
-  color: #1f2329;
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: -0.045em;
   text-decoration: none;
   white-space: nowrap;
 }
 
+.brand-mark {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--accent-strong);
+  color: #e4f2df;
+  font: 600 0.85rem/1 var(--mono);
+}
+
 .links {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: flex;
-  align-items: center;
-  gap: 16px;
-  flex: 1;
-  flex-wrap: wrap;
+  gap: clamp(8px, 4vw, 24px);
 }
 
 .links a,
 .account a,
 .menu-trigger {
-  color: #4e5969;
+  color: var(--muted);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.links a {
+  box-sizing: border-box;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  border-bottom: 2px solid transparent;
+  font-weight: 550;
 }
 
 .links a:hover,
 .account a:hover,
 .menu-trigger:hover {
-  color: #165dff;
+  color: var(--accent);
 }
 
-.links a.router-link-active {
-  color: #165dff;
-  font-weight: 600;
+.links a.router-link-active,
+.links a.current-section {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 700;
 }
 
 .account {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-left: auto;
-  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
-.login-link,
-.register-link {
-  white-space: nowrap;
+.account .register-link {
+  min-height: 36px;
+  padding-inline: 11px;
 }
 
 .menu {
@@ -155,8 +196,8 @@ async function onLogout(): Promise<void> {
 .menu > summary {
   list-style: none;
   cursor: pointer;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 8px 9px;
+  border-radius: 7px;
 }
 
 .menu > summary::-webkit-details-marker {
@@ -165,42 +206,48 @@ async function onLogout(): Promise<void> {
 
 .menu > summary:hover,
 .menu[open] > summary {
-  background: #f2f3f5;
+  background: var(--subtle);
 }
 
-.whoami {
-  display: inline-block;
-  max-width: 140px;
+.menu .whoami {
+  display: block;
+  max-width: clamp(88px, 27vw, 156px);
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.whoami::after {
+  content: '⌄';
+  color: var(--accent);
+  margin-left: 6px;
 }
 
 .menu-panel {
   position: absolute;
   right: 0;
   top: calc(100% + 4px);
-  min-width: 140px;
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  box-shadow: 0 6px 18px rgb(31 35 41 / 12%);
-  padding: 6px;
-  z-index: 20;
   display: flex;
   flex-direction: column;
+  z-index: 20;
+  min-width: 140px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgb(24 44 39 / 12%);
 }
 
 .menu-panel a,
 .menu-panel .logout {
   display: block;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border-radius: 6px;
   text-align: left;
-  color: #1f2329;
+  color: var(--ink);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 0.875rem;
   background: transparent;
   border: 0;
   cursor: pointer;
@@ -208,32 +255,30 @@ async function onLogout(): Promise<void> {
 
 .menu-panel a:hover,
 .menu-panel .logout:hover {
-  background: #f2f3f5;
+  background: var(--subtle);
 }
 
 .logout:disabled {
-  color: #86909c;
+  opacity: 0.6;
   cursor: default;
 }
 
-@media (max-width: 640px) {
+@media (min-width: 760px) {
   .nav-inner {
-    gap: 8px 12px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: clamp(18px, 4vw, 54px);
+    padding-block: 0;
+    min-height: 64px;
   }
 
   .links {
-    order: 3;
-    width: 100%;
-    flex-basis: 100%;
-    gap: 12px;
+    grid-area: 1 / 2;
+    align-self: stretch;
   }
 
   .account {
-    margin-left: auto;
-  }
-
-  .whoami {
-    max-width: 120px;
+    grid-area: 1 / 3;
+    gap: 14px;
   }
 }
 </style>
