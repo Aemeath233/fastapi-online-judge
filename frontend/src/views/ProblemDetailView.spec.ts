@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import ProblemDetailView from '@/views/ProblemDetailView.vue'
+import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import { draftStorageKey } from '@/composables/drafts'
 import { useAuthStore } from '@/stores/auth'
 
@@ -349,5 +350,30 @@ describe('ProblemDetailView 页内提交结果', () => {
     pending.resolve(accepted('104'))
     await flushPromises()
     expect(current.find('inline-submission-result-stub').exists()).toBe(false)
+  })
+
+  it('同账号重登使旧提交失效，新会话仍能提交且保留草稿', async () => {
+    const pending = deferred<ReturnType<typeof accepted>>()
+    mocks.createSubmission
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(accepted('106'))
+    const current = await mountView()
+    const source = 'int main(){ return 0; }'
+    await typeSource(current, source)
+    await submitButton(current)!.trigger('click')
+    await flushPromises()
+    expect(mocks.createSubmission).toHaveBeenCalledOnce()
+
+    useAuthStore().sessionGeneration += 1
+    await flushPromises()
+    expect(editorValue(current)).toBe(source)
+    await submitButton(current)!.trigger('click')
+    await flushPromises()
+    expect(mocks.createSubmission).toHaveBeenCalledTimes(2)
+    expect(current.findComponent(InlineSubmissionResult).props('submissionId')).toBe('106')
+
+    pending.resolve(accepted('105'))
+    await flushPromises()
+    expect(current.findComponent(InlineSubmissionResult).props('submissionId')).toBe('106')
   })
 })

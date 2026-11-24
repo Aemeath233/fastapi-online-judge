@@ -13,7 +13,6 @@ import {
   adminGetVersion,
   archiveProblem,
   createVersion,
-  listVersions,
   publishVersion,
   updateProblem,
   updateVersion,
@@ -93,33 +92,47 @@ let versionSeq = 0
 
 interface OperationScope {
   lifecycle: number
+  routeName: typeof route.name
   userId: string | null
-  admin: boolean
   session: number
   problemId: string
-  versionId?: string | null
+  versionId?: string
+  versionSeq: number
 }
 
-function captureScope(versionId?: string | null): OperationScope {
+function captureScope(versionId?: string): OperationScope {
   return {
     lifecycle,
+    routeName: route.name,
     userId: store.user?.id ?? null,
-    admin: store.isAdmin,
     session: store.sessionGeneration,
     problemId: problemId.value,
     versionId,
+    versionSeq,
   }
+}
+
+function pageValid(scope: OperationScope): boolean {
+  return (
+    !disposed &&
+    store.isAuthenticated &&
+    store.isAdmin &&
+    scope.lifecycle === lifecycle &&
+    scope.routeName === route.name &&
+    scope.problemId === problemId.value &&
+    scope.userId === (store.user?.id ?? null) &&
+    scope.session === store.sessionGeneration
+  )
 }
 
 function scopeValid(scope: OperationScope): boolean {
   return (
-    !disposed &&
-    scope.lifecycle === lifecycle &&
-    scope.problemId === problemId.value &&
-    scope.userId === (store.user?.id ?? null) &&
-    scope.admin === store.isAdmin &&
-    scope.session === store.sessionGeneration &&
-    (scope.versionId === undefined || scope.versionId === version.value?.id)
+    pageValid(scope) &&
+    problem.value?.id === scope.problemId &&
+    (scope.versionId === undefined ||
+      (scope.versionSeq === versionSeq &&
+        scope.versionId === version.value?.id &&
+        scope.problemId === version.value.problem_id))
   )
 }
 const uploadReport = ref<ValidationReport | null>(null)
@@ -154,21 +167,20 @@ function resetPageState(): void {
   problemForm.tagsText = ''
 }
 
-function pageValid(life: number, targetId: string): boolean {
-  return !disposed && life === lifecycle && problemId.value === targetId
-}
-
-async function loadProblem(targetId: string = problemId.value): Promise<void> {
-  if (!targetId || targetId === 'undefined') return
-  const life = lifecycle
+async function loadProblem(scope: OperationScope = captureScope()): Promise<void> {
+  if (!pageValid(scope) || !scope.problemId || scope.problemId === 'undefined') return
   const seq = ++loadSeq
-  const valid = (): boolean =>
-    pageValid(life, targetId) && seq === loadSeq
+  const selectedVersionSeq = versionSeq
+  const valid = (): boolean => pageValid(scope) && seq === loadSeq
   loading.value = true
   errorMessage.value = ''
   try {
-    const detail = await adminGetProblem(targetId)
+    const detail = await adminGetProblem(scope.problemId, { notifyUnauthorized: valid })
     if (!valid()) return
+    if (detail.id !== scope.problemId) {
+      errorMessage.value = '题目与当前页面不匹配，请重试'
+      return
+    }
     problem.value = detail
     problemForm.title = detail.title
     problemForm.slug = detail.slug
@@ -176,9 +188,10 @@ async function loadProblem(targetId: string = problemId.value): Promise<void> {
     problemForm.visibility = detail.visibility
     problemForm.tagsText = detail.tags.map((tag) => tag.name).join(', ')
     versions.value = detail.versions ?? []
+    if (selectedVersionSeq !== versionSeq) return
     const target =
       detail.draft_version ?? detail.published_version ?? versions.value[0] ?? null
-    if (target) await selectVersion(target.id, life, seq, targetId)
+    if (target) await selectVersion(target.id, scope)
     else version.value = null
   } catch (error) {
     if (!valid()) return
@@ -214,43 +227,23 @@ function fillVersion(detail: AdminVersionDetail) {
 
 async function selectVersion(
   id: string,
-  life: number = lifecycle,
-  seq: number = loadSeq,
-  targetId: string = problemId.value,
+  scope: OperationScope = captureScope(),
 ): Promise<void> {
+  if (!pageValid(scope)) return
+  const seq = loadSeq
   const myVersionSeq = ++versionSeq
+  const valid = (): boolean =>
+    pageValid(scope) && seq === loadSeq && myVersionSeq === versionSeq
   try {
-    const detail = await adminGetVersion(id)
-    if (
-      !pageValid(life, targetId) ||
-      seq !== loadSeq ||
-      myVersionSeq !== versionSeq
-    ) {
+    const detail = await adminGetVersion(id, { notifyUnauthorized: valid })
+    if (!valid()) return
+    if (detail.id !== id || detail.problem_id !== scope.problemId) {
+      ElMessage.error('版本不属于当前题目')
       return
     }
     fillVersion(detail)
   } catch (error) {
-    if (
-      !pageValid(life, targetId) ||
-      seq !== loadSeq ||
-      myVersionSeq !== versionSeq
-    ) {
-      return
-    }
-    ElMessage.error(error instanceof ApiError ? error.message : '版本加载失败')
-  }
-}
-
-async function refreshVersions(): Promise<void> {
-  const targetId = problemId.value
-  const life = lifecycle
-  try {
-    const list = await listVersions(targetId)
-    if (!pageValid(life, targetId)) return
-    versions.value = list.items
-    await loadProblem(targetId)
-  } catch (error) {
-    if (!pageValid(life, targetId)) return
+    if (!valid()) return
     ElMessage.error(error instanceof ApiError ? error.message : '版本加载失败')
   }
 }
@@ -272,7 +265,9 @@ async function saveProblem() {
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    const updated = await updateProblem(scope.problemId, body, csrf)
+    const updated = await updateProblem(scope.problemId, body, csrf, {
+      notifyUnauthorized: () => scopeValid(scope),
+    })
     if (!scopeValid(scope)) return
     problem.value = updated
     ElMessage.success('题目信息已保存')
@@ -300,8 +295,9 @@ function moveSample(index: number, offset: number) {
 }
 
 async function saveVersion() {
-  if (!version.value || savingVersion.value) return
-  const scope = captureScope(version.value.id)
+  const versionId = version.value?.id
+  if (!versionId || savingVersion.value) return
+  const scope = captureScope(versionId)
   const body = {
     statement_md: versionForm.statement_md,
     input_spec_md: versionForm.input_spec_md,
@@ -324,11 +320,13 @@ async function saveVersion() {
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    const detail = await updateVersion(scope.versionId as string, body, csrf)
+    const detail = await updateVersion(versionId, body, csrf, {
+      notifyUnauthorized: () => scopeValid(scope),
+    })
     if (!scopeValid(scope)) return
     fillVersion(detail)
     ElMessage.success('草稿已保存')
-    await refreshVersions()
+    await loadProblem(scope)
   } catch (error) {
     if (!scopeValid(scope)) return
     ElMessage.error(error instanceof ApiError ? error.message : '保存失败')
@@ -338,17 +336,20 @@ async function saveVersion() {
 }
 
 async function publish() {
-  if (!version.value || publishing.value) return
-  const scope = captureScope(version.value.id)
+  const versionId = version.value?.id
+  if (!versionId || publishing.value) return
+  const scope = captureScope(versionId)
   publishing.value = true
   publishErrors.value = []
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    await publishVersion(scope.versionId as string, csrf)
+    await publishVersion(versionId, csrf, {
+      notifyUnauthorized: () => scopeValid(scope),
+    })
     if (!scopeValid(scope)) return
     ElMessage.success('版本已发布')
-    await refreshVersions()
+    await loadProblem(scope)
   } catch (error) {
     if (!scopeValid(scope)) return
     if (error instanceof ApiError && error.code === 'VALIDATION_ERROR') {
@@ -370,11 +371,13 @@ async function newVersion() {
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    const created = await createVersion(scope.problemId, '新建修订版本', csrf)
+    const created = await createVersion(scope.problemId, '新建修订版本', csrf, {
+      notifyUnauthorized: () => scopeValid(scope),
+    })
     if (!scopeValid(scope)) return
     ElMessage.success(`已创建 v${created.version_no}`)
-    await refreshVersions()
-    await selectVersion(created.id)
+    // 详情接口已包含当前草稿，由原页面作用域完成刷新和选版。
+    await loadProblem(scope)
   } catch (error) {
     if (!scopeValid(scope)) return
     ElMessage.error(error instanceof ApiError ? error.message : '创建版本失败')
@@ -385,7 +388,9 @@ async function newVersion() {
 
 async function onFileChange(event: Event) {
   if (uploading.value) return
-  const scope = captureScope(version.value?.id)
+  const versionId = version.value?.id
+  const scope = captureScope(versionId)
+  const options = { notifyUnauthorized: () => scopeValid(scope) }
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -396,17 +401,17 @@ async function onFileChange(event: Event) {
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    const result = await uploadTestSuite(scope.problemId, file, csrf)
+    const result = await uploadTestSuite(scope.problemId, file, csrf, options)
     if (!scopeValid(scope)) return
     uploadReport.value = result.report
     versionForm.test_suite_id = result.test_suite_id
     // 上传成功后立即把测试集绑定到当前草稿（避免用户忘记保存导致发布校验失败）
-    if (version.value?.status === 'draft') {
-      if (!scopeValid(scope)) return
+    if (versionId && version.value?.status === 'draft') {
       const bound = await updateVersion(
-        scope.versionId as string,
+        versionId,
         { test_suite_id: Number(result.test_suite_id) },
         csrf,
+        options,
       )
       if (!scopeValid(scope)) return
       version.value = bound
@@ -460,10 +465,12 @@ async function onArchive() {
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    await archiveProblem(scope.problemId, csrf)
+    await archiveProblem(scope.problemId, csrf, {
+      notifyUnauthorized: () => scopeValid(scope),
+    })
     if (!scopeValid(scope)) return
     ElMessage.success('题目已归档')
-    await loadProblem(scope.problemId)
+    await loadProblem(scope)
   } catch (error) {
     if (!scopeValid(scope)) return
     ElMessage.error(error instanceof ApiError ? error.message : '归档失败')
@@ -478,27 +485,15 @@ function formatBytes(value: number): string {
 }
 
 watch(
-  problemId,
-  (id) => {
+  [problemId, () => store.user?.id, () => store.isAdmin, () => store.sessionGeneration],
+  () => {
     lifecycle += 1
     loadSeq += 1
     versionSeq += 1
     resetPageState()
-    if (id && store.isAuthenticated && store.isAdmin) void loadProblem(id)
+    void loadProblem()
   },
   { immediate: true },
-)
-
-watch(
-  () => [store.user?.id, store.isAdmin, store.sessionGeneration] as const,
-  () => {
-    // 换号、角色变化、重新登录或会话失效：旧页面与旧操作全部作废
-    lifecycle += 1
-    loadSeq += 1
-    versionSeq += 1
-    resetPageState()
-    if (store.isAuthenticated && store.isAdmin) void loadProblem()
-  },
 )
 
 onBeforeUnmount(() => {
@@ -518,7 +513,7 @@ onBeforeUnmount(() => {
       :title="errorMessage"
       class="state"
     >
-      <el-button size="small" @click="loadProblem">重试</el-button>
+      <el-button size="small" @click="loadProblem()">重试</el-button>
     </el-alert>
 
     <template v-else-if="problem">

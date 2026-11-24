@@ -1,6 +1,6 @@
 /** 题库接口封装（公开 + 管理；类型来自后端 OpenAPI：pnpm gen:api）。 */
 
-import { apiFetch, apiUpload } from './http'
+import { apiFetch, apiUpload, type UnauthorizedOptions } from './http'
 import type { components } from './schema'
 
 type S = components['schemas']
@@ -114,31 +114,41 @@ export function createProblem(
   return apiFetch('/admin/problems', { method: 'POST', body, csrf })
 }
 
-export function adminGetProblem(id: string): Promise<AdminProblemDetail> {
-  return apiFetch(`/admin/problems/${id}`)
+export function adminGetProblem(
+  id: string,
+  options: UnauthorizedOptions = {},
+): Promise<AdminProblemDetail> {
+  return apiFetch(`/admin/problems/${id}`, options)
 }
 
 export function updateProblem(
   id: string,
   body: UpdateProblemRequest,
   csrf: string | null,
+  options: UnauthorizedOptions = {},
 ): Promise<AdminProblemDetail> {
-  return apiFetch(`/admin/problems/${id}`, { method: 'PATCH', body, csrf })
+  return apiFetch(`/admin/problems/${id}`, { method: 'PATCH', body, csrf, ...options })
 }
 
-export function archiveProblem(id: string, csrf: string | null): Promise<void> {
-  return apiFetch(`/admin/problems/${id}`, { method: 'DELETE', csrf })
+export function archiveProblem(
+  id: string,
+  csrf: string | null,
+  options: UnauthorizedOptions = {},
+): Promise<void> {
+  return apiFetch(`/admin/problems/${id}`, { method: 'DELETE', csrf, ...options })
 }
 
 export function createVersion(
   problemId: string,
   changeNote: string | null,
   csrf: string | null,
+  options: UnauthorizedOptions = {},
 ): Promise<AdminVersionDetail> {
   return apiFetch(`/admin/problems/${problemId}/versions`, {
     method: 'POST',
     body: { change_note: changeNote },
     csrf,
+    ...options,
   })
 }
 
@@ -146,30 +156,39 @@ export function listVersions(problemId: string): Promise<VersionListResponse> {
   return apiFetch(`/admin/problems/${problemId}/versions`)
 }
 
-export function adminGetVersion(id: string): Promise<AdminVersionDetail> {
-  return apiFetch(`/admin/versions/${id}`)
+export function adminGetVersion(
+  id: string,
+  options: UnauthorizedOptions = {},
+): Promise<AdminVersionDetail> {
+  return apiFetch(`/admin/versions/${id}`, options)
 }
 
 export function updateVersion(
   id: string,
   body: UpdateVersionRequest,
   csrf: string | null,
+  options: UnauthorizedOptions = {},
 ): Promise<AdminVersionDetail> {
-  return apiFetch(`/admin/versions/${id}`, { method: 'PATCH', body, csrf })
+  return apiFetch(`/admin/versions/${id}`, { method: 'PATCH', body, csrf, ...options })
 }
 
-export function publishVersion(id: string, csrf: string | null): Promise<AdminVersionDetail> {
-  return apiFetch(`/admin/versions/${id}/publish`, { method: 'POST', csrf })
+export function publishVersion(
+  id: string,
+  csrf: string | null,
+  options: UnauthorizedOptions = {},
+): Promise<AdminVersionDetail> {
+  return apiFetch(`/admin/versions/${id}/publish`, { method: 'POST', csrf, ...options })
 }
 
 export function uploadTestSuite(
   problemId: string,
   file: File,
   csrf: string | null,
+  options: UnauthorizedOptions = {},
 ): Promise<TestSuiteUploadResponse> {
   const form = new FormData()
   form.append('file', file, file.name)
-  return apiUpload(`/admin/problems/${problemId}/test-suites`, form, csrf)
+  return apiUpload(`/admin/problems/${problemId}/test-suites`, form, csrf, options)
 }
 
 export function getTestSuite(id: string): Promise<ValidationReport> {

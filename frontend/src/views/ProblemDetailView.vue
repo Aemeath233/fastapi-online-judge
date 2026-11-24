@@ -206,6 +206,7 @@ async function onSubmit(): Promise<void> {
   const attempt = {
     epoch: ++submitEpoch,
     userId: store.user?.id ?? null,
+    session: store.sessionGeneration,
     slug: problem.value.slug,
     problemId: problem.value.id,
     language: language.value,
@@ -219,6 +220,7 @@ async function onSubmit(): Promise<void> {
   const ownsAttempt = (): boolean =>
     !disposed &&
     attempt.epoch === submitEpoch &&
+    store.sessionGeneration === attempt.session &&
     store.user?.id === attempt.userId &&
     String(route.params.slug) === attempt.slug &&
     problem.value?.id === attempt.problemId
@@ -227,13 +229,14 @@ async function onSubmit(): Promise<void> {
   submitError.value = ''
   try {
     flushDraft()
-    const accepted = await store.write((csrf) =>
-      submitWithRetry(submitter, payload, (body, key) => {
+    const accepted = await store.write((csrf) => {
+      if (!ownsAttempt()) throw new StaleSubmissionError()
+      return submitWithRetry(submitter, payload, (body, key) => {
         // 获取/刷新 CSRF 或网络重试后，操作可能已离开原账号/题目：此时不得发送旧 POST
         if (!ownsAttempt()) throw new StaleSubmissionError()
         return createSubmission(body, key, csrf, { notifyUnauthorized: false })
-      }),
-    )
+      })
+    })
     if (!ownsAttempt()) return
     // 已收到 202：下一次主动提交即使内容相同也必须换新键
     submitter.reset()
@@ -264,13 +267,14 @@ watch(
 )
 
 watch(
-  () => store.user?.id,
-  (_id, oldId) => {
+  [() => store.user?.id, () => store.sessionGeneration],
+  ([id], [oldId]) => {
     submitEpoch += 1
     submitting.value = false
+    submitError.value = ''
     activeSubmission.value = null
     submitter.reset()
-    if (!problem.value) return
+    if (id === oldId || !problem.value) return
     flushDraft({ ...snapshotKey(), userId: oldId ?? null })
     loadSource()
   },

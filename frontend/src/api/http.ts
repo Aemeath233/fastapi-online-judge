@@ -34,11 +34,12 @@ export interface RequestOptions {
   signal?: AbortSignal
   headers?: Record<string, string>
   /**
-   * false：401 不触发全局会话处理器，由调用方按请求有效性决定
-   * （A11R 题库列表；默认 true，其他调用保持既有行为）。
+   * 默认通知全局会话处理器；false 由调用方处理，函数在收到 401 时校验请求归属。
    */
-  notifyUnauthorized?: boolean
+  notifyUnauthorized?: boolean | (() => boolean)
 }
+
+export type UnauthorizedOptions = Pick<RequestOptions, 'notifyUnauthorized'>
 
 type UnauthorizedHandler = (error: ApiError) => void
 let unauthorizedHandler: UnauthorizedHandler | null = null
@@ -50,7 +51,10 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 const API_BASE = '/api/v1'
 
 /** 统一解析错误信封（apiFetch / apiUpload 共用）。 */
-async function parseResponse<T>(response: Response, notifyUnauthorized = true): Promise<T> {
+async function parseResponse<T>(
+  response: Response,
+  notifyUnauthorized: RequestOptions['notifyUnauthorized'] = true,
+): Promise<T> {
   if (response.status === 204) return undefined as T
 
   const text = await response.text()
@@ -69,7 +73,11 @@ async function parseResponse<T>(response: Response, notifyUnauthorized = true): 
         ? (data as ApiErrorBody)
         : { code: 'INTERNAL_ERROR', message: '请求失败', details: null, request_id: null }
     const error = new ApiError(body, response.status)
-    if (response.status === 401 && notifyUnauthorized) unauthorizedHandler?.(error)
+    if (response.status === 401) {
+      const shouldNotify =
+        typeof notifyUnauthorized === 'function' ? notifyUnauthorized() : notifyUnauthorized
+      if (shouldNotify) unauthorizedHandler?.(error)
+    }
     throw error
   }
 
@@ -102,7 +110,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     signal: options.signal,
   })
 
-  return parseResponse<T>(response, options.notifyUnauthorized !== false)
+  return parseResponse<T>(response, options.notifyUnauthorized)
 }
 
 /**
@@ -113,6 +121,7 @@ export async function apiUpload<T>(
   path: string,
   formData: FormData,
   csrf: string | null,
+  options: UnauthorizedOptions = {},
 ): Promise<T> {
   const url = new URL(API_BASE + path, window.location.origin)
   const headers: Record<string, string> = { Accept: 'application/json' }
@@ -125,5 +134,5 @@ export async function apiUpload<T>(
     credentials: 'include',
   })
 
-  return parseResponse<T>(response)
+  return parseResponse<T>(response, options.notifyUnauthorized)
 }

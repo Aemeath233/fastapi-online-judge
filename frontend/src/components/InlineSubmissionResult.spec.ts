@@ -13,13 +13,16 @@ const mocks = vi.hoisted(() => ({
   expireSession: vi.fn(),
   store: {
     user: { id: '1' } as { id: string } | null,
+    sessionGeneration: 1,
     expireSession: vi.fn(),
   },
 }))
 
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => mocks.store,
-}))
+vi.mock('@/stores/auth', async () => {
+  const { reactive } = await vi.importActual<typeof import('vue')>('vue')
+  mocks.store = reactive(mocks.store)
+  return { useAuthStore: () => mocks.store }
+})
 
 vi.mock('@/api/submissions', async () => {
   const actual = await vi.importActual<typeof import('@/api/submissions')>('@/api/submissions')
@@ -98,6 +101,7 @@ beforeEach(() => {
   mocks.getContestSubmission.mockReset()
   mocks.expireSession.mockReset()
   mocks.store.user = { id: '1' }
+  mocks.store.sessionGeneration = 1
   mocks.store.expireSession = mocks.expireSession
 })
 
@@ -270,5 +274,25 @@ describe('不可读结果停止轮询（A13R R3）', () => {
     expect(mocks.expireSession).not.toHaveBeenCalled()
     expect(mocks.store.user?.id).toBe('2')
     wrapper.unmount()
+  })
+
+  it('同账号重登后隐藏旧结果，并忽略迟到的 401', async () => {
+    let rejectRequest!: (error: unknown) => void
+    mocks.getSubmission.mockReturnValue(new Promise((_resolve, reject) => {
+      rejectRequest = reject
+    }))
+    const wrapper = mountResult()
+    try {
+      await flushPromises()
+      expect(mocks.getSubmission).toHaveBeenCalledOnce()
+      mocks.store.sessionGeneration += 1
+      await flushPromises()
+      expect(wrapper.find('.inline-result').exists()).toBe(false)
+      rejectRequest(new ApiError({ code: 'SESSION_EXPIRED', message: '旧会话已失效' }, 401))
+      await flushPromises()
+      expect(mocks.expireSession).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
   })
 })

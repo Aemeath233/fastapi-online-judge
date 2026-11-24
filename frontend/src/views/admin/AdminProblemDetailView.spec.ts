@@ -5,6 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, reactive } from 'vue'
 
+import { setUnauthorizedHandler } from '@/api/http'
 import AdminProblemDetailView from '@/views/admin/AdminProblemDetailView.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -88,6 +89,7 @@ const versionDetail = {
 }
 
 function problem(id = '1') {
+  const draft = { ...versionSummary, id: id === '2' ? '21' : '11' }
   return {
     id,
     title: `Problem ${id}`,
@@ -97,8 +99,8 @@ function problem(id = '1') {
     status: 'published',
     tags: [],
     versions_count: 1,
-    versions: [versionSummary],
-    draft_version: versionSummary,
+    versions: [draft],
+    draft_version: draft,
     published_version: null,
   }
 }
@@ -183,7 +185,9 @@ beforeEach(() => {
   mocks.store.isAdmin = true
   mocks.store.sessionGeneration = 1
   mocks.adminGetProblem.mockImplementation(async (id: string) => problem(id))
-  mocks.adminGetVersion.mockImplementation(async (id: string) => ({ ...versionDetail, id }))
+  mocks.adminGetVersion.mockImplementation(async (id: string) => ({
+    ...versionDetail, id, problem_id: id === '21' ? '2' : '1',
+  }))
   mocks.listVersions.mockResolvedValue({ items: [versionSummary] })
   mocks.ensureCsrf.mockResolvedValue('csrf-1')
 })
@@ -252,7 +256,9 @@ describe('AdminProblemDetailView 页面归属', () => {
     expect(mocks.confirm).toHaveBeenCalledTimes(2)
     expect(mocks.ensureCsrf).toHaveBeenCalled()
     expect(mocks.archiveProblem).toHaveBeenCalledOnce()
-    expect(mocks.archiveProblem).toHaveBeenCalledWith('1', 'csrf-1')
+    expect(mocks.archiveProblem).toHaveBeenCalledWith(
+      '1', 'csrf-1', { notifyUnauthorized: expect.any(Function) },
+    )
     wrapper.unmount()
   })
 
@@ -301,5 +307,98 @@ describe('AdminProblemDetailView 页面归属', () => {
     await flushPromises()
     expect(mocks.archiveProblem).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('新建草稿后收到旧题刷新，保存仍只发往当前题草稿', async () => {
+    const refresh = deferred<ReturnType<typeof problem>>()
+    const aDraft = { ...versionSummary, id: '12', version_no: 2 }
+    mocks.adminGetProblem.mockResolvedValueOnce(problem()).mockImplementation(
+      async (id: string) => id === '1' ? refresh.promise : problem(id),
+    )
+    mocks.listVersions.mockImplementation(async () => ({ items: (await refresh.promise).versions }))
+    mocks.adminGetVersion.mockImplementation(async (id: string) => ({
+      ...versionDetail,
+      id,
+      problem_id: id === '21' ? '2' : '1',
+      version_no: id === '12' ? 2 : 1,
+    }))
+    mocks.createVersion.mockResolvedValue(aDraft)
+    mocks.updateVersion.mockImplementation(async (id: string) => ({
+      ...versionDetail, id, problem_id: id === '21' ? '2' : '1',
+    }))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await buttonByText(wrapper, '新建版本')!.trigger('click')
+      await flushPromises()
+      expect(mocks.createVersion).toHaveBeenCalledOnce()
+
+      mocks.route.params.id = '2'
+      await flushPromises()
+      expect(wrapper.text()).toContain('Problem 2')
+      refresh.resolve({ ...problem(), draft_version: aDraft, versions: [aDraft] })
+      await flushPromises()
+
+      await buttonByText(wrapper, '保存草稿')!.trigger('click')
+      await flushPromises()
+      expect(mocks.updateVersion).toHaveBeenCalledOnce()
+      expect(mocks.updateVersion.mock.calls[0][0]).toBe('21')
+      expect(mocks.adminGetVersion.mock.calls.map(([id]) => id)).not.toContain('12')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('留在原题时刷新详情并选择新草稿', async () => {
+    const draft = { ...versionSummary, id: '12', version_no: 2 }
+    mocks.createVersion.mockResolvedValue(draft)
+    mocks.adminGetProblem
+      .mockResolvedValueOnce(problem())
+      .mockResolvedValueOnce({ ...problem(), versions: [versionSummary, draft], draft_version: draft })
+    mocks.adminGetVersion.mockImplementation(async (id: string) => ({
+      ...versionDetail, id, version_no: id === '12' ? 2 : 1,
+    }))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await buttonByText(wrapper, '新建版本')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('v2 编辑')
+      expect(mocks.adminGetVersion.mock.calls.map(([id]) => id)).toEqual(['11', '12'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([true, false])('后台题目 401 依页面归属通知全局（仍有效=%s）', async (current) => {
+    const { adminGetProblem } = await vi.importActual<typeof import('@/api/problems')>(
+      '@/api/problems',
+    )
+    const response = deferred<Response>()
+    const fetchMock = vi.fn().mockReturnValue(response.promise)
+    const unauthorized = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    setUnauthorizedHandler(unauthorized)
+    mocks.adminGetProblem.mockImplementation(adminGetProblem)
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      expect(fetchMock).toHaveBeenCalledOnce()
+      if (!current) {
+        wrapper.unmount()
+        mocks.store.user = { id: '2', role: 'admin' }
+        mocks.store.sessionGeneration += 1
+      }
+      response.resolve(Response.json(
+        { code: 'SESSION_EXPIRED', message: '会话已失效' },
+        { status: 401 },
+      ))
+      await flushPromises()
+      expect(unauthorized).toHaveBeenCalledTimes(current ? 1 : 0)
+    } finally {
+      if (current) wrapper.unmount()
+      setUnauthorizedHandler(null)
+      vi.unstubAllGlobals()
+    }
   })
 })

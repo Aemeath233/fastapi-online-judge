@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 题目页内联评测结果（本机试用 R2）：只展示当前提交，不请求源码。 */
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { getContestSubmission } from '@/api/contests'
 import { ApiError } from '@/api/http'
@@ -26,11 +26,12 @@ const props = defineProps<{
   contestId?: string
   initialState: RunState
   initialVerdict?: Verdict | null
-  /** 发起时的账号；切号后旧结果与旧 401 都不得生效 */
+  /** 发起时的账号 */
   ownerId: string | null
 }>()
 
 const store = useAuthStore()
+const ownerSession = store.sessionGeneration
 const detail = ref<SubmissionDetail | null>(null)
 const summary = ref<SubmissionSummary | null>(null)
 const errorMessage = ref('')
@@ -50,7 +51,11 @@ function isTerminal(value: View): boolean {
 }
 
 function ownsResult(): boolean {
-  return !disposed && (props.ownerId === null || store.user?.id === props.ownerId)
+  return (
+    !disposed &&
+    store.sessionGeneration === ownerSession &&
+    (store.user?.id ?? null) === props.ownerId
+  )
 }
 
 async function fetchResult(): Promise<View> {
@@ -174,13 +179,16 @@ const effectiveTime = computed(() => {
 })
 
 function retry(): void {
-  if (polling.value) return
+  if (!ownsResult() || polling.value) return
   errorMessage.value = ''
   loading.value = true
   start()
 }
 
 onMounted(start)
+watch(ownsResult, (owned) => {
+  if (!owned) stop()
+})
 onBeforeUnmount(() => {
   disposed = true
   dispose()
@@ -188,7 +196,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="inline-result" aria-live="polite">
+  <section v-if="ownsResult()" class="inline-result" aria-live="polite">
     <div class="result-head">
       <span class="result-title">本次提交 #{{ submissionId }}</span>
       <el-tag :type="statusType" size="small">{{ statusLabel }}</el-tag>

@@ -226,6 +226,7 @@ async function onSubmit(): Promise<void> {
   const attempt = {
     epoch: ++submitEpoch,
     userId: store.user?.id ?? null,
+    session: store.sessionGeneration,
     contestId: contestId.value,
     label: label.value,
     problemId: problem.value.id,
@@ -240,6 +241,7 @@ async function onSubmit(): Promise<void> {
   const ownsAttempt = (): boolean =>
     !disposed &&
     attempt.epoch === submitEpoch &&
+    store.sessionGeneration === attempt.session &&
     store.user?.id === attempt.userId &&
     contestId.value === attempt.contestId &&
     label.value === attempt.label &&
@@ -249,15 +251,16 @@ async function onSubmit(): Promise<void> {
   submitError.value = ''
   try {
     flushDraft(snapshotKey())
-    const accepted = await store.write((csrf) =>
-      submitWithRetry(submitter, payload, (body, key) => {
+    const accepted = await store.write((csrf) => {
+      if (!ownsAttempt()) throw new StaleSubmissionError()
+      return submitWithRetry(submitter, payload, (body, key) => {
         // 切赛、切题、切号或离开页面后，禁止把旧操作发到旧目标
         if (!ownsAttempt()) throw new StaleSubmissionError()
         return createContestSubmission(attempt.contestId, body, key, csrf, {
           notifyUnauthorized: false,
         })
-      }),
-    )
+      })
+    })
     if (!ownsAttempt()) return
     submitter.reset()
     activeSubmission.value = accepted
@@ -289,13 +292,14 @@ watch(
 )
 
 watch(
-  () => store.user?.id,
-  (_id, oldId) => {
+  [() => store.user?.id, () => store.sessionGeneration],
+  ([id], [oldId]) => {
     submitEpoch += 1
     submitting.value = false
+    submitError.value = ''
     activeSubmission.value = null
     submitter.reset()
-    if (!problem.value) return
+    if (id === oldId || !problem.value) return
     flushDraft({ ...snapshotKey(), userId: oldId ?? null })
     loadSource()
   },

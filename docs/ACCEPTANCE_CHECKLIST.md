@@ -773,3 +773,11 @@ A7R.1–A7R.6 保留 `06589c9` 的交付证据。独立复核新增三处收尾�
 - [x] 页内评测 403/404 收敛。`InlineSubmissionResult.vue` 对当前有效请求的 403/404 显示服务端文案并 `stop()`；6 秒推进与隐藏/可见切换不再发 GET。手动重试只发 GET，同一轮连点最多一个在途，再次 403/404 保持停止；短暂网络故障可按 2s/5s 恢复至 `FINISHED` 并停止；旧会话 401 不注销新账号，当前会话 401 仍按既有规则失效。`InlineSubmissionResult.spec.ts` **10 passed**（新增 403、404、手动重试、网络恢复、迟到 401 五项）。
 - [x] 定向与全量门禁：`pnpm test` **23 files / 142 passed**；`pnpm type-check` 通过；`pnpm build` 通过（Monaco chunk 告警沿用）。后端本轮无改动，沿用 A13 的 `tests_unit` 51 passed、Ruff 114 文件、mypy 75 文件记录。
 - [x] 浏览器边界：本轮未重启隔离栈，三个竞态由受控 Promise/假定时器确定性覆盖；A13 的真实 Windows go-judge 练习/比赛 AC 与页内结果证据继续有效。离页归档、404 轮询与换号迟到 401 的浏览器故障注入列为待跑项。
+
+### A13R 收尾验收
+
+- [x] 后台题目 A 新建草稿后挂起刷新，在题目 B 完成加载后释放旧响应。点击保存只调用 B 的版本 21，旧版本 12 未被加载。留在 A 的正向场景刷新后自动选中新建草稿。见 `AdminProblemDetailView.spec.ts`。
+- [x] 用真实前端 HTTP 封装返回 401。离页及切号后的旧请求全局处理器调用 0 次，当前请求调用 1 次。见 `AdminProblemDetailView.spec.ts`。
+- [x] 同账号重新登录时停止旧轮询并隐藏旧卡片，迟到 401 的会话清理调用为 0。练习继续保留草稿并可提交，新结果不被迟到的 202 覆盖。见 `InlineSubmissionResult.spec.ts` 和 `ProblemDetailView.spec.ts`。
+- [x] `pnpm test` **23 files / 148 passed**，`pnpm type-check`、`pnpm build` 通过。
+- [ ] 真实浏览器故障注入待验证。
