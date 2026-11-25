@@ -19,10 +19,8 @@ import {
   uploadTestSuite,
   type AdminProblemDetail,
   type AdminVersionDetail,
-  type AdminVersionSummary,
   type Checker,
   type Difficulty,
-  type ProblemStatus,
   type SampleInput,
   type ValidationReport,
   type Visibility,
@@ -38,7 +36,6 @@ const problemId = computed(() => String(route.params.id))
 const loading = ref(false)
 const errorMessage = ref('')
 const problem = ref<AdminProblemDetail | null>(null)
-const versions = ref<AdminVersionSummary[]>([])
 const version = ref<AdminVersionDetail | null>(null)
 
 const problemForm = reactive<{
@@ -62,7 +59,6 @@ const versionForm = reactive<{
   checker: Checker
   allowed_languages: string[]
   test_suite_id: string | null
-  change_note: string
 }>({
   statement_md: '',
   input_spec_md: '',
@@ -76,19 +72,17 @@ const versionForm = reactive<{
   checker: 'tokens',
   allowed_languages: ['cpp17', 'python3'],
   test_suite_id: null,
-  change_note: '',
 })
 
 const savingProblem = ref(false)
 const savingVersion = ref(false)
 const publishing = ref(false)
 const uploading = ref(false)
-const creatingVersion = ref(false)
+const openingDraft = ref(false)
 const archiving = ref(false)
 let disposed = false
 let lifecycle = 0
 let loadSeq = 0
-let versionSeq = 0
 
 interface OperationScope {
   lifecycle: number
@@ -97,7 +91,7 @@ interface OperationScope {
   session: number
   problemId: string
   versionId?: string
-  versionSeq: number
+  loadSeq: number
 }
 
 function captureScope(versionId?: string): OperationScope {
@@ -108,7 +102,7 @@ function captureScope(versionId?: string): OperationScope {
     session: store.sessionGeneration,
     problemId: problemId.value,
     versionId,
-    versionSeq,
+    loadSeq,
   }
 }
 
@@ -130,23 +124,27 @@ function scopeValid(scope: OperationScope): boolean {
     pageValid(scope) &&
     problem.value?.id === scope.problemId &&
     (scope.versionId === undefined ||
-      (scope.versionSeq === versionSeq &&
+      (scope.loadSeq === loadSeq &&
         scope.versionId === version.value?.id &&
         scope.problemId === version.value.problem_id))
   )
 }
 const uploadReport = ref<ValidationReport | null>(null)
 const uploadError = ref('')
+const testDataInput = ref<HTMLInputElement | null>(null)
 const publishErrors = ref<{ code: string; message: string; path?: string | null }[]>([])
 const activeTab = ref<'content' | 'package'>('content')
 
-const isDraft = computed(() => version.value?.status === 'draft')
 const isArchived = computed(() => problem.value?.status === 'archived')
+const canEditDraft = computed(() => version.value?.status === 'draft' && !isArchived.value)
+const writing = computed(() =>
+  savingProblem.value || savingVersion.value || publishing.value ||
+  uploading.value || openingDraft.value || archiving.value,
+)
 const statementPreview = computed(() => renderMarkdown(versionForm.statement_md))
 
 function resetPageState(): void {
   problem.value = null
-  versions.value = []
   version.value = null
   loading.value = false
   errorMessage.value = ''
@@ -154,7 +152,7 @@ function resetPageState(): void {
   savingVersion.value = false
   publishing.value = false
   uploading.value = false
-  creatingVersion.value = false
+  openingDraft.value = false
   archiving.value = false
   uploadReport.value = null
   uploadError.value = ''
@@ -167,10 +165,9 @@ function resetPageState(): void {
   problemForm.tagsText = ''
 }
 
-async function loadProblem(scope: OperationScope = captureScope()): Promise<void> {
+async function loadProblem(scope: OperationScope = captureScope(), preserveInfo = false): Promise<void> {
   if (!pageValid(scope) || !scope.problemId || scope.problemId === 'undefined') return
   const seq = ++loadSeq
-  const selectedVersionSeq = versionSeq
   const valid = (): boolean => pageValid(scope) && seq === loadSeq
   loading.value = true
   errorMessage.value = ''
@@ -182,17 +179,27 @@ async function loadProblem(scope: OperationScope = captureScope()): Promise<void
       return
     }
     problem.value = detail
-    problemForm.title = detail.title
-    problemForm.slug = detail.slug
-    problemForm.difficulty = detail.difficulty
-    problemForm.visibility = detail.visibility
-    problemForm.tagsText = detail.tags.map((tag) => tag.name).join(', ')
-    versions.value = detail.versions ?? []
-    if (selectedVersionSeq !== versionSeq) return
-    const target =
-      detail.draft_version ?? detail.published_version ?? versions.value[0] ?? null
-    if (target) await selectVersion(target.id, scope)
-    else version.value = null
+    if (!preserveInfo) {
+      problemForm.title = detail.title
+      problemForm.slug = detail.slug
+      problemForm.difficulty = detail.difficulty
+      problemForm.visibility = detail.visibility
+      problemForm.tagsText = detail.tags.map((tag) => tag.name).join(', ')
+    }
+    const target = detail.status === 'archived'
+      ? detail.published_version ?? detail.draft_version
+      : detail.draft_version ?? detail.published_version
+    if (!target) {
+      version.value = null
+      return
+    }
+    const content = await adminGetVersion(target.id, { notifyUnauthorized: valid })
+    if (!valid()) return
+    if (content.id !== target.id || content.problem_id !== scope.problemId) {
+      errorMessage.value = '题目内容与当前页面不匹配，请重试'
+      return
+    }
+    fillVersion(content)
   } catch (error) {
     if (!valid()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
@@ -219,37 +226,13 @@ function fillVersion(detail: AdminVersionDetail) {
   versionForm.checker = detail.checker
   versionForm.allowed_languages = [...detail.allowed_languages]
   versionForm.test_suite_id = detail.test_suite_id ?? null
-  versionForm.change_note = detail.change_note ?? ''
   uploadReport.value = null
   uploadError.value = ''
   publishErrors.value = []
 }
 
-async function selectVersion(
-  id: string,
-  scope: OperationScope = captureScope(),
-): Promise<void> {
-  if (!pageValid(scope)) return
-  const seq = loadSeq
-  const myVersionSeq = ++versionSeq
-  const valid = (): boolean =>
-    pageValid(scope) && seq === loadSeq && myVersionSeq === versionSeq
-  try {
-    const detail = await adminGetVersion(id, { notifyUnauthorized: valid })
-    if (!valid()) return
-    if (detail.id !== id || detail.problem_id !== scope.problemId) {
-      ElMessage.error('版本不属于当前题目')
-      return
-    }
-    fillVersion(detail)
-  } catch (error) {
-    if (!valid()) return
-    ElMessage.error(error instanceof ApiError ? error.message : '版本加载失败')
-  }
-}
-
 async function saveProblem() {
-  if (savingProblem.value) return
+  if (loading.value || writing.value || isArchived.value) return
   const scope = captureScope()
   const body = {
     title: problemForm.title.trim(),
@@ -294,9 +277,9 @@ function moveSample(index: number, offset: number) {
   versionForm.samples.splice(target, 0, item)
 }
 
-async function saveVersion() {
+async function saveDraft(publishAfterSave: boolean) {
   const versionId = version.value?.id
-  if (!versionId || savingVersion.value) return
+  if (!versionId || !canEditDraft.value || loading.value || writing.value) return
   const scope = captureScope(versionId)
   const body = {
     statement_md: versionForm.statement_md,
@@ -312,83 +295,69 @@ async function saveVersion() {
     },
     checker: versionForm.checker,
     allowed_languages: [...versionForm.allowed_languages],
-    test_suite_id: versionForm.test_suite_id ? Number(versionForm.test_suite_id) : null,
-    change_note: versionForm.change_note || null,
   }
-  savingVersion.value = true
+  savingVersion.value = !publishAfterSave
+  publishing.value = publishAfterSave
   publishErrors.value = []
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    const detail = await updateVersion(versionId, body, csrf, {
-      notifyUnauthorized: () => scopeValid(scope),
-    })
+    const options = { notifyUnauthorized: () => scopeValid(scope) }
+    const detail = await updateVersion(versionId, body, csrf, options)
     if (!scopeValid(scope)) return
     fillVersion(detail)
-    ElMessage.success('草稿已保存')
-    await loadProblem(scope)
+    if (!publishAfterSave) {
+      ElMessage.success('草稿已保存')
+      return
+    }
+    await publishVersion(versionId, csrf, options)
+    if (!scopeValid(scope)) return
+    ElMessage.success(problem.value?.published_version ? '更新已发布' : '题目已发布')
+    await loadProblem(scope, true)
   } catch (error) {
     if (!scopeValid(scope)) return
-    ElMessage.error(error instanceof ApiError ? error.message : '保存失败')
-  } finally {
-    if (scope.lifecycle === lifecycle) savingVersion.value = false
-  }
-}
-
-async function publish() {
-  const versionId = version.value?.id
-  if (!versionId || publishing.value) return
-  const scope = captureScope(versionId)
-  publishing.value = true
-  publishErrors.value = []
-  try {
-    const csrf = await store.ensureCsrf()
-    if (!scopeValid(scope)) return
-    await publishVersion(versionId, csrf, {
-      notifyUnauthorized: () => scopeValid(scope),
-    })
-    if (!scopeValid(scope)) return
-    ElMessage.success('版本已发布')
-    await loadProblem(scope)
-  } catch (error) {
-    if (!scopeValid(scope)) return
-    if (error instanceof ApiError && error.code === 'VALIDATION_ERROR') {
+    if (publishAfterSave && error instanceof ApiError && error.code === 'VALIDATION_ERROR') {
       const details = error.details as { errors?: typeof publishErrors.value } | null
       publishErrors.value = details?.errors ?? []
       ElMessage.error('发布前校验未通过')
     } else {
-      ElMessage.error(error instanceof ApiError ? error.message : '发布失败')
+      ElMessage.error(error instanceof ApiError ? error.message : publishAfterSave ? '发布失败' : '保存失败')
     }
   } finally {
-    if (scope.lifecycle === lifecycle) publishing.value = false
+    if (scope.lifecycle === lifecycle) {
+      savingVersion.value = false
+      publishing.value = false
+    }
   }
 }
 
-async function newVersion() {
-  if (creatingVersion.value || publishing.value) return
+async function editProblem() {
+  if (!problem.value || isArchived.value || canEditDraft.value || loading.value || writing.value) return
   const scope = captureScope()
-  creatingVersion.value = true
+  openingDraft.value = true
   try {
     const csrf = await store.ensureCsrf()
     if (!scopeValid(scope)) return
-    const created = await createVersion(scope.problemId, '新建修订版本', csrf, {
+    await createVersion(scope.problemId, null, csrf, {
       notifyUnauthorized: () => scopeValid(scope),
     })
     if (!scopeValid(scope)) return
-    ElMessage.success(`已创建 v${created.version_no}`)
-    // 详情接口已包含当前草稿，由原页面作用域完成刷新和选版。
-    await loadProblem(scope)
+    await loadProblem(scope, true)
   } catch (error) {
     if (!scopeValid(scope)) return
-    ElMessage.error(error instanceof ApiError ? error.message : '创建版本失败')
+    if (error instanceof ApiError && error.code === 'DRAFT_ALREADY_EXISTS') {
+      await loadProblem(scope, true)
+    } else {
+      ElMessage.error(error instanceof ApiError ? error.message : '打开编辑失败')
+    }
   } finally {
-    if (scope.lifecycle === lifecycle) creatingVersion.value = false
+    if (scope.lifecycle === lifecycle) openingDraft.value = false
   }
 }
 
 async function onFileChange(event: Event) {
-  if (uploading.value) return
   const versionId = version.value?.id
+  if (!versionId || !canEditDraft.value || loading.value || writing.value) return
   const scope = captureScope(versionId)
   const options = { notifyUnauthorized: () => scopeValid(scope) }
   const input = event.target as HTMLInputElement
@@ -404,19 +373,15 @@ async function onFileChange(event: Event) {
     const result = await uploadTestSuite(scope.problemId, file, csrf, options)
     if (!scopeValid(scope)) return
     uploadReport.value = result.report
-    versionForm.test_suite_id = result.test_suite_id
-    // 上传成功后立即把测试集绑定到当前草稿（避免用户忘记保存导致发布校验失败）
-    if (versionId && version.value?.status === 'draft') {
-      const bound = await updateVersion(
-        versionId,
-        { test_suite_id: Number(result.test_suite_id) },
-        csrf,
-        options,
-      )
-      if (!scopeValid(scope)) return
-      version.value = bound
-      versionForm.test_suite_id = version.value.test_suite_id ?? result.test_suite_id
-    }
+    const bound = await updateVersion(
+      versionId,
+      { test_suite_id: Number(result.test_suite_id) },
+      csrf,
+      options,
+    )
+    if (!scopeValid(scope)) return
+    version.value = bound
+    versionForm.test_suite_id = bound.test_suite_id ?? null
     ElMessage.success(`数据包已上传（${result.report.case_count} 个测试点）`)
   } catch (error) {
     if (!scopeValid(scope)) return
@@ -444,7 +409,7 @@ async function onFileChange(event: Event) {
 }
 
 async function onArchive() {
-  if (!problem.value || archiving.value) return
+  if (!problem.value || isArchived.value || loading.value || writing.value) return
   const scope = captureScope()
   archiving.value = true
   try {
@@ -489,7 +454,6 @@ watch(
   () => {
     lifecycle += 1
     loadSeq += 1
-    versionSeq += 1
     resetPageState()
     void loadProblem()
   },
@@ -500,7 +464,6 @@ onBeforeUnmount(() => {
   disposed = true
   lifecycle += 1
   loadSeq += 1
-  versionSeq += 1
 })
 </script>
 
@@ -522,17 +485,16 @@ onBeforeUnmount(() => {
           <h2>
             {{ problem.title }}
             <el-tag size="small" class="status" :type="problem.status === 'published' ? 'success' : problem.status === 'archived' ? 'danger' : 'info'">
-              {{ PROBLEM_STATUS_LABELS[problem.status as ProblemStatus] }}
+              {{ PROBLEM_STATUS_LABELS[problem.status] }}
             </el-tag>
           </h2>
           <p class="sub">
-            slug：{{ problem.slug }} · 可见性：{{ problem.visibility === 'public' ? '公开' : '私有' }}
-            · 版本数：{{ problem.versions_count }}
+            {{ problem.slug }} · {{ problem.visibility === 'public' ? '公开' : '私有' }}
           </p>
         </div>
         <div class="actions">
           <el-button @click="router.push('/admin/problems')">返回列表</el-button>
-          <el-button type="danger" plain :disabled="isArchived || archiving" @click="onArchive">归档</el-button>
+          <el-button type="danger" plain :disabled="isArchived || loading || writing" @click="onArchive">归档</el-button>
         </div>
       </header>
 
@@ -573,53 +535,28 @@ onBeforeUnmount(() => {
             <el-input v-model="problemForm.tagsText" placeholder="逗号分隔，例如：入门, 模拟" :disabled="isArchived" />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="savingProblem" :disabled="isArchived || savingProblem" @click="saveProblem">
+            <el-button type="primary" :loading="savingProblem" :disabled="isArchived || loading || writing" @click="saveProblem">
               保存题目信息
             </el-button>
           </el-form-item>
         </el-form>
       </el-card>
 
-      <el-card class="block" shadow="never">
-        <template #header>
-          <div class="block-head">
-            <strong>版本</strong>
-            <el-button size="small" type="primary" :disabled="isArchived || creatingVersion" @click="newVersion">
-              新建版本
-            </el-button>
-          </div>
-        </template>
-        <el-table :data="versions" row-key="id" size="small" @row-click="(row: AdminVersionSummary) => selectVersion(row.id)">
-          <el-table-column prop="version_no" label="版本" width="80" />
-          <el-table-column label="状态" width="100">
-            <template #default="{ row }">{{ row.status === 'draft' ? '草稿' : '已发布' }}</template>
-          </el-table-column>
-          <el-table-column label="当前" width="80">
-            <template #default="{ row }">{{ row.is_current ? '是' : '—' }}</template>
-          </el-table-column>
-          <el-table-column prop="published_at" label="发布时间" min-width="200">
-            <template #default="{ row }">{{ row.published_at ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column prop="change_note" label="变更说明" min-width="160">
-            <template #default="{ row }">{{ row.change_note ?? '—' }}</template>
-          </el-table-column>
-        </el-table>
-      </el-card>
-
       <el-card v-if="version" class="block" shadow="never">
         <template #header>
           <div class="block-head">
-            <strong>
-              v{{ version.version_no }} 编辑（{{ version.status === 'draft' ? '草稿' : '已发布 · 只读' }}）
-            </strong>
-            <div>
-              <el-button v-if="isDraft" type="primary" :loading="savingVersion" :disabled="savingVersion" @click="saveVersion">
+            <strong>{{ canEditDraft ? '题目内容（草稿）' : '题目内容' }}</strong>
+            <div v-if="canEditDraft" class="actions">
+              <el-button :loading="savingVersion" :disabled="loading || writing" @click="saveDraft(false)">
                 保存草稿
               </el-button>
-              <el-button v-if="isDraft" type="success" :loading="publishing" :disabled="publishing" @click="publish">
-                发布
+              <el-button type="primary" :loading="publishing" :disabled="loading || writing" @click="saveDraft(true)">
+                {{ problem.published_version ? '发布更新' : '发布题目' }}
               </el-button>
             </div>
+            <el-button v-else-if="!isArchived" type="primary" :loading="openingDraft" :disabled="loading || writing" @click="editProblem">
+              编辑题目
+            </el-button>
           </div>
         </template>
 
@@ -632,9 +569,13 @@ onBeforeUnmount(() => {
           :title="`${item.code}：${item.message}${item.path ? `（字段 ${item.path}）` : ''}`"
         />
 
+        <p v-if="canEditDraft && problem.published_version" class="draft-note">
+          发布更新后，新的练习提交才会使用这份题面和测试数据。
+        </p>
+
         <el-tabs v-model="activeTab">
-          <el-tab-pane label="内容" name="content">
-            <el-form label-position="top" :disabled="!isDraft" @submit.prevent>
+          <el-tab-pane label="题面与设置" name="content">
+            <el-form label-position="top" :disabled="!canEditDraft || loading || writing" @submit.prevent>
               <el-form-item label="题目描述（Markdown）">
                 <el-input v-model="versionForm.statement_md" type="textarea" :rows="8" />
               </el-form-item>
@@ -684,7 +625,7 @@ onBeforeUnmount(() => {
               <div class="grid">
                 <el-form-item label="比对方式">
                   <el-select v-model="versionForm.checker">
-                    <el-option label="tokens（忽略行尾空白）" value="tokens" />
+                    <el-option label="tokens（按空白分隔比较）" value="tokens" />
                     <el-option label="exact（逐字节）" value="exact" />
                   </el-select>
                 </el-form-item>
@@ -696,10 +637,6 @@ onBeforeUnmount(() => {
                   </el-checkbox-group>
                 </el-form-item>
               </div>
-
-              <el-form-item label="变更说明">
-                <el-input v-model="versionForm.change_note" maxlength="200" />
-              </el-form-item>
             </el-form>
 
             <div v-if="versionForm.statement_md" class="preview">
@@ -710,10 +647,10 @@ onBeforeUnmount(() => {
 
           <el-tab-pane label="测试数据" name="package">
             <div class="upload-row">
-              <label class="upload-label">
-                <input type="file" accept=".zip" :disabled="!isDraft || uploading" @change="onFileChange" />
-                <el-button type="primary" :loading="uploading" :disabled="!isDraft">上传数据包（.zip）</el-button>
-              </label>
+              <input ref="testDataInput" type="file" accept=".zip" hidden :disabled="!canEditDraft || loading || writing" @change="onFileChange" />
+              <el-button type="primary" :loading="uploading" :disabled="!canEditDraft || loading || writing" @click="testDataInput?.click()">
+                上传测试数据 ZIP
+              </el-button>
               <span class="hint">manifest.json + tests/*.in|out；成功后自动绑定到当前草稿。</span>
             </div>
 
@@ -763,6 +700,7 @@ onBeforeUnmount(() => {
 
 .head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
@@ -788,7 +726,12 @@ onBeforeUnmount(() => {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .block {
@@ -799,6 +742,14 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.draft-note {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .problem-form {
@@ -855,12 +806,9 @@ onBeforeUnmount(() => {
 
 .upload-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-}
-
-.upload-label input {
-  display: none;
 }
 
 .hint {
@@ -912,5 +860,12 @@ onBeforeUnmount(() => {
 
 .state {
   margin-bottom: 12px;
+}
+
+@media (max-width: 600px) {
+  .sample-fields,
+  .grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

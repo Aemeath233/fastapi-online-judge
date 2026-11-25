@@ -3,15 +3,14 @@
 
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, reactive } from 'vue'
+import { defineComponent } from 'vue'
 
-import { setUnauthorizedHandler } from '@/api/http'
+import { ApiError, setUnauthorizedHandler } from '@/api/http'
 import AdminProblemDetailView from '@/views/admin/AdminProblemDetailView.vue'
 
 const mocks = vi.hoisted(() => ({
   adminGetProblem: vi.fn(),
   adminGetVersion: vi.fn(),
-  listVersions: vi.fn(),
   updateProblem: vi.fn(),
   updateVersion: vi.fn(),
   publishVersion: vi.fn(),
@@ -59,7 +58,6 @@ vi.mock('@/api/problems', async () => {
     ...actual,
     adminGetProblem: mocks.adminGetProblem,
     adminGetVersion: mocks.adminGetVersion,
-    listVersions: mocks.listVersions,
     updateProblem: mocks.updateProblem,
     updateVersion: mocks.updateVersion,
     publishVersion: mocks.publishVersion,
@@ -70,6 +68,7 @@ vi.mock('@/api/problems', async () => {
 })
 
 const versionSummary = { id: '11', version_no: 1, status: 'draft', is_current: false, published_at: null, change_note: null }
+const publishedSummary = { ...versionSummary, status: 'published', is_current: true, published_at: '2026-11-25T08:00:00.000Z' }
 const versionDetail = {
   id: '11',
   problem_id: '1',
@@ -88,7 +87,7 @@ const versionDetail = {
   published_at: null,
 }
 
-function problem(id = '1') {
+function problem(id = '1', draftOnly = true) {
   const draft = { ...versionSummary, id: id === '2' ? '21' : '11' }
   return {
     id,
@@ -99,18 +98,11 @@ function problem(id = '1') {
     status: 'published',
     tags: [],
     versions_count: 1,
-    versions: [draft],
-    draft_version: draft,
-    published_version: null,
+    versions: [draftOnly ? draft : publishedSummary],
+    draft_version: draftOnly ? draft : null,
+    published_version: draftOnly ? null : publishedSummary,
   }
 }
-
-const ElTableStub = defineComponent({
-  props: { data: { type: Array, default: () => [] } },
-  emits: ['row-click'],
-  template:
-    '<div class="table"><div v-for="row in data" :key="row.id" class="table-row" @click="$emit(\'row-click\', row)">{{ row.version_no }}</div><slot /></div>',
-})
 
 const ElButtonStub = defineComponent({
   props: { disabled: Boolean, loading: Boolean },
@@ -128,7 +120,12 @@ function mountView() {
         'el-card': { template: '<section><slot name="header" /><slot /></section>' },
         'el-form': { template: '<form><slot /></form>' },
         'el-form-item': { template: '<div><slot /></div>' },
-        'el-input': true,
+        'el-input': {
+          props: ['type', 'modelValue'],
+          emits: ['update:modelValue'],
+          template: `<textarea v-if="type === 'textarea'" :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />
+            <input v-else :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+        },
         'el-input-number': true,
         'el-select': true,
         'el-option': true,
@@ -138,8 +135,6 @@ function mountView() {
         'el-checkbox-group': true,
         'el-tabs': { template: '<div><slot /></div>' },
         'el-tab-pane': { template: '<div><slot /></div>' },
-        'el-table': ElTableStub,
-        'el-table-column': true,
         'el-tag': true,
       },
     },
@@ -164,7 +159,6 @@ beforeEach(() => {
   for (const fn of [
     mocks.adminGetProblem,
     mocks.adminGetVersion,
-    mocks.listVersions,
     mocks.updateProblem,
     mocks.updateVersion,
     mocks.publishVersion,
@@ -188,7 +182,6 @@ beforeEach(() => {
   mocks.adminGetVersion.mockImplementation(async (id: string) => ({
     ...versionDetail, id, problem_id: id === '21' ? '2' : '1',
   }))
-  mocks.listVersions.mockResolvedValue({ items: [versionSummary] })
   mocks.ensureCsrf.mockResolvedValue('csrf-1')
 })
 
@@ -262,19 +255,9 @@ describe('AdminProblemDetailView 页面归属', () => {
     wrapper.unmount()
   })
 
-  it('上传返回时已切版本，不再发送草稿绑定', async () => {
+  it('上传返回时已切题，不再发送草稿绑定', async () => {
     const upload = deferred<{ test_suite_id: string; report: { case_count: number } }>()
     mocks.uploadTestSuite.mockReturnValue(upload.promise)
-    mocks.adminGetVersion.mockImplementation(async (id: string) => ({
-      ...versionDetail,
-      id,
-      version_no: id === '12' ? 2 : 1,
-    }))
-    mocks.adminGetProblem.mockImplementation(async (id: string) => ({
-      ...problem(id),
-      versions: [versionSummary, { ...versionSummary, id: '12', version_no: 2 }],
-      draft_version: versionSummary,
-    }))
     const wrapper = mountView()
     await flushPromises()
     const fileInput = wrapper.find('input[type="file"]')
@@ -285,8 +268,7 @@ describe('AdminProblemDetailView 页面归属', () => {
     await fileInput.trigger('change')
     await vi.waitFor(() => expect(mocks.uploadTestSuite).toHaveBeenCalledOnce())
 
-    // 上传挂起期间切到版本 12
-    await wrapper.findAll('.table-row')[1].trigger('click')
+    mocks.route.params.id = '2'
     await flushPromises()
     upload.resolve({ test_suite_id: '99', report: { case_count: 2 } })
     await flushPromises()
@@ -312,12 +294,12 @@ describe('AdminProblemDetailView 页面归属', () => {
   it('新建草稿后收到旧题刷新，保存仍只发往当前题草稿', async () => {
     const refresh = deferred<ReturnType<typeof problem>>()
     const aDraft = { ...versionSummary, id: '12', version_no: 2 }
-    mocks.adminGetProblem.mockResolvedValueOnce(problem()).mockImplementation(
+    mocks.adminGetProblem.mockResolvedValueOnce(problem('1', false)).mockImplementation(
       async (id: string) => id === '1' ? refresh.promise : problem(id),
     )
-    mocks.listVersions.mockImplementation(async () => ({ items: (await refresh.promise).versions }))
     mocks.adminGetVersion.mockImplementation(async (id: string) => ({
       ...versionDetail,
+      status: id === '11' ? 'published' : 'draft',
       id,
       problem_id: id === '21' ? '2' : '1',
       version_no: id === '12' ? 2 : 1,
@@ -329,7 +311,7 @@ describe('AdminProblemDetailView 页面归属', () => {
     const wrapper = mountView()
     try {
       await flushPromises()
-      await buttonByText(wrapper, '新建版本')!.trigger('click')
+      await buttonByText(wrapper, '编辑题目')!.trigger('click')
       await flushPromises()
       expect(mocks.createVersion).toHaveBeenCalledOnce()
 
@@ -349,22 +331,78 @@ describe('AdminProblemDetailView 页面归属', () => {
     }
   })
 
-  it('留在原题时刷新详情并选择新草稿', async () => {
+  it('查看已发布题目不创建草稿，点编辑后打开草稿', async () => {
     const draft = { ...versionSummary, id: '12', version_no: 2 }
     mocks.createVersion.mockResolvedValue(draft)
     mocks.adminGetProblem
-      .mockResolvedValueOnce(problem())
-      .mockResolvedValueOnce({ ...problem(), versions: [versionSummary, draft], draft_version: draft })
+      .mockResolvedValueOnce(problem('1', false))
+      .mockResolvedValueOnce({ ...problem('1', false), versions: [publishedSummary, draft], draft_version: draft })
     mocks.adminGetVersion.mockImplementation(async (id: string) => ({
-      ...versionDetail, id, version_no: id === '12' ? 2 : 1,
+      ...versionDetail, id, status: id === '12' ? 'draft' : 'published', version_no: id === '12' ? 2 : 1,
     }))
     const wrapper = mountView()
     try {
       await flushPromises()
-      await buttonByText(wrapper, '新建版本')!.trigger('click')
+      expect(mocks.createVersion).not.toHaveBeenCalled()
+      expect(buttonByText(wrapper, '保存草稿')).toBeUndefined()
+      await buttonByText(wrapper, '编辑题目')!.trigger('click')
       await flushPromises()
-      expect(wrapper.text()).toContain('v2 编辑')
+      expect(mocks.createVersion).toHaveBeenCalledOnce()
+      expect(wrapper.text()).toContain('题目内容（草稿）')
+      expect(buttonByText(wrapper, '发布更新')).toBeDefined()
       expect(mocks.adminGetVersion.mock.calls.map(([id]) => id)).toEqual(['11', '12'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('直接发布先保存当前题面，保存未完成时只能发送一次', async () => {
+    const saving = deferred<typeof versionDetail>()
+    mocks.updateVersion.mockReturnValue(saving.promise)
+    mocks.publishVersion.mockResolvedValue({ ...versionDetail, status: 'published' })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await wrapper.get('textarea').setValue('刚修改的题面')
+      const publish = buttonByText(wrapper, '发布题目')!
+      await publish.trigger('click')
+      await publish.trigger('click')
+      await flushPromises()
+      expect(mocks.publishVersion).not.toHaveBeenCalled()
+      expect(mocks.updateVersion).toHaveBeenCalledExactlyOnceWith(
+        '11', expect.objectContaining({ statement_md: '刚修改的题面' }), 'csrf-1',
+        expect.objectContaining({ notifyUnauthorized: expect.any(Function) }),
+      )
+      mocks.adminGetProblem.mockResolvedValue(problem('1', false))
+      mocks.adminGetVersion.mockResolvedValue({ ...versionDetail, status: 'published' })
+      saving.resolve({ ...versionDetail, statement_md: '刚修改的题面' })
+      await flushPromises()
+      expect(mocks.publishVersion).toHaveBeenCalledOnce()
+      expect(buttonByText(wrapper, '编辑题目')).toBeDefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('另一个标签页已创建草稿时直接打开那份草稿', async () => {
+    const draft = { ...versionSummary, id: '12', version_no: 2 }
+    mocks.adminGetProblem
+      .mockResolvedValueOnce(problem('1', false))
+      .mockResolvedValueOnce({ ...problem('1', false), draft_version: draft })
+    mocks.adminGetVersion.mockImplementation(async (id: string) => ({
+      ...versionDetail, id, status: id === '12' ? 'draft' : 'published',
+    }))
+    mocks.createVersion.mockRejectedValue(new ApiError(
+      { code: 'DRAFT_ALREADY_EXISTS', message: '已有草稿' }, 409,
+    ))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      await buttonByText(wrapper, '编辑题目')!.trigger('click')
+      await flushPromises()
+      expect(buttonByText(wrapper, '保存草稿')).toBeDefined()
+      expect(mocks.adminGetVersion.mock.calls.map(([id]) => id)).toEqual(['11', '12'])
+      expect(mocks.error).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
     }

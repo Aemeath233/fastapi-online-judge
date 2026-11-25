@@ -207,9 +207,6 @@ onMounted(load)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="版本" width="90">
-        <template #default="{ row }">{{ row.versions_count }}</template>
-      </el-table-column>
     </el-table>
 
     <div v-if="!errorMessage" class="pager">
