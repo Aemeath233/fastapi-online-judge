@@ -1,6 +1,8 @@
+import { ElMessage } from 'element-plus'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
+import { installRouteLoadRecovery } from './loadRecovery'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -129,6 +131,7 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
+installRouteLoadRecovery(router, (message) => ElMessage.error(message))
 router.beforeEach(async (to) => {
   const store = useAuthStore()
   // 首次导航恢复会话（R6）：并发导航共享同一恢复过程，网络错误重试于下一次导航

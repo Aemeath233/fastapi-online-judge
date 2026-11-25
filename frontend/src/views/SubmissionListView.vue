@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -11,13 +11,17 @@ import {
   type SubmissionSummary,
 } from '@/api/submissions'
 import { getLanguages, type Language } from '@/api/users'
+import { useAuthStore } from '@/stores/auth'
 
 const loading = ref(false)
 const route = useRoute()
+const auth = useAuthStore()
+const mine = computed(() => route.query.mine === '1')
 const errorMessage = ref('')
 const items = ref<SubmissionSummary[]>([])
 const total = ref(0)
 const languages = ref<Language[]>([])
+let loadSeq = 0
 
 const filters = reactive({
   problemId: '',
@@ -39,23 +43,38 @@ async function loadLanguages(): Promise<void> {
 }
 
 async function load(): Promise<void> {
+  const seq = ++loadSeq
+  const session = auth.sessionGeneration
+  const isCurrent = () => seq === loadSeq && session === auth.sessionGeneration
+  if (mine.value && !auth.isAuthenticated) {
+    loading.value = false
+    errorMessage.value = '登录后可查看自己的提交。'
+    return
+  }
   loading.value = true
   errorMessage.value = ''
   try {
-    const data = await listSubmissions({
-      problem_id: filters.problemId.trim() || undefined,
-      username: filters.username.trim() || undefined,
-      language_key: filters.language || undefined,
-      verdict: filters.verdict || undefined,
-      page: filters.page,
-      page_size: filters.pageSize,
-    })
+    const data = await listSubmissions(
+      {
+        problem_id: filters.problemId.trim() || undefined,
+        username: mine.value ? undefined : filters.username.trim() || undefined,
+        language_key: filters.language || undefined,
+        verdict: filters.verdict || undefined,
+        page: filters.page,
+        page_size: filters.pageSize,
+        mine: mine.value,
+      },
+      { notifyUnauthorized: isCurrent },
+    )
+    if (!isCurrent()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
+    if (isCurrent()) {
+      errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
+    }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 
@@ -84,21 +103,29 @@ function resource(row: SubmissionSummary): string {
   return `${cpu} / ${memory}`
 }
 
-onMounted(() => {
-  if (typeof route.query.username === 'string') filters.username = route.query.username
-  if (typeof route.query.problem_id === 'string') filters.problemId = route.query.problem_id
-  void loadLanguages()
-  void load()
-})
+watch(
+  [mine, () => route.query.username, () => route.query.problem_id, () => auth.sessionGeneration],
+  () => {
+    items.value = []
+    total.value = 0
+    filters.page = 1
+    filters.username = typeof route.query.username === 'string' ? route.query.username : ''
+    filters.problemId = typeof route.query.problem_id === 'string' ? route.query.problem_id : ''
+    void load()
+  },
+  { immediate: true },
+)
+onMounted(loadLanguages)
+onBeforeUnmount(() => { loadSeq += 1 })
 </script>
 
 <template>
   <section class="submissions">
     <header class="head page-head">
-      <h1 class="page-title">提交记录</h1>
+      <h1 class="page-title">{{ mine ? (auth.isAdmin ? '我的测试提交' : '我的提交') : '提交记录' }}</h1>
       <div class="filters">
         <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" />
-        <el-input v-model="filters.username" placeholder="用户名" clearable class="filter" />
+        <el-input v-if="!mine" v-model="filters.username" placeholder="用户名" clearable class="filter" />
         <el-select v-model="filters.language" placeholder="语言" clearable class="filter">
           <el-option
             v-for="lang in languages"
@@ -143,7 +170,8 @@ onMounted(() => {
       </el-table-column>
       <el-table-column label="用户" width="120">
         <template #default="{ row }">
-          <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
+          <span v-if="mine && auth.isAdmin">{{ row.user.nickname }}</span>
+          <router-link v-else :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
         </template>
       </el-table-column>
       <el-table-column label="语言" width="100">

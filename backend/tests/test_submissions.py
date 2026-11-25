@@ -116,6 +116,33 @@ async def fetch_run(run_id: int) -> JudgeRun:
 # ---------- 受理事务与幂等 ----------
 
 
+async def test_admin_test_submissions_stay_private_and_queryable(admin, alice, client):
+    problem_id, _, _ = await publish_flow(admin, slug="p3-test-submission-privacy")
+    public_response = await submit(alice, problem_id)
+    test_response = await submit(admin, problem_id)
+    assert public_response.status_code == test_response.status_code == 202
+    public_id = public_response.json()["submission_id"]
+    test_id = test_response.json()["submission_id"]
+    base = "/api/v1/submissions"
+
+    for actor in (client, alice, admin):
+        listing = (await actor.get(base, params={"page_size": 1})).json()
+        assert listing["total"] == 1
+        assert [item["id"] for item in listing["items"]] == [public_id]
+        filtered = await actor.get(base, params={"username": "root"})
+        assert filtered.json()["total"] == 0
+
+    assert (await client.get(base, params={"mine": "true"})).status_code == 401
+    for actor in (client, alice):
+        assert (await actor.get(f"{base}/{test_id}")).status_code == 404
+        assert (await actor.get(f"{base}/{test_id}/source")).status_code == 404
+    mine = (await admin.get(base, params={"mine": "true"})).json()
+    assert mine["total"] == 1 and mine["items"][0]["id"] == test_id
+    assert (await admin.get(f"{base}/{test_id}")).status_code == 200
+    runs = await admin.get("/api/v1/admin/judge-runs", params={"submission_id": test_id})
+    assert runs.status_code == 200 and runs.json()["total"] == 1
+
+
 async def test_accept_creates_submission_run_outbox_atomically(admin, alice):
     problem_id, _, _ = await publish_flow(admin, slug="p3-atomic")
     response = await submit(alice, problem_id)

@@ -408,18 +408,20 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 
 | 方法 | 路由 | 查询 | 成功 | 权限 |
 | --- | --- | --- | --- | --- |
-| GET | `/submissions` | `page, page_size, problem_id?, user_id?/username?, language_key?, verdict?, context=practice` | 200 分页 `SubmissionSummary` | 公开：仅 `public+published` 练习题的摘要；登录用户额外可见自己的全部练习记录；管理员全部。比赛提交不出现在此列表 |
+| GET | `/submissions` | `page, page_size, problem_id?, user_id?/username?, language_key?, verdict?, context=practice, mine?` | 200 分页 `SubmissionSummary` | 默认仅展示普通账号的练习提交。公开访问仅见 `public+published`，普通用户额外可见自己的练习记录，管理员可查看普通账号的全部练习记录。登录后使用 `mine=true` 可查看本人练习提交，匿名使用该条件 → 401。比赛提交始终走比赛路由 |
 | GET | `/submissions/{id}` | — | 200 `SubmissionDetail` | 本人或管理员，或（练习）公开题目的摘要级访问见下 |
 | GET | `/submissions/{id}/source` | — | 200 `{submission_id, language_key, source_code}` | 仅本人或管理员，否则 404 |
 | GET | `/submissions/{id}/runs` | — | 200 `{items: RunInfo[], page...}` | 仅本人或管理员（评测历史含 generation） |
 
 `GET /submissions/{id}` 的授权矩阵：
 
-- 匿名：仅返回 `SubmissionSummary` 级数据（公开练习题），无 `case_results`、无编译日志。
+- 匿名：仅返回普通账号的 `SubmissionSummary`（公开练习题），无 `case_results`、无编译日志。直接访问管理员的测试提交返回 404。
 - 登录（非作者）：同匿名。
 - 作者：完整 `SubmissionDetail`（含 `case_results`、`compile_log`、`source` 可读）。
 - 管理员：完整 + `internal_error_code`、`attempt_token` 摘要等诊断字段。
 - 比赛提交：按比赛上下文重新执行时间与资格检查；赛前对非管理员 404（题目私有性）。
+
+管理员测试记录保存在数据库。管理员可在本人列表、已知提交详情或 `/admin/judge-runs` 查询。默认列表在统计总数和分页之前排除管理员，用户名与用户 ID 筛选遵循相同规则。
 
 **SubmissionDetail** = SubmissionSummary 扩展：
 

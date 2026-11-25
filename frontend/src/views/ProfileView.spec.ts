@@ -152,7 +152,7 @@ describe('ProfileView 公开资格', () => {
     expect(mocks.getSolvedProblems).not.toHaveBeenCalled()
     expect(view.text()).toContain('管理员')
     expect(view.text()).toContain('@root')
-    expect(view.text()).toContain('管理员账号不参与公开个人页')
+    expect(view.text()).toContain('不计入公开记录或榜单')
     expect(view.text()).toContain('本人统计')
     expect(view.text()).toContain('2')
     expect(view.text()).toContain('5')

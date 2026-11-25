@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -284,7 +284,10 @@ watch(source, (value) => {
   scheduleSave({ ...draftKey.value }, value)
 })
 
+const saveOnPageHide = () => flushDraft()
+onMounted(() => window.addEventListener('pagehide', saveOnPageHide))
 onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', saveOnPageHide)
   flushDraft()
   clearSaveTimer()
   disposed = true

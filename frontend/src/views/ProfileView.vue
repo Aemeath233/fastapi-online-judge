@@ -114,9 +114,9 @@ watch(
             <el-button plain>账号设置</el-button>
           </router-link>
           <router-link
-            :to="{ name: 'submissions', query: { username: myProfile.user.username } }"
+            :to="{ name: 'submissions', query: { mine: '1' } }"
           >
-            <el-button type="primary" plain>查看提交</el-button>
+            <el-button type="primary" plain>查看测试提交</el-button>
           </router-link>
         </div>
       </header>
@@ -124,7 +124,7 @@ watch(
       <el-alert
         type="info"
         :closable="false"
-        title="管理员账号不参与公开个人页、公开统计与练习榜，公开入口访问会返回 404"
+        title="管理员提交仅用于测试，保留本人记录和评测详情，不计入公开记录或榜单。"
         class="state"
       />
 

@@ -1581,6 +1581,16 @@
               ],
               "title": "Verdict"
             }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Mine"
+            }
           }
         ],
         "responses": {

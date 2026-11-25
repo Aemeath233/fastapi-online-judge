@@ -3594,6 +3594,7 @@ export interface operations {
                 username?: string | null;
                 language_key?: string | null;
                 verdict?: string | null;
+                mine?: boolean;
             };
             header?: never;
             path?: never;

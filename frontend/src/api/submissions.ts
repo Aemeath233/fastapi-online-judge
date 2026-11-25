@@ -1,6 +1,6 @@
 /** 提交与评测接口（P3/P4；类型来自 OpenAPI）。 */
 
-import { apiFetch } from './http'
+import { apiFetch, type UnauthorizedOptions } from './http'
 import type { components } from './schema'
 
 type S = components['schemas']
@@ -24,6 +24,7 @@ export interface SubmissionListParams {
   verdict?: string | null
   page?: number
   page_size?: number
+  mine?: boolean
 }
 
 export function createSubmission(
@@ -41,8 +42,12 @@ export function createSubmission(
   })
 }
 
-export function listSubmissions(params: SubmissionListParams = {}): Promise<SubmissionPage> {
+export function listSubmissions(
+  params: SubmissionListParams = {},
+  options: UnauthorizedOptions = {},
+): Promise<SubmissionPage> {
   return apiFetch('/submissions', {
+    notifyUnauthorized: options.notifyUnauthorized,
     query: {
       problem_id: params.problem_id || undefined,
       user_id: params.user_id || undefined,
@@ -51,6 +56,7 @@ export function listSubmissions(params: SubmissionListParams = {}): Promise<Subm
       verdict: params.verdict ?? undefined,
       page: params.page,
       page_size: params.page_size,
+      mine: params.mine ? 'true' : undefined,
     },
   })
 }

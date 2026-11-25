@@ -79,6 +79,7 @@ async def list_submissions(
     username: Annotated[str | None, Query(max_length=32)] = None,
     language_key: Annotated[str | None, Query(max_length=32)] = None,
     verdict: Annotated[str | None, Query(max_length=16)] = None,
+    mine: Annotated[bool, Query()] = False,
 ) -> Page[SubmissionSummary]:
     viewer = await get_optional_user(request, db)
     admin = viewer is not None and viewer.role == "admin"
@@ -86,17 +87,18 @@ async def list_submissions(
         select(Submission)
         .join(Problem, Problem.id == Submission.problem_id)
         .join(JudgeRun, JudgeRun.id == Submission.current_run_id)
+        .join(User, User.id == Submission.user_id)
         .where(Submission.context == "practice")
     )
-    if not admin:
-        public = and_(
-            Problem.visibility == "public",
-            Problem.status == "published",
-        )
-        if viewer is not None:
-            stmt = stmt.where(or_(public, Submission.user_id == viewer.id))
-        else:
-            stmt = stmt.where(public)
+    if mine:
+        if viewer is None:
+            raise AppError("AUTH_REQUIRED", "请先登录", 401)
+        stmt = stmt.where(Submission.user_id == viewer.id)
+    else:
+        stmt = stmt.where(User.role == "user")
+        if not admin:
+            public = and_(Problem.visibility == "public", Problem.status == "published")
+            stmt = stmt.where(or_(public, Submission.user_id == viewer.id) if viewer else public)
     if problem_id:
         try:
             stmt = stmt.where(Submission.problem_id == int(problem_id))
@@ -108,12 +110,7 @@ async def list_submissions(
         except ValueError:
             raise AppError("VALIDATION_ERROR", "用户编号格式无效", 422) from None
     if username:
-        owner = (
-            await db.execute(select(User).where(User.username == username))
-        ).scalar_one_or_none()
-        if owner is None:
-            return Page(items=[], total=0, page=page, page_size=page_size)
-        stmt = stmt.where(Submission.user_id == owner.id)
+        stmt = stmt.where(User.username == username)
     if language_key:
         stmt = stmt.where(
             Submission.language_profile_id
@@ -188,7 +185,10 @@ async def get_submission(
         raise AppError("NOT_FOUND", "提交不存在", 404)
     if _can_read_detail(viewer, submission):
         return await submission_service.detail_for(db, submission, current, is_author_or_admin=True)
-    # 匿名与非作者：仅公开练习题的摘要级数据
+    # 匿名与非作者：仅普通账号的公开练习题摘要。
+    owner = await db.get(User, submission.user_id)
+    if owner is None or owner.role != "user":
+        raise AppError("NOT_FOUND", "提交不存在", 404)
     problem = await db.get(Problem, submission.problem_id)
     if problem is None or problem.visibility != "public" or problem.status != "published":
         raise AppError("NOT_FOUND", "提交不存在", 404)
