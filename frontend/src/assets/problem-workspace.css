@@ -249,7 +249,8 @@
 }
 
 @media (max-width: 819px) {
-  .problem-workspace:not([data-pane='statement']) .workspace-reading,
+  .workspace-reading-controls,
+  .problem-workspace:not([data-pane='statement']):not([data-pane='solutions']) .workspace-reading,
   .problem-workspace:not([data-pane='editor']) .workspace-editor,
   .problem-workspace:not([data-pane='result']) .workspace-result {
     display: none;
@@ -261,7 +262,7 @@
 }
 
 @media (min-width: 820px) {
-  .workspace-controls,
+  .workspace-mobile-controls,
   .workspace-continue {
     display: none;
   }
@@ -272,4 +273,8 @@
     align-items: start;
     gap: 20px;
   }
+}
+
+.workspace-reading-controls {
+  max-width: 232px;
 }

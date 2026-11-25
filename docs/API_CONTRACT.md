@@ -946,6 +946,18 @@ worst_case_seconds =
 
 `SubmissionActivityDay` 含 `date` string(date) 与 `submissions` 正整数。以 `submitted_at` 为准，受理的练习和比赛提交均计入，每条提交计一次，重判不增加提交数。
 
+### 11.3 公开练习题解
+
+| 方法 | 路径 | 权限与响应 |
+| --- | --- | --- |
+| GET | `/problems/{slug}/solutions` | 可匿名读取。支持 `page` 与 `page_size`，默认 1 和 10，每页最多 20 项，按 ID 降序 |
+| PUT | `/problems/{slug}/solutions/me` | 已登录且该题有本人有效练习 AC。提交 `{title, body_md}`，创建或更新本人唯一题解，返回 200 |
+| DELETE | `/problems/{slug}/solutions/{id}` | 作者或管理员删除，返回 204。其他用户、编号或所属题不匹配返回 404 |
+
+只开放给当前公开且已发布的练习题。私有、草稿、归档或不存在的题均返回 404 `PROBLEM_NOT_PUBLISHED`。隐藏禁用账号的题解。写入使用既有 CSRF 检查；无有效练习 AC 返回 403 `FORBIDDEN`。标题 1–100 字符，正文为 1–12000 字符的 Markdown，均拒绝纯空白。
+
+`SolutionItem` 含 `id` 字符串、`title`、`body_md`、`author`（`id`、`username`、`nickname`、`role`）、`created_at` 和 `updated_at`。列表是分页信封，另含 `can_write` 布尔值，以及当前账号的 `my_solution`（可空）。列表和写入响应使用 `Cache-Control: private, no-store`。题解独立于源码接口、判题与比赛题面。
+
 ---
 
 ## 12. 核心对象关系与状态机 [定稿]

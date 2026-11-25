@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { renderMarkdown } from '@/api/markdown'
+import { renderMarkdown, renderSolutionMarkdown } from '@/api/markdown'
 
 describe('renderMarkdown XSS 清洗', () => {
   it('剥离 script / 内联事件 / 危险协议', () => {
@@ -41,6 +41,15 @@ describe('renderMarkdown XSS 清洗', () => {
     expect(renderMarkdown(null)).toBe('')
     expect(renderMarkdown('')).toBe('')
   })
+})
+
+it('用户题解保留代码，禁用原始 HTML 和外部图片', () => {
+  const host = document.createElement('div')
+  host.innerHTML = renderSolutionMarkdown(
+    '<iframe src="https://example.com"></iframe>\n\n![图](https://example.com/cover.png)\n\n```cpp\n#include <iostream>\n```',
+  )
+  expect(host.querySelector('iframe, img')).toBeNull()
+  expect(host.querySelector('pre code')?.textContent).toContain('#include <iostream>')
 })
 
 /** 渲染为 DOM 并取文本，验证“显示出来的字符”而非 HTML 转义形式。 */

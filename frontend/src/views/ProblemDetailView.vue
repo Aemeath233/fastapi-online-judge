@@ -15,6 +15,7 @@ import { createSubmission, type SubmissionAccepted } from '@/api/submissions'
 import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
+import ProblemSolutions from '@/components/ProblemSolutions.vue'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
   LANGUAGE_TEMPLATES,
@@ -43,6 +44,7 @@ const submitting = ref(false)
 const submitError = ref('')
 const draftHint = ref('')
 const activeSubmission = ref<SubmissionAccepted | null>(null)
+const solutionRefresh = ref(0)
 
 class StaleSubmissionError extends Error {}
 
@@ -408,6 +410,10 @@ onBeforeUnmount(() => {
         </article>
       </template>
 
+      <template #solutions="{ active }">
+        <ProblemSolutions :key="problem.id" :slug="problem.slug" :active="active" :refresh-key="solutionRefresh" />
+      </template>
+
       <template #editor>
         <div class="editor-head">
           <h2>代码编辑器</h2>
@@ -469,6 +475,7 @@ onBeforeUnmount(() => {
           :initial-state="activeSubmission.state"
           :initial-verdict="activeSubmission.verdict"
           :owner-id="store.user?.id ?? null"
+          @accepted="solutionRefresh += 1"
         />
       </template>
     </ProblemWorkspace>

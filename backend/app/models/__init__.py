@@ -21,6 +21,7 @@ from app.models.problem import (
     TestSuite,
 )
 from app.models.settings import SmtpSettings
+from app.models.solution import ProblemSolution
 from app.models.user import EmailChallenge, PasswordResetToken, User, UserSession
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "PasswordResetToken",
     "EmailChallenge",
     "SmtpSettings",
+    "ProblemSolution",
     "Tag",
     "Problem",
     "ProblemTag",

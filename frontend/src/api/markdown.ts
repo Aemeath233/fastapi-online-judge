@@ -9,6 +9,7 @@ const md = new MarkdownIt({
   linkify: true,
   breaks: true,
 })
+const solutionMarkdown = new MarkdownIt({ linkify: true, breaks: true })
 
 /**
  * 渲染题面 Markdown 为可安全插入的 HTML。
@@ -17,4 +18,8 @@ const md = new MarkdownIt({
 export function renderMarkdown(source: string | null | undefined): string {
   if (!source) return ''
   return DOMPurify.sanitize(md.render(source))
+}
+
+export function renderSolutionMarkdown(source: string): string {
+  return DOMPurify.sanitize(solutionMarkdown.render(source), { FORBID_TAGS: ['img'] })
 }

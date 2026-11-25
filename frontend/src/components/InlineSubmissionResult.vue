@@ -29,6 +29,7 @@ const props = defineProps<{
   /** 发起时的账号 */
   ownerId: string | null
 }>()
+const emit = defineEmits<{ accepted: [] }>()
 
 const store = useAuthStore()
 const ownerSession = store.sessionGeneration
@@ -90,6 +91,8 @@ const { start, stop, dispose, polling } = useRunPolling<View>({
       summary.value = value
       detail.value = null
     }
+    const verdict = isDetail(value) ? value.effective_run?.verdict : value.verdict
+    if (isTerminal(value) && verdict === 'AC') emit('accepted')
   },
   onError: (error) => {
     if (disposed) return

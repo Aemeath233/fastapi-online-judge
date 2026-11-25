@@ -4,12 +4,22 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy.dialects.postgresql import insert
 
-from app.api.deps import DbSession, get_optional_user
+from app.api.deps import CurrentUser, DbSession, get_optional_user
 from app.core.errors import AppError
-from app.models import JudgeRun, Problem, ProblemTag, ProblemVersion, Submission, Tag, User
+from app.models import (
+    JudgeRun,
+    Problem,
+    ProblemSolution,
+    ProblemTag,
+    ProblemVersion,
+    Submission,
+    Tag,
+    User,
+)
 from app.schemas.common import Page
 from app.schemas.problem import (
     ContextInfo,
@@ -24,6 +34,8 @@ from app.schemas.problem import (
 from app.schemas.problem import (
     Tag as TagDto,
 )
+from app.schemas.solution import SolutionAuthor, SolutionItem, SolutionPage, SolutionWrite
+from app.services import audit
 from app.services.problem_service import load_samples, tags_for_problems
 
 tags_router = APIRouter(prefix="/tags", tags=["tags"])
@@ -69,6 +81,138 @@ def _practice_ac_exists(user_id: int):
         )
         .exists()
     )
+
+
+async def _solution_problem_id(db: DbSession, slug: str) -> int:
+    # Keep visibility stable while reading or mutating the discussion.
+    result = await db.scalar(
+        select(Problem.id).where(Problem.slug == slug, _public_filter()).with_for_update(read=True)
+    )
+    if result is None:
+        raise AppError("PROBLEM_NOT_PUBLISHED", "题目不存在或未发布", 404)
+    return result
+
+
+async def _can_write_solution(db: DbSession, problem_id: int, user: User) -> bool:
+    return bool(
+        await db.scalar(select(_practice_ac_exists(user.id)).where(Problem.id == problem_id))
+    )
+
+
+def _solution_view(row: ProblemSolution, user: User) -> SolutionItem:
+    return SolutionItem(
+        id=row.id,
+        title=row.title,
+        body_md=row.body_md,
+        author=SolutionAuthor(
+            id=user.id,
+            username=user.username,
+            nickname=user.nickname,
+            role=user.role,  # type: ignore[arg-type]
+        ),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+@problems_router.get("/{slug}/solutions", response_model=SolutionPage)
+async def list_solutions(
+    slug: str,
+    response: Response,
+    db: DbSession,
+    user: Annotated[User | None, Depends(get_optional_user)],
+    page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=20)] = 10,
+) -> SolutionPage:
+    response.headers["Cache-Control"] = "private, no-store"
+    problem_id = await _solution_problem_id(db, slug)
+    visible = (
+        select(ProblemSolution, User)
+        .join(User, User.id == ProblemSolution.author_id)
+        .where(ProblemSolution.problem_id == problem_id, User.status == "active")
+    )
+    total = await db.scalar(visible.with_only_columns(func.count(), maintain_column_froms=True))
+    rows = await db.execute(
+        visible.order_by(ProblemSolution.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    )
+    my_solution = None
+    can_write = False
+    if user is not None:
+        own = await db.scalar(
+            select(ProblemSolution).where(
+                ProblemSolution.problem_id == problem_id, ProblemSolution.author_id == user.id
+            )
+        )
+        if own is not None:
+            my_solution = _solution_view(own, user)
+        can_write = await _can_write_solution(db, problem_id, user)
+    return SolutionPage(
+        items=[_solution_view(row, author) for row, author in rows],
+        page=page,
+        page_size=page_size,
+        total=total or 0,
+        can_write=can_write,
+        my_solution=my_solution,
+    )
+
+
+@problems_router.put("/{slug}/solutions/me", response_model=SolutionItem)
+async def save_solution(
+    slug: str, body: SolutionWrite, response: Response, db: DbSession, user: CurrentUser
+) -> SolutionItem:
+    response.headers["Cache-Control"] = "private, no-store"
+    problem_id = await _solution_problem_id(db, slug)
+    if not await _can_write_solution(db, problem_id, user):
+        raise AppError("FORBIDDEN", "通过这道练习题后可以发布题解", 403)
+    stmt = insert(ProblemSolution).values(
+        problem_id=problem_id, author_id=user.id, title=body.title, body_md=body.body_md
+    )
+    row = (
+        await db.scalars(
+            stmt.on_conflict_do_update(
+                constraint="uq_problem_solution_author",
+                set_={
+                    "title": stmt.excluded.title,
+                    "body_md": stmt.excluded.body_md,
+                    "updated_at": func.clock_timestamp(),
+                },
+            ).returning(ProblemSolution)
+        )
+    ).one()
+    result = _solution_view(row, user)
+    await db.commit()
+    return result
+
+
+@problems_router.delete("/{slug}/solutions/{solution_id}", status_code=204)
+async def delete_solution(
+    slug: str,
+    solution_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
+    db: DbSession,
+    user: CurrentUser,
+    request: Request,
+) -> Response:
+    problem_id = await _solution_problem_id(db, slug)
+    row = await db.scalar(
+        select(ProblemSolution)
+        .where(ProblemSolution.id == solution_id, ProblemSolution.problem_id == problem_id)
+        .with_for_update()
+    )
+    if row is None or (row.author_id != user.id and user.role != "admin"):
+        raise AppError("NOT_FOUND", "题解不存在", 404)
+    if row.author_id != user.id:
+        await audit.record(
+            db,
+            actor_id=user.id,
+            action="problem_solution.delete",
+            object_type="problem_solution",
+            object_id=row.id,
+            summary="管理员删除题解",
+            request_id=getattr(request.state, "request_id", None),
+        )
+    await db.delete(row)
+    await db.commit()
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
 
 @tags_router.get("", response_model=TagListResponse)
