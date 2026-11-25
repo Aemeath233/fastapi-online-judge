@@ -13,11 +13,13 @@ from app.core.redis_client import get_redis
 logger = get_logger("app.ratelimit")
 
 
-async def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
+async def enforce_rate_limit(
+    key: str, limit: int, window_seconds: int, *, fail_closed: bool = False
+) -> None:
     """超限则抛出 AppError(429)。"""
-    r = get_redis()
     redis_key = f"rl:{key}"
     try:
+        r = get_redis()
         pipe = r.pipeline()
         pipe.incr(redis_key)
         pipe.expire(redis_key, window_seconds, nx=True)
@@ -35,4 +37,7 @@ async def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
     except AppError:
         raise
     except Exception as exc:  # Redis 不可用：放行
+        if fail_closed:
+            logger.warning("email_ratelimit_unavailable", error_type=type(exc).__name__)
+            raise AppError("SERVICE_UNAVAILABLE", "邮件服务暂不可用，请稍后再试", 503) from None
         logger.warning("ratelimit_unavailable", error=str(exc))

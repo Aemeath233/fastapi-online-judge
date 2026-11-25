@@ -24,6 +24,7 @@ _settings = get_settings()
 
 engine = create_async_engine(
     _settings.database_url,
+    hide_parameters=True,
     pool_pre_ping=True,
     pool_recycle=1800,
     pool_size=_settings.db_pool_size,

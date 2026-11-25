@@ -7,6 +7,39 @@ export type User = components['schemas']['User']
 export type MeResponse = components['schemas']['MeResponse']
 export type PublicProfile = components['schemas']['PublicProfile']
 export type CsrfResponse = components['schemas']['CsrfResponse']
+export type EmailVerification = Pick<
+  components['schemas']['EmailBindRequest'],
+  'email' | 'challenge_id' | 'code'
+>
+export type EmailPurpose = components['schemas']['EmailCodeRequest']['purpose']
+
+export function getEmailStatus() {
+  return apiFetch<components['schemas']['EmailStatusResponse']>('/auth/email/status')
+}
+
+export function requestEmailCode(email: string, purpose: EmailPurpose, csrf: string) {
+  return apiFetch<components['schemas']['EmailCodeResponse']>('/auth/email/code', {
+    method: 'POST',
+    body: { email, purpose },
+    csrf,
+    notifyUnauthorized: false,
+  })
+}
+
+export function getVerifiedEmail() {
+  return apiFetch<components['schemas']['VerifiedEmailResponse']>('/auth/email', {
+    notifyUnauthorized: false,
+  })
+}
+
+export function bindVerifiedEmail(body: components['schemas']['EmailBindRequest'], csrf: string) {
+  return apiFetch<components['schemas']['VerifiedEmailResponse']>('/auth/email/bind', {
+    method: 'POST',
+    body,
+    csrf,
+    notifyUnauthorized: false,
+  })
+}
 
 export function getCsrf(): Promise<CsrfResponse> {
   return apiFetch<CsrfResponse>('/auth/csrf')

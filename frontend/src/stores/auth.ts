@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import * as authApi from '@/api/auth'
-import type { MeResponse, User } from '@/api/auth'
+import type { EmailVerification, MeResponse, User } from '@/api/auth'
 import { ApiError, apiFetch } from '@/api/http'
 
 /** 会话状态机（R6）：uninitialized -> loading -> authenticated | anonymous */
@@ -170,11 +170,27 @@ export const useAuthStore = defineStore('auth', () => {
     return resp.user
   }
 
-  async function register(username: string, password: string, nickname?: string): Promise<User> {
-    const body = nickname ? { username, password, nickname } : { username, password }
-    const resp = await write((csrf) =>
-      apiFetch<{ user: User }>('/auth/register', { method: 'POST', body, csrf }),
-    )
+  async function register(
+    username: string,
+    password: string,
+    nickname?: string,
+    proof?: EmailVerification,
+    isCurrent: () => boolean = () => true,
+  ): Promise<User | null> {
+    const ticket = currentTicket()
+    const body = { username, password, nickname, ...proof }
+    let resp: { user: User }
+    try {
+      resp = await write((csrf) => {
+        if (!isCurrent()) throw new SessionStaleError()
+        return apiFetch('/auth/register', { method: 'POST', body, csrf, notifyUnauthorized: false })
+      }, { ticket })
+    } catch (error) {
+      if (error instanceof SessionStaleError || !ticketValid(ticket) || !isCurrent()) return null
+      throw error
+    }
+    if (!ticketValid(ticket)) return null
+    // When an already-sent registration succeeds, the browser received a new cookie.
     invalidateSession()
     user.value = resp.user
     sessionStatus.value = 'authenticated'
@@ -252,6 +268,31 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStatus.value = 'anonymous'
   }
 
+  async function resetEmailPassword(
+    proof: EmailVerification,
+    newPassword: string,
+    isCurrent: () => boolean,
+  ): Promise<boolean> {
+    const ticket = currentTicket()
+    try {
+      await write((csrf) => {
+        if (!isCurrent()) throw new SessionStaleError()
+        return apiFetch<void>('/auth/email/reset-password', {
+          method: 'POST',
+          body: { ...proof, new_password: newPassword },
+          csrf,
+          notifyUnauthorized: false,
+        })
+      }, { ticket })
+    } catch (error) {
+      if (error instanceof SessionStaleError || !ticketValid(ticket) || !isCurrent()) return false
+      throw error
+    }
+    if (!ticketValid(ticket)) return false
+    expireSession()
+    return true
+  }
+
   async function updateNickname(nickname: string): Promise<MeResponse | null> {
     const ticket = currentTicket()
     try {
@@ -293,6 +334,7 @@ export const useAuthStore = defineStore('auth', () => {
     logout,
     changePassword,
     resetPassword,
+    resetEmailPassword,
     updateNickname,
     expireSession,
   }

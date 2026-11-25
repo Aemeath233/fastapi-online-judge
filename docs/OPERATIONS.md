@@ -351,3 +351,13 @@ exit 1（`目标测试数据目录与原覆盖授权不符`），复制件、被
 - 2026-11-21：P6-R；备份改为同一快照（`storage_write_lock` + `pg_export_snapshot` + `pg_dump --snapshot`），逐测试点校验与原子发布；恢复改为隔离解包、暂存库核对、阶段状态与同目标重试；脚本输出与清单去除凭据；批量重判改为先幂等后限流并校验正 bigint 编号。
 - 2026-11-21：P6-R 收尾；恢复状态绑定备份/目标/尝试，数据库恢复与 `oj_restore_marker` 同事务提交，发布目录写 `.oj-restore-attempt`，按真实完成边界续跑；备份保留清理只处理归属可验证且到期的完成备份。
 - 2026-11-21：P6-R 边界补修；覆盖授权改绑目录的文件系统身份（`st_dev`+`st_ino`）并在改名前复核，旧版顶层摘要不再授权；清单 SHA256 严格要求字符串 + 完整 64 位小写十六进制（拒绝尾随换行）。
+
+## 9. 邮件账号运维
+
+1. 先备份并执行 `alembic upgrade head`。迁移 `0006_email_accounts` 向用户表新增可空邮箱字段，旧账号可以直接登录。回退时保持数据库迁移或用迁移前备份恢复。降级会删除新绑定的邮箱和待发验证码。
+2. 生产 API 实例共享随机的 `EMAIL_CODE_SECRET`（至少 32 字符）。配置服务商的 `SMTP_HOST`、`SMTP_PORT`、`SMTP_FROM` 和所需的 `SMTP_USERNAME`、`SMTP_PASSWORD`。`SMTP_SECURITY=starttls` 用于要求 STARTTLS 的服务，`tls` 用于直连 TLS。开发环境的 `plain` 用于本机 SMTP 捕获器。
+3. 查看 `GET /api/v1/auth/email/status` 的两个配置字段。生产 `verification_required` 为 true。`available` 为 true 表示配置足以接收发码请求。再用获授权的测试邮箱验证实际到达、注册及找回。
+4. 发码返回 202 后，API 进程从 PostgreSQL 领取待发邮件。多进程共享领取状态，临时失败最多投递三次，间隔约 45 秒，过期后停止。SMTP 已接收但 API 未记录成功时，重试可能收到内容相同的邮件。超过一天的过期挑战由邮件循环清理。
+5. 收信异常先查 API 日志中的 `email_delivery_failed` 和 `email_queue_unavailable`，再查邮件供应商的投递事件。验证码、邮箱、SMTP 错误正文和凭据均不用于诊断日志。Redis 不可用时发码和验码返回 503，避免限流失效。
+
+更换验证码密钥会使更换前的验证码失效，用户需重新发起。数据库备份含账号邮箱和未清理的挑战，按已有私有备份权限管理。恢复演练请使用隔离 SMTP 捕获器或让恢复实例的邮件配置保持未启用，切换到正式环境前确认不会投递恢复快照中的待发邮件。

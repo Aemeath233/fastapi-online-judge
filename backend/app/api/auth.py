@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response, status
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession
 from app.core.config import get_settings
@@ -11,13 +12,20 @@ from app.core.ratelimit import enforce_rate_limit
 from app.schemas.auth import (
     ChangePasswordRequest,
     CsrfResponse,
+    EmailBindRequest,
+    EmailCodeRequest,
+    EmailCodeResponse,
+    EmailResetRequest,
+    EmailStatusResponse,
+    EmailVerification,
     LoginRequest,
     RegisterRequest,
     ResetPasswordCompleteRequest,
     UserEnvelope,
+    VerifiedEmailResponse,
 )
 from app.schemas.user import User as UserSchema
-from app.services import auth_service
+from app.services import auth_service, email_accounts
 
 
 def _envelope(user) -> UserEnvelope:
@@ -98,14 +106,38 @@ async def get_csrf(request: Request, response: Response, db: DbSession) -> CsrfR
 async def register(
     request: Request, response: Response, body: RegisterRequest, db: DbSession
 ) -> UserEnvelope:
+    proof = None
+    verified_at = None
+    if settings.email_verification_required or any(
+        value is not None for value in (body.email, body.challenge_id, body.code)
+    ):
+        email_accounts.require_mail()
+        if body.email is None or body.challenge_id is None or body.code is None:
+            raise AppError("VALIDATION_ERROR", "请先验证邮箱", 422)
+        response.headers["Cache-Control"] = "private, no-store"
+        proof = await email_accounts.verify_code(
+            db,
+            EmailVerification(email=body.email, challenge_id=body.challenge_id, code=body.code),
+            session_id=request.state.session_row.id,
+            purpose="register",
+            ip=_client_ip(request),
+        )
+        verified_at = await email_accounts.clock_time(db)
     await enforce_rate_limit(
         f"register:{_client_ip(request)}", settings.rate_register_per_hour, 3600
     )
     if await auth_service.username_taken(db, body.username):
         raise AppError("USERNAME_TAKEN", "用户名已被使用", 409)
     user = await auth_service.create_user(
-        db, username=body.username, password=body.password, nickname=body.nickname
+        db,
+        username=body.username,
+        password=body.password,
+        nickname=body.nickname,
+        email=proof.email if proof else None,
+        email_verified_at=verified_at,
     )
+    if proof is not None:
+        proof.used_at = verified_at
     old_session = await _cookie_session(db, request)
     if old_session is not None:
         await auth_service.delete_session(db, old_session)
@@ -167,4 +199,76 @@ async def reset_password_complete(
 ) -> None:
     await auth_service.complete_reset(db, token=body.token, new_password=body.new_password)
     await db.commit()
+    clear_session_cookie(response)
+
+
+@router.get("/email/status", response_model=EmailStatusResponse)
+async def email_status(response: Response) -> EmailStatusResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    return EmailStatusResponse(
+        verification_required=settings.email_verification_required,
+        available=settings.email_available,
+    )
+
+
+@router.post("/email/code", response_model=EmailCodeResponse, status_code=202)
+async def request_email_code(
+    request: Request, response: Response, body: EmailCodeRequest, db: DbSession
+) -> EmailCodeResponse:
+    if body.purpose == "bind" and request.state.session_user is None:
+        raise AppError("AUTH_REQUIRED", "请先登录", 401)
+    row = await email_accounts.request_code(
+        db,
+        email=body.email,
+        purpose=body.purpose,
+        session_id=request.state.session_row.id,
+        ip=_client_ip(request),
+    )
+    result = EmailCodeResponse.model_validate(
+        {
+            "challenge_id": row.id,
+            "resend_after_seconds": email_accounts.RESEND_SECONDS,
+            "expires_at": row.expires_at,
+        }
+    )
+    await db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get("/email", response_model=VerifiedEmailResponse)
+async def verified_email(response: Response, user: CurrentUser) -> VerifiedEmailResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    return VerifiedEmailResponse(email=user.email, verified_at=user.email_verified_at)
+
+
+@router.post("/email/bind", response_model=VerifiedEmailResponse)
+async def bind_email(
+    request: Request, response: Response, body: EmailBindRequest, db: DbSession, user: CurrentUser
+) -> VerifiedEmailResponse:
+    row = await email_accounts.verify_code(
+        db, body, session_id=request.state.session_row.id, purpose="bind", ip=_client_ip(request)
+    )
+    user = await email_accounts.bind_email(
+        db, actor_id=user.id, row=row, current_password=body.current_password
+    )
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "users_email_key":
+            raise email_accounts.email_conflict() from None
+        raise
+    return await verified_email(response, user)
+
+
+@router.post("/email/reset-password", status_code=204)
+async def reset_email_password(
+    request: Request, response: Response, body: EmailResetRequest, db: DbSession
+) -> None:
+    row = await email_accounts.verify_code(
+        db, body, session_id=request.state.session_row.id, purpose="reset", ip=_client_ip(request)
+    )
+    await email_accounts.reset_password(db, row=row, new_password=body.new_password)
+    await db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
     clear_session_cookie(response)

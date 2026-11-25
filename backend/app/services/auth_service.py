@@ -42,6 +42,8 @@ async def create_user(
     password: str,
     nickname: str | None = None,
     role: str = "user",
+    email: str | None = None,
+    email_verified_at: datetime | None = None,
 ) -> User:
     """创建用户；用户名冲突抛 409 USERNAME_TAKEN（含并发唯一性兜底）。"""
     user = User(
@@ -50,12 +52,16 @@ async def create_user(
         password_hash=hash_password(password),
         role=role,
         status="active",
+        email=email,
+        email_verified_at=email_verified_at,
     )
     db.add(user)
     try:
         await db.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "users_email_key":
+            raise AppError("CONFLICT", "此邮箱已绑定账号，可使用邮箱找回密码", 409) from None
         raise AppError("USERNAME_TAKEN", "用户名已被使用", 409) from None
     return user
 
@@ -126,7 +132,13 @@ async def revoke_all_sessions(db: AsyncSession, user_id: int) -> None:
 
 async def authenticate(db: AsyncSession, *, username: str, password: str) -> User:
     """先验密码（API_CONTRACT §3.2）：错误统一 401；密码正确但禁用 → 403。"""
-    stmt = select(User).where(User.username == normalize_username(username))
+    # Keep successful authentication and session creation ordered against revocations.
+    stmt = (
+        select(User)
+        .where(User.username == normalize_username(username))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     user = (await db.execute(stmt)).scalar_one_or_none()
     if user is None:
         # 仍执行一次哈希以平滑时序
@@ -147,10 +159,13 @@ async def set_password(db: AsyncSession, user: User, new_password: str) -> None:
 async def change_password(
     db: AsyncSession, *, user: User, current_password: str, new_password: str
 ) -> None:
-    if not verify_password(user.password_hash, current_password):
+    current = await db.get(User, user.id, with_for_update=True, populate_existing=True)
+    if current is None or current.status != "active":
+        raise AppError("SESSION_EXPIRED", "会话已过期或已撤销，请重新登录", 401)
+    if not verify_password(current.password_hash, current_password):
         raise AppError("INVALID_CREDENTIALS", "当前密码不正确", 401)
-    await set_password(db, user, new_password)
-    await revoke_all_sessions(db, user.id)
+    await set_password(db, current, new_password)
+    await revoke_all_sessions(db, current.id)
 
 
 async def issue_reset_token(
@@ -189,7 +204,7 @@ async def complete_reset(db: AsyncSession, *, token: str, new_password: str) -> 
             422,
             details={"fields": [{"field": "body.token", "message": "无效或已过期"}]},
         )
-    user = await db.get(User, row.user_id)
+    user = await db.get(User, row.user_id, with_for_update=True, populate_existing=True)
     if user is None:
         raise AppError(
             "VALIDATION_ERROR",

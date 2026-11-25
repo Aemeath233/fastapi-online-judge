@@ -3,14 +3,34 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from email_validator import EmailNotValidError, validate_email
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.schemas.common import UTCDateTime
 from app.schemas.user import User
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def normalize_email(value: str) -> str:
+    try:
+        email = validate_email(value.strip(), check_deliverability=False, allow_smtputf8=False)
+    except EmailNotValidError:
+        raise ValueError("邮箱格式无效") from None
+    assert email.ascii_email is not None
+    return email.ascii_email.lower()
+
+
+EmailAddress = Annotated[
+    str,
+    Field(max_length=254, json_schema_extra={"format": "email"}),
+    AfterValidator(normalize_email),
+]
+EmailPurpose = Literal["register", "bind", "reset"]
+EmailCode = Annotated[str, Field(pattern=r"^[0-9]{8}$")]
 
 
 class CsrfResponse(BaseModel):
@@ -22,6 +42,44 @@ class RegisterRequest(BaseModel):
     username: str = Field(pattern=r"^[A-Za-z0-9_-]{1,32}$")
     password: str = Field(min_length=8, max_length=128)
     nickname: str | None = Field(default=None, min_length=1, max_length=32)
+    email: EmailAddress | None = None
+    challenge_id: UUID | None = None
+    code: EmailCode | None = None
+
+
+class EmailStatusResponse(BaseModel):
+    verification_required: bool
+    available: bool
+
+
+class EmailCodeRequest(BaseModel):
+    email: EmailAddress
+    purpose: EmailPurpose
+
+
+class EmailCodeResponse(BaseModel):
+    challenge_id: UUID
+    resend_after_seconds: int
+    expires_at: UTCDateTime
+
+
+class EmailVerification(BaseModel):
+    email: EmailAddress
+    challenge_id: UUID
+    code: EmailCode
+
+
+class EmailBindRequest(EmailVerification):
+    current_password: str = Field(min_length=1, max_length=128)
+
+
+class EmailResetRequest(EmailVerification):
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class VerifiedEmailResponse(BaseModel):
+    email: str | None
+    verified_at: UTCDateTime | None
 
 
 class LoginRequest(BaseModel):

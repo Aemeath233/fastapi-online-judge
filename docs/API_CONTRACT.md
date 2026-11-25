@@ -205,7 +205,7 @@ Verdict 语义与方案 §8.1 一致：
 | 方法 | 路由 | 请求 | 成功 | 权限/说明 |
 | --- | --- | --- | --- | --- |
 | GET | `/auth/csrf` | — | 200 `{"csrf_token": string, "expires_at": string}` | 匿名可用；创建或复用预会话 |
-| POST | `/auth/register` | `{username, password, nickname?}` | 201 `{user: User}` + 轮换 Cookie | 匿名；需 `X-CSRF-Token`；限流 |
+| POST | `/auth/register` | `{username, password, nickname?, email?, challenge_id?, code?}` | 201 `{user: User}` + 轮换 Cookie | 匿名；需 CSRF、限流。生产或启用邮箱时必须提交注册验证码，见 §3.4。 |
 | POST | `/auth/login` | `{username, password}` | 200 `{user: User}` + 轮换 Cookie | 匿名；需 CSRF；**先验密码**：错误统一 401 `INVALID_CREDENTIALS`，密码正确但账号禁用 → 403 `ACCOUNT_DISABLED`；限流 |
 | POST | `/auth/logout` | — | 204 | 删除当前会话；需 CSRF |
 | GET | `/auth/me` | — | 200 `{user}` / 401 | |
@@ -233,6 +233,21 @@ Verdict 语义与方案 §8.1 一致：
 **AdminUserActionResponse**（全部非空）：`user_id` string(bigint)、`status` `active|disabled`。
 **AdminResetCredentialsResponse**（全部非空）：`token` string、`expires_at` string(RFC3339 UTC)。
 `user_id` 不存在或非数字 → 404 `NOT_FOUND`。CLI（`app.cli`）提供 `init-admin` / `disable-user` / `enable-user` / `issue-reset-token` 等价能力。
+
+### 3.4 邮箱注册、绑定与找回
+
+| 方法 | 路由 | 请求 | 成功 | 权限 |
+| --- | --- | --- | --- | --- |
+| GET | `/auth/email/status` | — | 200 `{verification_required: boolean, available: boolean}` | 公开；仅配置状态 |
+| POST | `/auth/email/code` | `{email, purpose}` | 202 `{challenge_id: string(UUID), resend_after_seconds: int, expires_at: string}` | CSRF；`bind` 需登录，`register` 与 `reset` 可匿名 |
+| GET | `/auth/email` | — | 200 `{email: string \| null, verified_at: string \| null}` | 仅本人 |
+| POST | `/auth/email/bind` | `{email, challenge_id, code, current_password}` | 200 同邮箱查询 DTO | 当前账号、当前密码与绑定验证码均有效；仅首次绑定 |
+| POST | `/auth/email/reset-password` | `{email, challenge_id, code, new_password}` | 204 | CSRF；撤销该用户全部会话并清除当前浏览器会话 Cookie |
+
+- `purpose=register|bind|reset`。邮箱接受常见 ASCII 本地部分和 IDN 域名，去除首尾空白，域名转换为 ASCII，统一小写，不移除点或加号别名；验证后的地址全站唯一。账号迁移后原用户邮箱为 null，继续用用户名登录。邮箱不进入 User、公开资料、榜单、管理账号列表或请求日志。邮箱相关成功响应为 `Cache-Control: private, no-store`。
+- 开启邮箱时，注册需同时提供邮箱、挑战 ID 与 8 位数字验证码。默认有效 10 分钟、每挑战最多 5 次错误尝试（包含绑定提交时的错误密码）；仅发起时的会话、邮箱和用途可消费。成功立即作废；同会话同地址同用途重发作废上一条。无效、过期、已消费、用途或会话不符以 422 `VALIDATION_ERROR` 返回；已验证地址冲突或账号已绑定为 409 `CONFLICT`。绑定时当前密码错误用 401 `INVALID_CREDENTIALS`。
+- 找回申请对存在、禁用和未知地址使用同一 202 信封，只有启用、已验证的邮箱收到找回邮件。完成需验证码与新密码，发生密码变更后旧找回验证码即失效。成功不自动登录。管理员一次性恢复入口继续可用。
+- 发码按 IP、全站和地址限制，默认每 IP 每小时 15 次、全站每小时 300 次、同地址跨用途 60 秒冷却且每小时最多 5 次。验码默认每 IP 每分钟 30 次。超限返回 429 `RATE_LIMITED` 与 `Retry-After`。邮件异步处理，202 表示已受理。生产强制验证；开发在未开启邮箱时保留原本地注册。邮件缺配置或限流存储不可用返回 503 `SERVICE_UNAVAILABLE`。
 
 ---
 

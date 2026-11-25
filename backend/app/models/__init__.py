@@ -20,7 +20,7 @@ from app.models.problem import (
     TestCase,
     TestSuite,
 )
-from app.models.user import PasswordResetToken, User, UserSession
+from app.models.user import EmailChallenge, PasswordResetToken, User, UserSession
 
 __all__ = [
     "Base",
@@ -28,6 +28,7 @@ __all__ = [
     "User",
     "UserSession",
     "PasswordResetToken",
+    "EmailChallenge",
     "Tag",
     "Problem",
     "ProblemTag",

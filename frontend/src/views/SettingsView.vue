@@ -4,6 +4,7 @@ import { onBeforeUnmount, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
+import EmailSettings from '@/components/EmailSettings.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -112,6 +113,7 @@ onBeforeUnmount(() => {
         </el-button>
       </el-form>
     </el-card>
+    <EmailSettings class="card" />
   </div>
 </template>
 

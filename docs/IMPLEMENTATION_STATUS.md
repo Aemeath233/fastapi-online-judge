@@ -2,7 +2,7 @@
 
 本文由执行者在每个阶段结束时更新。下次对话先读取本文，再核对实际源码、git 状态与运行结果后继续。
 
-最后更新为 2026-11-24。正式版第一批用户前台已完成，真实桌面和窄屏判题流程已验证。A13R 的真实浏览器故障注入仍待验证。
+最后更新为 2026-11-25。正式版第二批邮箱账号已完成本地闭环，正式域名和邮件服务商实测留到试运行。A13R 的真实浏览器故障注入仍待验证。
 
 ## 当前进度
 
@@ -1952,3 +1952,12 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 预览和截图位于隔离本机环境。截图在 `C:\Temp\oj-v1-ui-d3c44dc3`，包括 `home-desktop.png`、`problems-desktop.png`、`workspace-desktop.png`、`mobile-editor.png`、`mobile-result.png` 和 `mobile-contest.png`。真实部署的 Linux 运行、上线前容量和故障验收仍按第三批计划推进。
 
 下一批为邮箱账号。先定稿新用户验证、老用户绑定和自助找回的接口与账号迁移策略。
+
+### 第二批 邮箱账号交付
+
+- 生产新账号通过邮件验证码注册。已有账号仍可用户名登录，能在个人设置用当前密码绑定验证邮箱。找回密码使用独立页面，完成后撤销全部旧会话。管理员一次性凭据继续适用。邮箱只在本人邮箱接口和账号设置中返回。
+- 验证码按邮箱、用途与浏览器会话绑定，默认 10 分钟有效。发码受地址共享冷却及 IP、全站限流保护。PostgreSQL 保存短期挑战与发信状态，API 后台通过 SMTP 投递。无邮件配置时生产注册返回 503。邮件配置和恢复演练见 [运维手册](OPERATIONS.md#9-邮件账号运维)。
+- PostgreSQL 17.6 隔离实例验证 `alembic upgrade 0005_ops` 后插入旧账号，再执行升级、降级、升级。原账号和空邮箱均保留。Compose 生产配置通过 `docker compose --env-file deploy/.env.prod.example -f deploy/compose.prod.yml config --quiet`。
+- Playwright 使用本机 Chrome、Vite 同源预览、FastAPI、隔离 PostgreSQL/Redis 和本地 SMTP 捕获器走通 390 px 邮箱注册、老账号登录和绑定、390 px 找回并重试登录。确认旧会话和旧密码失效，新密码可登录。另以延迟响应走查键盘焦点、自动填充属性、窄屏和连点，只产生一次发码 POST。
+- `uv run --frozen pytest -q tests tests_unit` 在隔离 PostgreSQL 17.6 / Redis 7.4 下为 378 passed / 31 skipped（294.90 秒）。账号定向 pytest 95 项通过，含 7 项新增邮箱回归。前端 `pnpm test` 24 文件 / 151 项通过，`pnpm type-check`、`pnpm build`、`pnpm gen:api`、后端 Ruff、mypy 和 `uv lock --check` 通过。Monaco 保留已有体积告警。
+- 正式邮件服务商未配置。追加的 Nginx 容器运行检查遇到 WSL `ERROR_NO_SYSTEM_RESOURCES`，本轮浏览器验收使用 Vite 同源预览。真实投递、正式域名与受信 HTTPS 的注册和找回，按第三批试运行在目标环境验收。

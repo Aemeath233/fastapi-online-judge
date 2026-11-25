@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, Request
 
@@ -23,6 +26,7 @@ from app.api.deps import admin_write_guard, csrf_protect
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.services.email_delivery import run_delivery
 
 _ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -42,12 +46,24 @@ def create_app() -> FastAPI:
     configure_logging(settings)
     logger = get_logger("app.http")
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        delivery = asyncio.create_task(run_delivery()) if settings.email_available else None
+        try:
+            yield
+        finally:
+            if delivery is not None:
+                delivery.cancel()
+                with suppress(asyncio.CancelledError):
+                    await delivery
+
     app = FastAPI(
         title="FastAPI OJ",
         version="0.1.0",
         docs_url="/api/docs" if not settings.is_prod else None,
         redoc_url=None,
         openapi_url="/api/openapi.json",
+        lifespan=lifespan,
     )
     register_exception_handlers(app)
 

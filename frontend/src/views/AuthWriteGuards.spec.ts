@@ -40,6 +40,11 @@ vi.mock('@/stores/auth', () => ({
   }),
 }))
 
+vi.mock('@/api/auth', () => ({
+  getEmailStatus: async () => ({ verification_required: false, available: false }),
+  getVerifiedEmail: async () => ({ email: null, verified_at: null }),
+}))
+
 vi.mock('vue-router', async () => {
   const { reactive } = await vi.importActual<typeof import('vue')>('vue')
   return {

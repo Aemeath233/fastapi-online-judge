@@ -67,10 +67,9 @@ async function onSubmit() {
       还没有账号？
       <router-link to="/register">去注册</router-link>
       <br />
-      持有一次性重置凭据？
-      <router-link to="/reset-password">使用重置凭据</router-link>
+      <router-link to="/forgot-password">忘记密码？</router-link>
       <br />
-      未持有凭据请联系管理员。
+      <router-link to="/reset-password">使用管理员重置凭据</router-link>
     </p>
   </div>
 </template>

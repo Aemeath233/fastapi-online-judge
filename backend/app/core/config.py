@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -39,6 +39,16 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False
     session_ttl_days: int = 7
     pre_session_ttl_hours: int = 24
+
+    # 生产注册要求验证码；未配置邮件时保持登录与管理员恢复可用。
+    email_accounts_enabled: bool = False
+    email_code_secret: SecretStr = SecretStr("")
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "plain"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = ""
 
     # 受信代理（P7-R）：逗号分隔的代理地址；空表示忽略 X-Forwarded-For（开发直连）
     forwarded_allow_ips: str = ""
@@ -143,6 +153,20 @@ class Settings(BaseSettings):
     @property
     def is_prod(self) -> bool:
         return self.app_env == "prod"
+
+    @property
+    def email_verification_required(self) -> bool:
+        return self.is_prod or self.email_accounts_enabled
+
+    @property
+    def email_available(self) -> bool:
+        return (
+            self.email_verification_required
+            and bool(self.smtp_host and self.smtp_from)
+            and len(self.email_code_secret.get_secret_value()) >= 32
+            and bool(self.smtp_username) == bool(self.smtp_password.get_secret_value())
+            and (self.smtp_security != "plain" or not (self.is_prod or self.smtp_username))
+        )
 
 
 @lru_cache

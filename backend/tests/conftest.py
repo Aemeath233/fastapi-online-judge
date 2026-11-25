@@ -47,6 +47,14 @@ except TestEnvError as exc:
     cleanup_test_storage(TEST_DATA_PARENT, TEST_RUN_ID)
     raise SystemExit(f"测试环境配置无效（尚未执行任何连接或清理）：{exc}") from exc
 os.environ.update(_test_overlay)
+os.environ.update(
+    EMAIL_ACCOUNTS_ENABLED="false",
+    EMAIL_CODE_SECRET="",
+    SMTP_HOST="",
+    SMTP_USERNAME="",
+    SMTP_PASSWORD="",
+    SMTP_FROM="",
+)
 
 import asyncio  # noqa: E402
 
@@ -111,7 +119,8 @@ async def clean_state():
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE TABLE password_reset_tokens, user_sessions, users, tags "
+                "TRUNCATE TABLE email_challenges, password_reset_tokens, "
+                "user_sessions, users, tags "
                 "RESTART IDENTITY CASCADE"
             )
         )

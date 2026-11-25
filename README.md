@@ -51,6 +51,10 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 ### 账号管理与密码恢复
 
+生产注册需要验证邮箱，登录仍使用用户名。已有账号可以在「设置 → 邮箱与账号找回」用当前密码绑定邮箱。绑定后可从登录页打开「忘记密码」，使用邮件验证码设置新密码。用户的邮箱只在本人设置页显示。
+
+部署前在 `deploy/.env.prod` 配置 `EMAIL_CODE_SECRET` 和 `SMTP_*`，再按生产启动步骤迁移到 `0006_email_accounts`。本地接入 SMTP 捕获器时，可以在 `backend/.env` 显式开启 `EMAIL_ACCOUNTS_ENABLED=true`。配置、检查和故障处理见 [邮件运维](docs/OPERATIONS.md#9-邮件账号运维)。
+
 管理员登录后打开 `/admin/users`，可按用户名搜索、分页查看角色与状态、禁用或启用账号，并发放一次性密码重置凭据。
 
 - 禁用账号会立即撤销该账号的全部会话；重新启用后用户需要重新登录。当前管理员自己的行不显示“禁用”入口。

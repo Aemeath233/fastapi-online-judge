@@ -19,6 +19,8 @@ class User(TimestampMixin, Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False, default="user")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    email: Mapped[str | None] = mapped_column(String(254), unique=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
@@ -66,3 +68,22 @@ class PasswordResetToken(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class EmailChallenge(Base):
+    """短期会话绑定验证码与待投递记录，验证码仅存带密钥摘要。"""
+
+    __tablename__ = "email_challenges"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(8), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False, index=True)
+    session_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    code_mac: Mapped[str] = mapped_column(String(64), nullable=False)
+    reset_stamp: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(default=0)
+    send_attempts: Mapped[int] = mapped_column(default=0)
+    send_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
