@@ -958,6 +958,34 @@ worst_case_seconds =
 
 `SolutionItem` 含 `id` 字符串、`title`、`body_md`、`author`（`id`、`username`、`nickname`、`role`）、`created_at` 和 `updated_at`。列表是分页信封，另含 `can_write` 布尔值，以及当前账号的 `my_solution`（可空）。列表和写入响应使用 `Cache-Control: private, no-store`。题解独立于源码接口、判题与比赛题面。
 
+### 11.4 我的题单与收藏
+
+接口前缀为 `/users/me/problem-lists`，仅当前登录账号可访问，写入沿用 CSRF。成功响应带 `Cache-Control: private, no-store`。其他账号的题单 ID 与不存在统一为 404。
+
+| 方法与后缀 | 行为 |
+| --- | --- |
+| GET 空 | 200 `{items: StudyListSummary[]}`，默认收藏置顶 |
+| POST 空 | 201 `StudyListSummary`。传入 `{name, problem_id?}`，可在同一事务创建题单并加入首题 |
+| GET `/{list_id}` | 200 `StudyListDetail`，含分页题目、题单摘要和整道题单的下一道未通过题 |
+| PATCH `/{list_id}` | 204，`{name}` 重命名自建题单 |
+| DELETE `/{list_id}` | 204，删除自建题单及其成员关系 |
+| GET `/membership/{problem_id}` | 200 `{items: [{id,name,added}]}`，返回每个题单对该题的勾选状态 |
+| PUT / DELETE `/{list_id}/problems/{problem_id}` | 204，幂等添加或移除关联 |
+
+`list_id` 为字符串，默认收藏固定为 `favorites`，自建题单使用 bigint 字符串。题单名去除首尾空白后为 1–40 字符，按账号去重。重名及尝试改名或删除默认收藏返回 409 `CONFLICT`。默认收藏第一次加入题目时持久化。一个题目可加入多个题单，操作只更新目标题单的关联。
+
+`StudyListSummary` 含 `id,name,total,solved`。详情含 `list`、`items`、`total,page,page_size`、`next_problem`。题目项含 `id,slug,title,practice_status`，编号按字符串传输。题目按加入时间降序、ID 降序；下一题取整份题单中排序最靠前的未通过题，全通过或空题单时为 null。资格和进度依据当前公开、已发布练习题和本人练习提交的 `effective_run_id`。题目被归档或转私有时退出展示与统计，保留题单关系；重新公开可恢复。添加不存在、私有、草稿或归档题返回 404。
+
+### 11.5 继续做题
+
+`GET /problems` 支持重复查询参数 `slugs`，最多 20 个题目编号。该条件与现有条件取交集，仍仅返回公开、已发布题目。个人中心用它恢复当前浏览器已有练习草稿的题名和链接。源码和最近编辑时间留在本机，按账号隔离；此前保存的非模板草稿也可读取。
+
+### 11.6 练习题试运行
+
+- `POST /problems/{slug}/trial-runs` 仅本人登录后可调用，写入核验 CSRF。请求为 `{language_key,source_code,mode,custom_input?}`，其中 `mode` 为 `samples` 或 `custom`。样例从当前公开题的发布版本读取；自定义输入允许为空，最多 16 KiB UTF-8。语言、源码和题目公开资格与练习提交一致。每账号每分钟最多 6 次。受理返回 202 `{id}`。
+- `GET /trial-runs/{id}` 返回本人的试运行状态，`id` 为 UUID；其他用户、过期或不存在返回 404。成功响应带 `Cache-Control: private, no-store`。状态包括 `QUEUED`、`RUNNING`、`FINISHED`、`COMPILE_ERROR`、`FAILED`。结果保留约 10 分钟。
+- 返回输入、实际输出、标准错误、耗时与状态。样例额外返回预期输出并沿用题目比较器，预览读取各字段的前 8 KiB 原始字节并标记截断。判题 Worker 以低于正式评测的队列优先级处理试运行，单点墙钟最高 3 秒、输出最高 64 KiB。试运行不写正式提交或榜单。
+
 ---
 
 ## 12. 核心对象关系与状态机 [定稿]

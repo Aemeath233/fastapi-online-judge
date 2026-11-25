@@ -16,6 +16,8 @@ import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import ProblemSolutions from '@/components/ProblemSolutions.vue'
+import ProblemStudyActions from '@/components/ProblemStudyActions.vue'
+import PracticeTrial from '@/components/PracticeTrial.vue'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
   LANGUAGE_TEMPLATES,
@@ -179,7 +181,8 @@ async function load(slug: string): Promise<void> {
     problem.value = detail
     languages.value = langs.items
     const allowed = detail.allowed_languages
-    const preferred = loadPreferredLanguage(store.user?.id ?? null)
+    const requested = typeof route.query?.lang === 'string' ? route.query.lang : ''
+    const preferred = allowed.includes(requested) ? requested : loadPreferredLanguage(store.user?.id ?? null)
     language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? 'cpp17'
     loadSource()
   } catch (error) {
@@ -323,9 +326,12 @@ onBeforeUnmount(() => {
 
     <ProblemWorkspace v-else-if="problem" :submission-id="activeSubmission?.submission_id">
       <template #heading>
-        <header class="work-heading">
-          <router-link to="/problems">题库</router-link>
-          <h1 class="page-title">{{ problem.title }}</h1>
+        <header class="work-heading practice-heading">
+          <div>
+            <router-link to="/problems">题库</router-link>
+            <h1 class="page-title">{{ problem.title }}</h1>
+          </div>
+          <ProblemStudyActions :problem-id="problem.id" />
         </header>
       </template>
 
@@ -442,6 +448,7 @@ onBeforeUnmount(() => {
             <el-button size="small" :disabled="submitting" @click="clearLocalDraft">
               清空草稿
             </el-button>
+            <PracticeTrial :slug="problem.slug" :language="language" :source="source" :sample-count="problem.samples.length" />
             <el-button
               type="primary"
               :loading="submitting"
@@ -485,5 +492,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .detail {
   min-height: 240px;
+}
+
+.practice-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px 20px;
 }
 </style>

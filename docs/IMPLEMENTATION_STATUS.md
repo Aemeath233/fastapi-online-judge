@@ -2005,3 +2005,12 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 公开练习题增加「题解」页签。切换时保留 Monaco 作答内容与正在编辑的题解，桌面继续并排展示阅读区与编辑器，手机共用题面/作答/结果的区域导航。题解正文点开后显示。
 - 本人有有效练习 AC 后可发布、预览及编辑每题唯一的 Markdown 题解。匿名可读，作者与管理员可删除。无公开资格的题返回 404，隐藏禁用作者。发帖使用现有身份、CSRF 与 Markdown 清洗。迁移 `0008_problem_solutions` 已应用到本机预览。
 - 后端定向 **11 passed**，Ruff、mypy、OpenAPI 与前端 API 类型生成通过。前端 **159 passed**，类型检查与构建通过。桌面与 390 px 浏览器使用 PostgreSQL 隔离数据走通按需读取、保留编辑态、发布、修改、匿名阅读和删除；有效 AC 使用测试库夹具。未重跑 Linux 沙箱全链路。
+
+### 收藏、继续做题与试运行（2026-11-26）
+
+- 题目页可以收藏或将同一道题加入多个自建题单。个人中心可以新建、改名、删除私有题单，查看本人通过进度并跳到下一道未通过的题。进度沿用正式练习的有效结果。迁移 `0009_study_lists` 已在隔离库及本机预览库应用。
+- 个人中心从当前浏览器恢复最近的练习草稿，打开题目时恢复原语言和源码。旧草稿可读取，最新编辑时间从此次更新之后开始记录。
+- 公开练习题的「试运行」支持运行公开样例或自定义输入，显示实际输出、标准错误、耗时及编译诊断。临时任务和结果由 Redis 保存，Celery Worker 使用真实 go-judge 执行。试运行不会增加正式提交、日历或榜单计数。私人做题笔记留待后续。
+- 在隔离 PostgreSQL 17.6 / Redis 7.4 上执行 `uv run --frozen pytest -q tests/test_trial_runs.py tests/test_study_lists.py tests/test_problem_progress.py tests/test_judge_units.py tests_unit` 为 **91 passed**。Ruff、格式检查、mypy、OpenAPI 导出和 API 类型生成通过。前端 `pnpm test` **25 文件 / 160 项通过**，`pnpm type-check`、`pnpm build` 通过。
+- 桌面和 390 px Playwright 走通收藏、同题加入两个题单、读取通过进度、旧草稿恢复、Windows go-judge v1.14.0 的 Python 样例输出 3 和自定义输入输出 42。另用同源 API 验证 C++ 自定义输出、标准错误、Python 编译错误和正式提交数不变。预览入口已更新，就绪探针 200。
+- WSL 启动报 `ERROR_NO_SYSTEM_RESOURCES`，本次未完成 Linux 沙箱实测。下次 Linux 发版验证补验试运行与正式队列并行处理。

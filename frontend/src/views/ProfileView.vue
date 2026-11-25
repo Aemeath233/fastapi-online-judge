@@ -11,6 +11,7 @@ import {
 } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
 import SubmissionActivity from '@/components/SubmissionActivity.vue'
+import RecentPractice from '@/components/RecentPractice.vue'
 
 const route = useRoute()
 const store = useAuthStore()
@@ -111,6 +112,7 @@ watch(
           <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
         </div>
         <div class="head-actions">
+          <router-link class="oj-button" :to="{ name: 'study-lists' }">我的题单</router-link>
           <router-link :to="{ name: 'settings' }">
             <el-button plain>账号设置</el-button>
           </router-link>
@@ -130,6 +132,7 @@ watch(
       />
 
       <SubmissionActivity />
+      <RecentPractice />
 
       <h3>本人统计</h3>
       <el-alert
@@ -165,6 +168,7 @@ watch(
           <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
         </div>
         <div class="head-actions">
+          <router-link v-if="!hasUsernameParam" class="oj-button" :to="{ name: 'study-lists' }">我的题单</router-link>
           <router-link v-if="isSelf" :to="{ name: 'settings' }">
             <el-button plain>账号设置</el-button>
           </router-link>
@@ -177,6 +181,7 @@ watch(
       </header>
 
       <SubmissionActivity v-if="!hasUsernameParam" />
+      <RecentPractice v-if="!hasUsernameParam" />
 
       <h3>公开练习统计</h3>
       <div class="stats-grid">

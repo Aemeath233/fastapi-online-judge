@@ -50,6 +50,7 @@ export const PROBLEM_STATUS_LABELS: Record<ProblemStatus, string> = {
 export interface PublicListParams {
   q?: string
   difficulty?: Difficulty | null
+  slugs?: string[]
   /** 标签 ID 按字符串透传（BigId 序列化为字符串，避免 Number 精度丢失） */
   tag?: string | null
   practice_status?: PracticeStatus | null
@@ -74,6 +75,7 @@ export function listProblems(
     query: {
       q: params.q || undefined,
       difficulty: params.difficulty ?? undefined,
+      slugs: params.slugs,
       tag: params.tag ?? undefined,
       practice_status: params.practice_status ?? undefined,
       page: params.page,

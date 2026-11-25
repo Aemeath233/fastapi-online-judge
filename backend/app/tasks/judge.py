@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from uuid import UUID
 
 from app.core.logging import get_logger
 from app.tasks.celery_app import celery_app
@@ -47,6 +48,13 @@ def judge_run_task(self, run_id: int) -> str:  # noqa: ANN001
     outcome = run_in_owned_loop(lambda: execute_run(int(run_id)))
     logger.info("judge_task_done", run_id=run_id, outcome=outcome)
     return outcome
+
+
+@celery_app.task(name="oj.trial_run", ignore_result=True, soft_time_limit=110, time_limit=120)
+def trial_run_task(run_id: str) -> None:
+    from app.services.trial_runs import process_trial
+
+    run_in_owned_loop(lambda: process_trial(UUID(run_id)))
 
 
 @celery_app.task(name="oj.cache_invalidate_probe")

@@ -22,6 +22,7 @@ from app.models.problem import (
 )
 from app.models.settings import SmtpSettings
 from app.models.solution import ProblemSolution
+from app.models.study_list import StudyList, StudyListEntry
 from app.models.user import EmailChallenge, PasswordResetToken, User, UserSession
 
 __all__ = [
@@ -33,6 +34,8 @@ __all__ = [
     "EmailChallenge",
     "SmtpSettings",
     "ProblemSolution",
+    "StudyList",
+    "StudyListEntry",
     "Tag",
     "Problem",
     "ProblemTag",

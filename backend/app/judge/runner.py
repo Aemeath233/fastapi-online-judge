@@ -259,7 +259,15 @@ class CompileOutcome:
 
 
 async def _compile(client: GoJudgeClient, ctx: AttemptContext, source: str) -> CompileOutcome:
-    spec = execution_profile.language_spec(ctx.profile)
+    return await compile_source(client, ctx.profile, source)
+
+
+async def compile_source(
+    client: GoJudgeClient,
+    profile: LanguageProfile,
+    source: str,
+) -> CompileOutcome:
+    spec = execution_profile.language_spec(profile)
     artifact = spec.artifact_name
     request: dict[str, Any] = {
         "cmd": [

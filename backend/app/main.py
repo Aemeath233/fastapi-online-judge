@@ -21,7 +21,9 @@ from app.api import contests as contest_routes
 from app.api import health as health_routes
 from app.api import problems as problem_routes
 from app.api import rankings as ranking_routes
+from app.api import study_lists as study_list_routes
 from app.api import submissions as submission_routes
+from app.api import trial_runs as trial_run_routes
 from app.api import users as users_routes
 from app.api.deps import admin_write_guard, csrf_protect
 from app.core.config import get_settings
@@ -92,6 +94,9 @@ def create_app() -> FastAPI:
     # API 路由统一挂 CSRF/Origin 校验（安全方法在依赖内直接放行）
     app.include_router(auth_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
     app.include_router(users_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)])
+    app.include_router(
+        study_list_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
+    )
     # 公开题库（仅 GET；安全方法在依赖内放行）
     app.include_router(
         problem_routes.tags_router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
@@ -110,6 +115,9 @@ def create_app() -> FastAPI:
     # 提交与评测读取（P3）
     app.include_router(
         submission_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
+    )
+    app.include_router(
+        trial_run_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
     )
     app.include_router(
         submission_routes.meta_router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]

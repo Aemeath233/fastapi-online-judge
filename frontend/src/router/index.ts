@@ -80,6 +80,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/profile/problem-lists/:listId?',
+      name: 'study-lists',
+      component: () => import('@/views/StudyListsView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/users/:username',
       name: 'user-profile',
       component: () => import('@/views/ProfileView.vue'),

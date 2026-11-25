@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
-from sqlalchemy import and_, func, or_, select, text
+from pydantic import Field
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
@@ -36,6 +37,15 @@ from app.schemas.problem import (
 )
 from app.schemas.solution import SolutionAuthor, SolutionItem, SolutionPage, SolutionWrite
 from app.services import audit
+from app.services.practice_queries import (
+    practice_ac_exists as _practice_ac_exists,
+)
+from app.services.practice_queries import (
+    practice_exists as _practice_exists,
+)
+from app.services.practice_queries import (
+    public_problem_filter as _public_filter,
+)
 from app.services.problem_service import load_samples, tags_for_problems
 
 tags_router = APIRouter(prefix="/tags", tags=["tags"])
@@ -46,41 +56,7 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _public_filter():
-    return and_(
-        Problem.visibility == "public",
-        Problem.status == "published",
-        Problem.published_version_id.is_not(None),
-    )
-
-
 _COMPLETED_VERDICTS = ("AC", "WA", "CE", "TLE", "MLE", "OLE", "RE")
-
-
-def _practice_exists(user_id: int):
-    return (
-        select(Submission.id)
-        .where(
-            Submission.user_id == user_id,
-            Submission.problem_id == Problem.id,
-            Submission.context == "practice",
-        )
-        .exists()
-    )
-
-
-def _practice_ac_exists(user_id: int):
-    return (
-        select(Submission.id)
-        .join(JudgeRun, JudgeRun.id == Submission.effective_run_id)
-        .where(
-            Submission.user_id == user_id,
-            Submission.problem_id == Problem.id,
-            Submission.context == "practice",
-            JudgeRun.verdict == "AC",
-        )
-        .exists()
-    )
 
 
 async def _solution_problem_id(db: DbSession, slug: str) -> int:
@@ -232,6 +208,9 @@ async def list_problems(
     q: Annotated[str | None, Query(max_length=100)] = None,
     difficulty: Annotated[list[Difficulty] | None, Query()] = None,
     tag: Annotated[list[int] | None, Query()] = None,
+    slugs: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=64)]] | None, Query(max_length=20)
+    ] = None,
     practice_status: Annotated[PracticeStatus | None, Query()] = None,
 ) -> Page[ProblemListItem]:
     response.headers["Cache-Control"] = "private, no-store"
@@ -248,6 +227,8 @@ async def list_problems(
     await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
 
     stmt = select(Problem).where(_public_filter())
+    if slugs:
+        stmt = stmt.where(Problem.slug.in_(slugs))
     if q:
         pattern = f"%{_escape_like(q)}%"
         stmt = stmt.where(

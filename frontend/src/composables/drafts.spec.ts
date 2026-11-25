@@ -6,8 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearDraft,
   draftStorageKey,
+  LANGUAGE_TEMPLATES,
   loadDraft,
   loadPreferredLanguage,
+  recentPracticeDrafts,
   saveDraft,
   savePreferredLanguage,
 } from '@/composables/drafts'
@@ -50,6 +52,24 @@ describe('本地草稿隔离', () => {
     savePreferredLanguage('1', 'python3')
     expect(loadPreferredLanguage('1')).toBe('python3')
     expect(loadPreferredLanguage('2')).toBeNull()
+  })
+
+  it('继续做题读取旧草稿并优先恢复最近编辑的语言，排除其他账号、比赛和模板', () => {
+    const legacy = { ...base, problemId: 'legacy', language: 'python3' }
+    localStorage.setItem(draftStorageKey(legacy), 'print(42)')
+    localStorage.setItem(draftStorageKey(base), 'int main() {}')
+    const current = { ...base, language: 'python3' }
+    saveDraft(current, 'print(123)')
+    saveDraft({ ...base, problemId: 'other', userId: '2' }, 'private code')
+    saveDraft({ ...base, problemId: 'contest', context: 'contest:1' }, 'contest code')
+    saveDraft({ ...base, problemId: 'template' }, LANGUAGE_TEMPLATES.cpp17!)
+
+    expect(recentPracticeDrafts('1').map(({ slug, language }) => [slug, language])).toEqual([
+      ['a-plus-b', 'python3'],
+      ['legacy', 'python3'],
+    ])
+    clearDraft(current)
+    expect(recentPracticeDrafts('1').find(({ slug }) => slug === base.problemId)?.language).toBe('cpp17')
   })
 
   it('保存与恢复逐字符一致（空串、中文、换行、C++ 模板与尖括号）', () => {

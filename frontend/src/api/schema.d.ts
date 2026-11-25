@@ -285,6 +285,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/problem-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Study Lists */
+        get: operations["list_study_lists_api_v1_users_me_problem_lists_get"];
+        put?: never;
+        /** Create Study List */
+        post: operations["create_study_list_api_v1_users_me_problem_lists_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/problem-lists/membership/{problem_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Membership */
+        get: operations["get_membership_api_v1_users_me_problem_lists_membership__problem_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/problem-lists/{list_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Study List */
+        get: operations["get_study_list_api_v1_users_me_problem_lists__list_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Study List */
+        delete: operations["delete_study_list_api_v1_users_me_problem_lists__list_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Study List */
+        patch: operations["rename_study_list_api_v1_users_me_problem_lists__list_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/users/me/problem-lists/{list_id}/problems/{problem_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Add Study Problem */
+        put: operations["add_study_problem_api_v1_users_me_problem_lists__list_id__problems__problem_id__put"];
+        post?: never;
+        /** Remove Study Problem */
+        delete: operations["remove_study_problem_api_v1_users_me_problem_lists__list_id__problems__problem_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -620,6 +692,40 @@ export interface paths {
         };
         /** Get Submission Runs */
         get: operations["get_submission_runs_api_v1_submissions__submission_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/problems/{slug}/trial-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Trial */
+        post: operations["start_trial_api_v1_problems__slug__trial_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/trial-runs/{trial_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Trial */
+        get: operations["get_trial_api_v1_trial_runs__trial_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2607,6 +2713,75 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** StudyListCreate */
+        StudyListCreate: {
+            /** Name */
+            name: string;
+            /** Problem Id */
+            problem_id?: string | null;
+        };
+        /** StudyListDetail */
+        StudyListDetail: {
+            /** Items */
+            items: components["schemas"]["StudyProblem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            list: components["schemas"]["StudyListSummary"];
+            next_problem: components["schemas"]["StudyProblem"] | null;
+        };
+        /** StudyListMembership */
+        StudyListMembership: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Added */
+            added: boolean;
+        };
+        /** StudyListName */
+        StudyListName: {
+            /** Name */
+            name: string;
+        };
+        /** StudyListSummary */
+        StudyListSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Total */
+            total: number;
+            /** Solved */
+            solved: number;
+        };
+        /** StudyListsResponse */
+        StudyListsResponse: {
+            /** Items */
+            items: components["schemas"]["StudyListSummary"][];
+        };
+        /** StudyMembershipResponse */
+        StudyMembershipResponse: {
+            /** Items */
+            items: components["schemas"]["StudyListMembership"][];
+        };
+        /** StudyProblem */
+        StudyProblem: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Practice Status
+             * @enum {string}
+             */
+            practice_status: "solved" | "attempted" | "unattempted";
+        };
         /** SubmissionAccepted */
         SubmissionAccepted: {
             /** Submission Id */
@@ -2806,6 +2981,78 @@ export interface components {
             /** Test Suite Id */
             test_suite_id: string;
             report: components["schemas"]["ValidationReport"];
+        };
+        /** TrialCase */
+        TrialCase: {
+            /** Ordinal */
+            ordinal: number;
+            /** Input */
+            input: string;
+            /** Expected */
+            expected: string | null;
+            /** Stdout */
+            stdout: string;
+            /** Stderr */
+            stderr: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "MATCH" | "MISMATCH" | "OK" | "RE" | "TLE" | "MLE" | "OLE";
+            /** Time Ms */
+            time_ms: number;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** TrialRunAccepted */
+        TrialRunAccepted: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /** TrialRunRequest */
+        TrialRunRequest: {
+            /** Language Key */
+            language_key: string;
+            /** Source Code */
+            source_code: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "samples" | "custom";
+            /**
+             * Custom Input
+             * @default
+             */
+            custom_input: string;
+        };
+        /** TrialRunResult */
+        TrialRunResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "samples" | "custom";
+            /**
+             * State
+             * @default QUEUED
+             * @enum {string}
+             */
+            state: "QUEUED" | "RUNNING" | "FINISHED" | "COMPILE_ERROR" | "FAILED";
+            /** Cases */
+            cases?: components["schemas"]["TrialCase"][];
+            /** Compile Output */
+            compile_output?: string | null;
+            /** Message */
+            message?: string | null;
         };
         /** UpdateMeRequest */
         UpdateMeRequest: {
@@ -3395,6 +3642,246 @@ export interface operations {
             };
         };
     };
+    list_study_lists_api_v1_users_me_problem_lists_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyListsResponse"];
+                };
+            };
+        };
+    };
+    create_study_list_api_v1_users_me_problem_lists_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyListCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyListSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_membership_api_v1_users_me_problem_lists_membership__problem_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyMembershipResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_study_list_api_v1_users_me_problem_lists__list_id__get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyListDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_study_list_api_v1_users_me_problem_lists__list_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_study_list_api_v1_users_me_problem_lists__list_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyListName"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_study_problem_api_v1_users_me_problem_lists__list_id__problems__problem_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+                problem_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_study_problem_api_v1_users_me_problem_lists__list_id__problems__problem_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+                problem_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tags_api_v1_tags_get: {
         parameters: {
             query?: never;
@@ -3522,6 +4009,7 @@ export interface operations {
                 q?: string | null;
                 difficulty?: ("easy" | "medium" | "hard")[] | null;
                 tag?: number[] | null;
+                slugs?: string[] | null;
                 practice_status?: ("solved" | "attempted" | "unattempted") | null;
             };
             header?: never;
@@ -4128,6 +4616,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_RunInfo_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_trial_api_v1_problems__slug__trial_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrialRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialRunAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_trial_api_v1_trial_runs__trial_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trial_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrialRunResult"];
                 };
             };
             /** @description Validation Error */
