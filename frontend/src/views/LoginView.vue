@@ -38,18 +38,23 @@ async function onSubmit() {
 </script>
 
 <template>
-  <div class="auth-card">
-    <h2>登录</h2>
+  <section class="auth-card" aria-labelledby="login-heading">
+    <h1 id="login-heading">登录</h1>
     <el-form label-position="top" @submit.prevent="onSubmit">
       <el-form-item label="用户名">
-        <el-input v-model="form.username" autocomplete="username" placeholder="用户名" />
+        <el-input
+          v-model="form.username"
+          name="username"
+          autocomplete="username"
+          :spellcheck="false"
+        />
       </el-form-item>
       <el-form-item label="密码">
         <el-input
           v-model="form.password"
+          name="password"
           type="password"
           autocomplete="current-password"
-          placeholder="密码"
           show-password
         />
       </el-form-item>
@@ -63,28 +68,24 @@ async function onSubmit() {
         登录
       </el-button>
     </el-form>
-    <p class="switch">
-      还没有账号？
-      <router-link to="/register">去注册</router-link>
-      <br />
+    <div class="account-links">
+      <span>还没有账号？ <router-link to="/register">注册</router-link></span>
       <router-link to="/forgot-password">忘记密码？</router-link>
-      <br />
-      <router-link to="/reset-password">使用管理员重置凭据</router-link>
-    </p>
-  </div>
+    </div>
+  </section>
 </template>
 
 <style scoped>
 .auth-card {
   max-width: 400px;
   margin: 40px auto;
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  padding: 28px 32px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: clamp(18px, 5vw, 32px);
 }
 
-.auth-card h2 {
+.auth-card h1 {
   margin: 0 0 16px;
   font-size: 22px;
 }
@@ -93,9 +94,29 @@ async function onSubmit() {
   width: 100%;
 }
 
-.switch {
-  margin-top: 16px;
+.account-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 20px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
   font-size: 14px;
-  color: #4e5969;
+  color: var(--muted);
+}
+
+.account-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.account-links a:hover,
+.account-links a:focus-visible {
+  text-decoration: underline;
 }
 </style>

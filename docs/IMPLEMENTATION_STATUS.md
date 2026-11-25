@@ -1961,3 +1961,4 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - Playwright 使用本机 Chrome、Vite 同源预览、FastAPI、隔离 PostgreSQL/Redis 和本地 SMTP 捕获器走通 390 px 邮箱注册、老账号登录和绑定、390 px 找回并重试登录。确认旧会话和旧密码失效，新密码可登录。另以延迟响应走查键盘焦点、自动填充属性、窄屏和连点，只产生一次发码 POST。
 - `uv run --frozen pytest -q tests tests_unit` 在隔离 PostgreSQL 17.6 / Redis 7.4 下为 378 passed / 31 skipped（294.90 秒）。账号定向 pytest 95 项通过，含 7 项新增邮箱回归。前端 `pnpm test` 24 文件 / 151 项通过，`pnpm type-check`、`pnpm build`、`pnpm gen:api`、后端 Ruff、mypy 和 `uv lock --check` 通过。Monaco 保留已有体积告警。
 - 正式邮件服务商未配置。追加的 Nginx 容器运行检查遇到 WSL `ERROR_NO_SYSTEM_RESOURCES`，本轮浏览器验收使用 Vite 同源预览。真实投递、正式域名与受信 HTTPS 的注册和找回，按第三批试运行在目标环境验收。
+- 本机预览反馈已处理。登录页底部同排展示「注册」和「忘记密码」，管理员凭据从找回页进入。`pnpm test` 151 项通过，`pnpm build` 通过。Playwright 在 1440×900 和 390×844 核实布局、键盘焦点以及找回页到凭据页的导航。独立预览库已初始化管理员并验证管理接口。
