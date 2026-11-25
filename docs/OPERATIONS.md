@@ -355,9 +355,11 @@ exit 1（`目标测试数据目录与原覆盖授权不符`），复制件、被
 ## 9. 邮件账号运维
 
 1. 先备份并执行 `alembic upgrade head`。迁移 `0006_email_accounts` 向用户表新增可空邮箱字段，旧账号可以直接登录。回退时保持数据库迁移或用迁移前备份恢复。降级会删除新绑定的邮箱和待发验证码。
-2. 生产 API 实例共享随机的 `EMAIL_CODE_SECRET`（至少 32 字符）。配置服务商的 `SMTP_HOST`、`SMTP_PORT`、`SMTP_FROM` 和所需的 `SMTP_USERNAME`、`SMTP_PASSWORD`。`SMTP_SECURITY=starttls` 用于要求 STARTTLS 的服务，`tls` 用于直连 TLS。开发环境的 `plain` 用于本机 SMTP 捕获器。
+2. 生产 API 实例共享随机的 `EMAIL_CODE_SECRET`（至少 32 字符），可用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。管理员登录后从「管理 → 系统设置」填写服务商提供的服务器、端口、加密方式和发件人。后台支持公网 SMTP 的 465、587、2525 端口，以及 STARTTLS 或 TLS。保存即生效，随后发送测试邮件，并到收件箱确认实际投递。
 3. 查看 `GET /api/v1/auth/email/status` 的两个配置字段。生产 `verification_required` 为 true。`available` 为 true 表示配置足以接收发码请求。再用获授权的测试邮箱验证实际到达、注册及找回。
 4. 发码返回 202 后，API 进程从 PostgreSQL 领取待发邮件。多进程共享领取状态，临时失败最多投递三次，间隔约 45 秒，过期后停止。SMTP 已接收但 API 未记录成功时，重试可能收到内容相同的邮件。超过一天的过期挑战由邮件循环清理。
 5. 收信异常先查 API 日志中的 `email_delivery_failed` 和 `email_queue_unavailable`，再查邮件供应商的投递事件。验证码、邮箱、SMTP 错误正文和凭据均不用于诊断日志。Redis 不可用时发码和验码返回 503，避免限流失效。
 
-更换验证码密钥会使更换前的验证码失效，用户需重新发起。数据库备份含账号邮箱和未清理的挑战，按已有私有备份权限管理。恢复演练请使用隔离 SMTP 捕获器或让恢复实例的邮件配置保持未启用，切换到正式环境前确认不会投递恢复快照中的待发邮件。
+尚未在后台保存时，从 `SMTP_HOST`、`SMTP_PORT`、`SMTP_SECURITY`、`SMTP_FROM`、`SMTP_USERNAME` 和 `SMTP_PASSWORD` 加载环境配置。内网 SMTP 中继继续使用环境配置。开发环境可通过 `SMTP_SECURITY=plain` 连接本机无认证捕获器。后台保存的配置优先，授权码加密入库，读取时只显示是否已设置。
+
+更换 `EMAIL_CODE_SECRET` 后，旧验证码失效，需重新发送。已有数据库邮件配置也需由管理员重新保存并填写授权码。数据库备份含账号邮箱、未清理的挑战和加密邮件配置，按私有备份权限管理；部署密钥应单独保管。恢复演练请勿向恢复实例提供正式的 `EMAIL_CODE_SECRET`。切换到正式环境前确认不会投递恢复快照中的待发邮件。

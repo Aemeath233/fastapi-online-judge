@@ -15,6 +15,7 @@ from app.api import admin_contests as admin_contest_routes
 from app.api import admin_judge as admin_judge_routes
 from app.api import admin_ops as admin_ops_routes
 from app.api import admin_problems as admin_problem_routes
+from app.api import admin_settings as admin_settings_routes
 from app.api import auth as auth_routes
 from app.api import contests as contest_routes
 from app.api import health as health_routes
@@ -48,7 +49,11 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        delivery = asyncio.create_task(run_delivery()) if settings.email_available else None
+        delivery = (
+            asyncio.create_task(run_delivery())
+            if settings.email_verification_required and settings.email_key_ready
+            else None
+        )
         try:
             yield
         finally:
@@ -124,6 +129,9 @@ def create_app() -> FastAPI:
     )
     app.include_router(
         admin_ops_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
+    )
+    app.include_router(
+        admin_settings_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
     )
     health_router = health_routes.build_router()
     app.include_router(health_router, prefix="/api/v1")

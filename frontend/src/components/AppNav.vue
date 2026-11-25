@@ -71,6 +71,7 @@ async function onLogout(): Promise<void> {
               <router-link to="/admin/contests">比赛管理</router-link>
               <router-link to="/admin/users">用户管理</router-link>
               <router-link to="/admin/ops">运维</router-link>
+              <router-link to="/admin/settings">系统设置</router-link>
             </div>
           </details>
 

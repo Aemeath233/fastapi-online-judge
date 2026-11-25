@@ -902,6 +902,13 @@ worst_case_seconds =
 
 ---
 
+### 10.9 系统设置与邮件服务
+
+- `GET /admin/settings/smtp` 返回 `SmtpSettingsResponse`。包含 `source`（`environment` 或 `database`）、`host`、`port`、`security`、`username`、`sender`、`password_set`、`key_ready`、`verification_required`、`configured`。从未保存过时显示环境配置。所有读取响应使用 `Cache-Control: private, no-store`。
+- `PUT /admin/settings/smtp` 保存 `host`、`port`、`security`、`username`、`sender` 和可选 `password`，返回同一视图。后台配置仅支持 STARTTLS 或 TLS 及端口 465、587、2525，连接仅允许公网 SMTP。保留已有授权码时，地址、端口、加密方式和用户名必须相同；清空用户名表示不认证。缺少验证码密钥返回 503，表单无效返回 422。保存内容加密落库，审计不记录凭据。
+- `POST /admin/settings/smtp/test` 请求 `{recipient}`，通过当前生效配置投递一封测试邮件，SMTP 接收后返回 204。限流返回 429，配置缺失、连接或投递失败返回 503，响应不回显 SMTP 原始错误。写操作沿用管理员资格、CSRF 和 Origin 校验。
+- 邮件设置保存即生效。验证码开关沿用部署规则，生产注册始终要求邮箱验证。后台和公开响应均不返回授权码或验证码密钥。
+
 ## 11. 后续阶段追加点
 
 以下接口在对应阶段追加到本契约并保持同样格式，P0 不定稿细节：

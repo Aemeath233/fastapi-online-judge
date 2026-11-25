@@ -159,14 +159,8 @@ class Settings(BaseSettings):
         return self.is_prod or self.email_accounts_enabled
 
     @property
-    def email_available(self) -> bool:
-        return (
-            self.email_verification_required
-            and bool(self.smtp_host and self.smtp_from)
-            and len(self.email_code_secret.get_secret_value()) >= 32
-            and bool(self.smtp_username) == bool(self.smtp_password.get_secret_value())
-            and (self.smtp_security != "plain" or not (self.is_prod or self.smtp_username))
-        )
+    def email_key_ready(self) -> bool:
+        return len(self.email_code_secret.get_secret_value()) >= 32
 
 
 @lru_cache

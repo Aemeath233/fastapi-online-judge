@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import smtplib
+import socket
 import ssl
 import time
 from datetime import timedelta
@@ -25,6 +27,7 @@ from app.services.email_accounts import (
     recovery_matches,
     recovery_user,
 )
+from app.services.smtp_settings import SmtpConfig, effective_config
 
 logger = get_logger("app.email")
 _MAX_SEND_ATTEMPTS = 3
@@ -36,36 +39,92 @@ _SUBJECTS = {
 }
 
 
-def send_code(email: str, purpose: str, code: str) -> None:
-    settings = get_settings()
+def _is_public(value: str) -> bool:
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_global and not address.is_multicast and not address.is_reserved
+
+
+def _open_public_socket(host: str, port: int, timeout: float) -> socket.socket:
+    # Dial the byte-for-byte DNS answers we checked. The original hostname is
+    # still used by TLS for SNI and certificate validation.
+    addresses = socket.getaddrinfo(host + ".", port, type=socket.SOCK_STREAM)
+    if not addresses or any(not _is_public(str(addr[0])) for *_, addr in addresses):
+        raise ValueError("SMTP host must resolve to public addresses")
+    deadline = time.monotonic() + timeout
+    for index, (family, kind, proto, _, address) in enumerate(addresses):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        conn = socket.socket(family, kind, proto)
+        try:
+            conn.settimeout(remaining / (len(addresses) - index))
+            conn.connect(address)
+            conn.settimeout(timeout)
+        except OSError:
+            conn.close()
+        else:
+            return conn
+    raise OSError("Could not connect to the SMTP server")
+
+
+class _PublicSmtp(smtplib.SMTP):
+    def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
+        return _open_public_socket(host, port, timeout)
+
+
+class _PublicSmtpSsl(smtplib.SMTP_SSL):
+    def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
+        raw = _open_public_socket(host, port, timeout)
+        try:
+            return self.context.wrap_socket(raw, server_hostname=host)
+        except BaseException:
+            raw.close()
+            raise
+
+
+def send_mail(config: SmtpConfig, recipient: str, subject: str, body: str) -> None:
     message = EmailMessage()
-    message["From"] = settings.smtp_from
-    message["To"] = email
-    message["Subject"] = _SUBJECTS[purpose]
-    message.set_content(
-        f"你的验证码是 {code}。\n请回到发起请求的页面输入，10 分钟内有效。\n"
-        "如果不是你发起的请求，请忽略本邮件。"
-    )
+    message["From"] = config.sender
+    message["To"] = recipient
+    message["Subject"] = subject
+    message.set_content(body)
     tls = ssl.create_default_context()
     connection: smtplib.SMTP
-    if settings.smtp_security == "tls":
-        connection = smtplib.SMTP_SSL(
-            settings.smtp_host, settings.smtp_port, context=tls, timeout=6
-        )
+    if config.security == "tls":
+        ssl_client = _PublicSmtpSsl if config.managed else smtplib.SMTP_SSL
+        connection = ssl_client(config.host, config.port, context=tls, timeout=6)
     else:
-        connection = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=6)
-    with connection as smtp:
-        if settings.smtp_security == "starttls":
-            smtp.starttls(context=tls)
-        if settings.smtp_username:
-            smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
-        smtp.send_message(message)
+        client = _PublicSmtp if config.managed else smtplib.SMTP
+        connection = client(config.host, config.port, timeout=6)
+    try:
+        if config.security == "starttls":
+            connection.starttls(context=tls)
+        if config.username:
+            connection.login(config.username, config.password.get_secret_value())
+        connection.send_message(message)
+    finally:
+        connection.close()
+
+
+def send_code(config: SmtpConfig, email: str, purpose: str, code: str) -> None:
+    send_mail(
+        config,
+        email,
+        _SUBJECTS[purpose],
+        f"你的验证码是 {code}。\n请回到发起请求的页面输入，10 分钟内有效。\n"
+        "如果不是你发起的请求，请忽略本邮件。",
+    )
 
 
 async def deliver_one() -> bool:
     # The next eligible timestamp doubles as a short lease. No transaction or
     # database lock is held while waiting for the SMTP server.
     async with session_scope() as db:
+        config = await effective_config(db)
+        if config is None or not config.configured or not get_settings().email_key_ready:
+            return False
         row = await db.scalar(
             select(EmailChallenge)
             .where(
@@ -93,7 +152,7 @@ async def deliver_one() -> bool:
         challenge_id, email, purpose = row.id, row.email, row.purpose
 
     try:
-        await asyncio.to_thread(send_code, email, purpose, code)
+        await asyncio.to_thread(send_code, config, email, purpose, code)
     except (OSError, smtplib.SMTPException, ValueError) as exc:
         # SMTP errors can contain both the address and message body.
         logger.warning(

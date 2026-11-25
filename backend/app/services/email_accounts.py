@@ -16,15 +16,15 @@ from app.core.ratelimit import enforce_rate_limit
 from app.core.security import token_digest, verify_password
 from app.models.user import EmailChallenge, User, UserSession
 from app.schemas.auth import EmailPurpose, EmailVerification
-from app.services import auth_service
+from app.services import auth_service, smtp_settings
 
 CODE_TTL = timedelta(minutes=10)
 RESEND_SECONDS = 60
 MAX_FAILURES = 5
 
 
-def require_mail() -> None:
-    if not get_settings().email_available:
+async def require_mail(db: AsyncSession) -> None:
+    if not await smtp_settings.mail_available(db):
         raise AppError("SERVICE_UNAVAILABLE", "邮件服务暂不可用，请稍后再试", 503)
 
 
@@ -78,7 +78,7 @@ def _rate_error(seconds: int) -> AppError:
 async def request_code(
     db: AsyncSession, *, email: str, purpose: EmailPurpose, session_id: int, ip: str
 ) -> EmailChallenge:
-    require_mail()
+    await require_mail(db)
     await enforce_rate_limit(f"email-send-ip:{ip}", 15, 3600, fail_closed=True)
     await enforce_rate_limit("email-send-site", 300, 3600, fail_closed=True)
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("mail:" + email, 1))))
@@ -142,7 +142,7 @@ def invalid_code() -> AppError:
 async def verify_code(
     db: AsyncSession, proof: EmailVerification, *, session_id: int, purpose: EmailPurpose, ip: str
 ) -> EmailChallenge:
-    require_mail()
+    await require_mail(db)
     await enforce_rate_limit(f"email-verify-ip:{ip}", 30, 60, fail_closed=True)
     row = await db.get(
         EmailChallenge, str(proof.challenge_id), with_for_update=True, populate_existing=True

@@ -25,7 +25,7 @@ from app.schemas.auth import (
     VerifiedEmailResponse,
 )
 from app.schemas.user import User as UserSchema
-from app.services import auth_service, email_accounts
+from app.services import auth_service, email_accounts, smtp_settings
 
 
 def _envelope(user) -> UserEnvelope:
@@ -111,8 +111,8 @@ async def register(
     if settings.email_verification_required or any(
         value is not None for value in (body.email, body.challenge_id, body.code)
     ):
-        email_accounts.require_mail()
         if body.email is None or body.challenge_id is None or body.code is None:
+            await email_accounts.require_mail(db)
             raise AppError("VALIDATION_ERROR", "请先验证邮箱", 422)
         response.headers["Cache-Control"] = "private, no-store"
         proof = await email_accounts.verify_code(
@@ -203,11 +203,11 @@ async def reset_password_complete(
 
 
 @router.get("/email/status", response_model=EmailStatusResponse)
-async def email_status(response: Response) -> EmailStatusResponse:
+async def email_status(response: Response, db: DbSession) -> EmailStatusResponse:
     response.headers["Cache-Control"] = "private, no-store"
     return EmailStatusResponse(
         verification_required=settings.email_verification_required,
-        available=settings.email_available,
+        available=await smtp_settings.mail_available(db),
     )
 
 

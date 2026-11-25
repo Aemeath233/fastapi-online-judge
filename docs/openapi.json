@@ -3583,6 +3583,100 @@
         }
       }
     },
+    "/api/v1/admin/settings/smtp": {
+      "get": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "Get Smtp",
+        "operationId": "get_smtp_api_v1_admin_settings_smtp_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmtpSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "Put Smtp",
+        "operationId": "put_smtp_api_v1_admin_settings_smtp_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmtpSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmtpSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/settings/smtp/test": {
+      "post": {
+        "tags": [
+          "admin-settings"
+        ],
+        "summary": "Test Smtp",
+        "operationId": "test_smtp_api_v1_admin_settings_smtp_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmtpTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health/live": {
       "get": {
         "tags": [
@@ -7400,6 +7494,153 @@
         ],
         "title": "SampleInput",
         "description": "写入侧样例：ordinal 由服务端按数组序 1..n 赋值。"
+      },
+      "SmtpSettingsRequest": {
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9.-]+$",
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "enum": [
+              465,
+              587,
+              2525
+            ],
+            "title": "Port"
+          },
+          "security": {
+            "type": "string",
+            "enum": [
+              "starttls",
+              "tls"
+            ],
+            "title": "Security"
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 254,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Username",
+            "default": ""
+          },
+          "sender": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "title": "Sender"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1,
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "host",
+          "port",
+          "security",
+          "sender"
+        ],
+        "title": "SmtpSettingsRequest"
+      },
+      "SmtpSettingsResponse": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "environment",
+              "database"
+            ],
+            "title": "Source"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "security": {
+            "type": "string",
+            "enum": [
+              "starttls",
+              "tls",
+              "plain"
+            ],
+            "title": "Security"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "sender": {
+            "type": "string",
+            "title": "Sender"
+          },
+          "password_set": {
+            "type": "boolean",
+            "title": "Password Set"
+          },
+          "key_ready": {
+            "type": "boolean",
+            "title": "Key Ready"
+          },
+          "verification_required": {
+            "type": "boolean",
+            "title": "Verification Required"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "host",
+          "port",
+          "security",
+          "username",
+          "sender",
+          "password_set",
+          "key_ready",
+          "verification_required",
+          "configured"
+        ],
+        "title": "SmtpSettingsResponse"
+      },
+      "SmtpTestRequest": {
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "title": "Recipient"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recipient"
+        ],
+        "title": "SmtpTestRequest"
       },
       "SolvedProblemItem": {
         "properties": {

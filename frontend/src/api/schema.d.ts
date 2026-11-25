@@ -1043,6 +1043,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/settings/smtp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Smtp */
+        get: operations["get_smtp_api_v1_admin_settings_smtp_get"];
+        /** Put Smtp */
+        put: operations["put_smtp_api_v1_admin_settings_smtp_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/settings/smtp/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Smtp */
+        post: operations["test_smtp_api_v1_admin_settings_smtp_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health/live": {
         parameters: {
             query?: never;
@@ -2389,6 +2424,70 @@ export interface components {
             output: string;
             /** Explanation */
             explanation?: string | null;
+        };
+        /** SmtpSettingsRequest */
+        SmtpSettingsRequest: {
+            /** Host */
+            host: string;
+            /**
+             * Port
+             * @enum {integer}
+             */
+            port: 465 | 587 | 2525;
+            /**
+             * Security
+             * @enum {string}
+             */
+            security: "starttls" | "tls";
+            /**
+             * Username
+             * @default
+             */
+            username: string;
+            /**
+             * Sender
+             * Format: email
+             */
+            sender: string;
+            /** Password */
+            password?: string | null;
+        };
+        /** SmtpSettingsResponse */
+        SmtpSettingsResponse: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "environment" | "database";
+            /** Host */
+            host: string;
+            /** Port */
+            port: number;
+            /**
+             * Security
+             * @enum {string}
+             */
+            security: "starttls" | "tls" | "plain";
+            /** Username */
+            username: string;
+            /** Sender */
+            sender: string;
+            /** Password Set */
+            password_set: boolean;
+            /** Key Ready */
+            key_ready: boolean;
+            /** Verification Required */
+            verification_required: boolean;
+            /** Configured */
+            configured: boolean;
+        };
+        /** SmtpTestRequest */
+        SmtpTestRequest: {
+            /**
+             * Recipient
+             * Format: email
+             */
+            recipient: string;
         };
         /** SolvedProblemItem */
         SolvedProblemItem: {
@@ -4899,6 +4998,90 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RebuildResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_smtp_api_v1_admin_settings_smtp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmtpSettingsResponse"];
+                };
+            };
+        };
+    };
+    put_smtp_api_v1_admin_settings_smtp_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmtpSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmtpSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_smtp_api_v1_admin_settings_smtp_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmtpTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
