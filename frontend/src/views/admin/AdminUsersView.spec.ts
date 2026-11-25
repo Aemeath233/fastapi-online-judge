@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, inject } from 'vue'
+import { defineComponent } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
@@ -33,36 +33,6 @@ vi.mock('element-plus', () => ({
   },
   ElMessageBox: { confirm: mocks.confirm },
 }))
-
-const ROW_KEY = Symbol('table-row')
-
-const TableRowProvider = defineComponent({
-  props: { row: { type: Object, required: true } },
-  provide() {
-    return { [ROW_KEY]: this.row }
-  },
-  template: '<div class="row"><span class="username">{{ row.username }}</span><slot /></div>',
-})
-
-const ElTableStub = defineComponent({
-  components: { TableRowProvider },
-  props: { data: { type: Array, default: () => [] } },
-  template: `
-    <div class="table">
-      <TableRowProvider v-for="row in data" :key="row.id" :row="row">
-        <slot />
-      </TableRowProvider>
-    </div>
-  `,
-})
-
-const ElTableColumnStub = defineComponent({
-  setup() {
-    const row = inject<Record<string, unknown> | null>(ROW_KEY, null)
-    return { row }
-  },
-  template: '<span><slot :row="row" /></span>',
-})
 
 const ElButtonStub = defineComponent({
   emits: ['click'],
@@ -129,8 +99,6 @@ async function mountView() {
     global: {
       plugins: [pinia, router],
       stubs: {
-        'el-table': ElTableStub,
-        'el-table-column': ElTableColumnStub,
         'el-button': ElButtonStub,
         'el-empty': ElEmptyStub,
         'el-input': ElInputStub,
@@ -177,6 +145,19 @@ describe('AdminUsersView 首屏', () => {
 
     expect(mocks.list).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('alice')
+    wrapper.unmount()
+  })
+
+  it('当前账号标记位于用户名旁，且当前账号行没有禁用按钮', async () => {
+    mocks.list.mockResolvedValue(page([{ ...row('root'), id: '1' }, row()]))
+    const { wrapper } = await mountView()
+    await flushPromises()
+
+    const [self, other] = wrapper.findAll('tbody tr')
+    expect(self!.get('th .self-tag').text()).toBe('当前账号')
+    expect(self!.get('.status-cell').text()).not.toContain('当前账号')
+    expect(self!.findAll('button').map((button) => button.text())).toEqual(['发放重置凭据'])
+    expect(other!.findAll('button').map((button) => button.text())).toContain('禁用')
     wrapper.unmount()
   })
 

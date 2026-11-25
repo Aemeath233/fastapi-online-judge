@@ -134,7 +134,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="settings" aria-labelledby="system-settings-title">
-    <h1 id="system-settings-title" class="page-title">系统设置</h1>
+    <header class="page-head">
+      <h1 id="system-settings-title" class="page-title">系统设置</h1>
+    </header>
     <p v-if="pending === 'load'" role="status">正在读取设置…</p>
     <p v-if="feedbackArea === 'load' && error" class="error" role="alert">{{ error }}</p>
     <button v-if="!settings && !pending" type="button" class="oj-button" @click="load">重试</button>
@@ -190,7 +192,7 @@ onBeforeUnmount(() => {
             </label>
           </fieldset>
           <div class="form-actions">
-            <button class="oj-button primary" type="submit"
+            <button class="oj-button oj-button--primary" type="submit"
               :disabled="pending !== null || !settings.key_ready || form.security === 'plain' || !smtpPorts.some((port) => port === form.port)">
               {{ pending === 'save' ? '正在保存…' : '保存邮件设置' }}
             </button>
@@ -229,15 +231,17 @@ onBeforeUnmount(() => {
 }
 
 .panel {
-  margin-top: 16px;
-  padding: clamp(16px, 4vw, 26px);
+  padding: clamp(16px, 3.6vw, 28px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
 }
 
-.panel-head,
-.form-actions {
+.panel + .panel {
+  margin-top: 20px;
+}
+
+.panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -268,8 +272,8 @@ h2 {
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 16px;
-  margin: 18px 0;
+  gap: 18px 24px;
+  margin: 22px 0;
   padding: 0;
   border: 0;
   min-inline-size: 0;
@@ -277,16 +281,19 @@ h2 {
 
 label {
   display: grid;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
   font-size: 13px;
   font-weight: 550;
 }
 
 input,
 select {
+  box-sizing: border-box;
   width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
@@ -302,22 +309,31 @@ select:focus-visible {
 }
 
 .test-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px 16px;
 }
 
-.test-form label {
-  flex: 1 1 240px;
+.test-form button {
+  min-height: 44px;
 }
 
 .oj-button:disabled {
   cursor: not-allowed;
-  opacity: .55;
+  border-color: var(--line);
+  background: var(--subtle);
+  color: var(--muted);
 }
 
 @media (max-width: 600px) {
-  .fields { grid-template-columns: 1fr; }
+  .fields,
+  .test-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .test-form button {
+    justify-self: start;
+  }
 }
 </style>

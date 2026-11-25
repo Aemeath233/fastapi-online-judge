@@ -65,11 +65,8 @@ function formatTime(value: string | null | undefined): string {
 
 <template>
   <section v-loading="loading" class="admin-users">
-    <header class="head">
-      <div>
-        <h2>账号管理</h2>
-        <p class="hint">按用户名搜索、禁用或启用账号，并发放一次性密码重置凭据。</p>
-      </div>
+    <header class="head page-head">
+      <h1 class="page-title">账号管理</h1>
     </header>
 
     <div class="toolbar">
@@ -78,7 +75,6 @@ function formatTime(value: string | null | undefined): string {
         maxlength="32"
         clearable
         placeholder="按用户名搜索"
-        class="search"
         @keyup.enter="search"
         @clear="clearSearch"
       />
@@ -91,60 +87,82 @@ function formatTime(value: string | null | undefined): string {
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <el-table v-if="items.length > 0" :data="items" class="table">
-      <el-table-column prop="username" label="用户名" min-width="120" />
-      <el-table-column prop="nickname" label="昵称" min-width="120" />
-      <el-table-column label="角色" width="100">
-        <template #default="{ row }">
-          {{ row.role === 'admin' ? '管理员' : '普通用户' }}
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="110">
-        <template #default="{ row }">
-          <el-tag :type="row.status === 'active' ? 'success' : 'danger'">
-            {{ row.status === 'active' ? '正常' : '已禁用' }}
-          </el-tag>
-          <el-tag v-if="isSelf(row)" type="info" class="self-tag">当前账号</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="注册时间" min-width="170">
-        <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" min-width="240">
-        <template #default="{ row }">
-          <el-button
-            v-if="row.status === 'active' && !isSelf(row)"
-            size="small"
-            type="danger"
-            plain
-            :disabled="isPending(row.id) && !isPending(row.id, 'status')"
-            :loading="isPending(row.id, 'status')"
-            @click="toggleStatus(row)"
-          >
-            禁用
-          </el-button>
-          <el-button
-            v-else-if="row.status === 'disabled'"
-            size="small"
-            type="success"
-            plain
-            :disabled="isPending(row.id) && !isPending(row.id, 'status')"
-            :loading="isPending(row.id, 'status')"
-            @click="toggleStatus(row)"
-          >
-            启用
-          </el-button>
-          <el-button
-            size="small"
-            :disabled="isPending(row.id) && !isPending(row.id, 'reset')"
-            :loading="isPending(row.id, 'reset')"
-            @click="issueReset(row)"
-          >
-            发放重置凭据
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <div v-if="items.length > 0" class="accounts">
+      <table role="table" aria-label="账号列表">
+        <thead>
+          <tr>
+            <th scope="col" class="account-col">用户名</th>
+            <th scope="col">昵称</th>
+            <th scope="col" class="role-col">角色</th>
+            <th scope="col" class="status-col">状态</th>
+            <th scope="col" class="time-col">注册时间</th>
+            <th scope="col" class="action-col">操作</th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          <tr v-for="row in items" :key="row.id" role="row">
+            <th scope="row" class="account-cell">
+              <div class="account-identity">
+                <span class="account-name" :title="row.username">{{ row.username }}</span>
+                <span v-if="isSelf(row)" class="self-tag">当前账号</span>
+              </div>
+            </th>
+            <td class="nickname-cell">
+              <span class="mobile-label" aria-hidden="true">昵称</span>
+              <span class="nickname" :title="row.nickname">{{ row.nickname }}</span>
+            </td>
+            <td class="role-cell">
+              <span class="mobile-label" aria-hidden="true">角色</span>
+              {{ row.role === 'admin' ? '管理员' : '普通用户' }}
+            </td>
+            <td class="status-cell">
+              <span class="mobile-label" aria-hidden="true">状态</span>
+              <el-tag size="small" effect="plain" :type="row.status === 'active' ? 'success' : 'danger'">
+                {{ row.status === 'active' ? '正常' : '已禁用' }}
+              </el-tag>
+            </td>
+            <td class="time-cell">
+              <span class="mobile-label" aria-hidden="true">注册时间</span>
+              <time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time>
+            </td>
+            <td class="actions-cell">
+              <div class="row-actions">
+                <el-button
+                  v-if="row.status === 'active' && !isSelf(row)"
+                  size="small"
+                  type="danger"
+                  plain
+                  :disabled="isPending(row.id) && !isPending(row.id, 'status')"
+                  :loading="isPending(row.id, 'status')"
+                  @click="toggleStatus(row)"
+                >
+                  禁用
+                </el-button>
+                <el-button
+                  v-else-if="row.status === 'disabled'"
+                  size="small"
+                  type="success"
+                  plain
+                  :disabled="isPending(row.id) && !isPending(row.id, 'status')"
+                  :loading="isPending(row.id, 'status')"
+                  @click="toggleStatus(row)"
+                >
+                  启用
+                </el-button>
+                <el-button
+                  size="small"
+                  :disabled="isPending(row.id) && !isPending(row.id, 'reset')"
+                  :loading="isPending(row.id, 'reset')"
+                  @click="issueReset(row)"
+                >
+                  发放重置凭据
+                </el-button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
 
     <el-empty v-if="!loading && !errorMessage && items.length === 0" description="没有匹配的账号" />
 
@@ -161,7 +179,7 @@ function formatTime(value: string | null | undefined): string {
     <el-dialog
       v-model="credentialVisible"
       title="一次性重置凭据"
-      width="560px"
+      width="min(560px, calc(100vw - 32px))"
       @close="onCredentialClosed"
     >
       <template v-if="credential">
@@ -203,42 +221,110 @@ function formatTime(value: string | null | undefined): string {
   gap: 16px;
 }
 
-.head h2 {
-  margin: 0 0 4px;
-  font-size: 22px;
-}
-
-.hint {
-  margin: 0;
-  color: #4e5969;
-  font-size: 14px;
+.head {
+  margin-bottom: 4px;
 }
 
 .toolbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 300px) auto auto;
   gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: start;
 }
 
-.search {
-  max-width: 320px;
+.toolbar :deep(.el-button + .el-button),
+.row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .error-state {
   display: flex;
   gap: 12px;
   align-items: center;
-  color: #cb2634;
+  color: var(--danger);
   font-size: 14px;
 }
 
-.table {
+.accounts {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.accounts table {
   width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.accounts thead {
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.accounts th,
+.accounts td {
+  padding: 12px clamp(10px, 1.3vw, 16px);
+  text-align: start;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.accounts tbody tr {
+  border-top: 1px solid var(--line);
+}
+
+.account-col { width: 24%; }
+.role-col { width: 11%; }
+.status-col { width: 9%; }
+.time-col { width: 174px; }
+.action-col { width: 176px; }
+
+.account-identity,
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account-name,
+.nickname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nickname {
+  display: block;
 }
 
 .self-tag {
-  margin-left: 6px;
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.time-cell time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.row-actions {
+  flex-wrap: wrap;
+}
+
+.mobile-label {
+  display: none;
 }
 
 .pager {
@@ -255,8 +341,75 @@ function formatTime(value: string | null | undefined): string {
 
 .reset-hint {
   margin: 0;
-  color: #4e5969;
+  color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
+}
+
+@media (max-width: 880px) {
+  .accounts {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .accounts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .accounts table,
+  .accounts tbody {
+    display: block;
+  }
+
+  .accounts tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+    gap: 10px 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .accounts tbody tr + tr {
+    margin-top: 10px;
+  }
+
+  .accounts th,
+  .accounts td {
+    padding: 0;
+  }
+
+  .account-cell,
+  .actions-cell {
+    grid-column: 1 / -1;
+  }
+
+  .account-name {
+    font-size: 14px;
+  }
+
+  .accounts .actions-cell {
+    margin-top: 2px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
+
+  .row-actions :deep(.el-button) {
+    min-height: 36px;
+  }
+
+  .mobile-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--muted);
+    font-size: 11px;
+  }
 }
 </style>

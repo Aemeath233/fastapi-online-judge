@@ -117,7 +117,7 @@ onMounted(search)
       </div>
     </el-alert>
 
-    <el-table v-else v-loading="loading" :data="items" empty-text="暂无提交" class="table">
+    <el-table v-else v-loading="loading" :data="items" empty-text="暂无提交" class="oj-table">
       <el-table-column label="#" width="100">
         <template #default="{ row }">
           <router-link :to="`/contests/${route.params.id}/submissions/${row.id}`">
@@ -236,15 +236,6 @@ onMounted(search)
   display: flex;
   gap: 8px;
   margin-top: 8px;
-}
-
-.table {
-  background: #fff;
-}
-
-.table :deep(a) {
-  color: #165dff;
-  text-decoration: none;
 }
 
 .pager {

@@ -134,11 +134,19 @@ a {
 }
 
 .oj-table.el-table a {
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: #abcbbd;
   text-underline-offset: 3px;
 }
 
-.oj-table.el-table a:hover {
-  text-decoration: underline;
+.oj-table.el-table a:hover,
+.oj-table.el-table a:focus-visible {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+
+.oj-table.el-table a:focus-visible {
+  outline-offset: 2px;
 }

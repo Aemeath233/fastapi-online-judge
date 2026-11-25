@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
         title="榜单为临时结果，待判提交或未确认系统错误可能改变名次。"
       />
 
-      <el-table :data="data.items" empty-text="暂无榜单数据" class="table">
+      <el-table :data="data.items" empty-text="暂无榜单数据" class="oj-table">
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="problem-grid">
@@ -214,15 +214,6 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   margin-top: 8px;
-}
-
-.table {
-  background: #fff;
-}
-
-.table :deep(a) {
-  color: #165dff;
-  text-decoration: none;
 }
 
 .username {

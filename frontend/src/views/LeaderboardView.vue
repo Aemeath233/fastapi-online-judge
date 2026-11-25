@@ -83,12 +83,14 @@ onMounted(() => void load())
       class="state"
     />
 
-    <el-table v-loading="loading" :data="items" class="table oj-table" empty-text="暂无排行数据">
-      <el-table-column prop="rank" label="排名" width="80" />
-      <el-table-column label="用户">
+    <el-table v-loading="loading" :data="items" class="oj-table" empty-text="暂无排行数据">
+      <el-table-column prop="rank" label="排名" width="64" />
+      <el-table-column label="用户" min-width="168">
         <template #default="{ row }">
-          <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
-          <span class="username">@{{ row.user.username }}</span>
+          <div class="competitor">
+            <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
+            <span class="username">@{{ row.user.username }}</span>
+          </div>
         </template>
       </el-table-column>
       <el-table-column prop="solved" label="通过题数" width="110" />
@@ -129,13 +131,9 @@ onMounted(() => void load())
   flex-wrap: wrap;
 }
 
-.head h2 {
-  margin: 0 0 6px;
-}
-
 .meta {
   margin: 0;
-  color: #4e5969;
+  color: var(--muted);
   font-size: 13px;
 }
 
@@ -149,19 +147,15 @@ onMounted(() => void load())
   margin: 12px 0;
 }
 
-.table {
-  margin-top: 16px;
-  background: #fff;
-}
-
-.table :deep(a) {
-  color: #165dff;
-  text-decoration: none;
+.competitor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
 }
 
 .username {
-  margin-left: 8px;
-  color: #86909c;
+  color: var(--muted);
   font-size: 12px;
 }
 

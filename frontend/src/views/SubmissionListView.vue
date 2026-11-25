@@ -121,7 +121,7 @@ onBeforeUnmount(() => { loadSeq += 1 })
 
 <template>
   <section class="submissions">
-    <header class="head page-head">
+    <header class="page-head">
       <h1 class="page-title">{{ mine ? (auth.isAdmin ? '我的测试提交' : '我的提交') : '提交记录' }}</h1>
       <div class="filters">
         <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" />
@@ -157,13 +157,13 @@ onBeforeUnmount(() => { loadSeq += 1 })
       <el-button size="small" @click="load">重试</el-button>
     </el-alert>
 
-    <el-table v-loading="loading" :data="items" empty-text="暂无提交" class="table oj-table">
-      <el-table-column label="#" width="90">
+    <el-table v-loading="loading" :data="items" empty-text="暂无提交" class="oj-table">
+      <el-table-column label="#" width="76">
         <template #default="{ row }">
           <router-link :to="`/submissions/${row.id}`">#{{ row.id }}</router-link>
         </template>
       </el-table-column>
-      <el-table-column label="题目">
+      <el-table-column label="题目" min-width="170">
         <template #default="{ row }">
           <router-link :to="`/problems/${row.problem.slug}`">{{ row.problem.title }}</router-link>
         </template>
@@ -222,22 +222,15 @@ onBeforeUnmount(() => { loadSeq += 1 })
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.head h2 {
-  margin: 0;
-}
-
 .filters {
   display: flex;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.filters :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .filter {
@@ -248,19 +241,21 @@ onBeforeUnmount(() => { loadSeq += 1 })
   margin: 12px 0;
 }
 
-.table {
-  margin-top: 16px;
-  background: #fff;
-}
-
-.table :deep(a) {
-  color: #165dff;
-  text-decoration: none;
-}
-
 .pager {
   margin-top: 16px;
   display: flex;
   justify-content: flex-end;
+}
+
+@media (max-width: 600px) {
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .filter {
+    width: 100%;
+  }
 }
 </style>
