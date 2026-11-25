@@ -6,10 +6,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta, timezone
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.schemas.user import PublicPracticeStats
+from app.schemas.user import (
+    PublicPracticeStats,
+    SubmissionActivityDay,
+    SubmissionActivityResponse,
+)
 
 _PUBLIC_STATS_SQL = text(
     """
@@ -59,6 +65,18 @@ _OWN_STATS_SQL = text(
     """
 )
 
+_ACTIVITY_TZ = timezone(timedelta(hours=8))
+_SUBMISSION_ACTIVITY_SQL = text(
+    """
+    SELECT (submitted_at AT TIME ZONE INTERVAL '+08:00')::date AS day,
+           count(*) AS submissions
+    FROM submissions
+    WHERE user_id = :user_id AND submitted_at >= :start AND submitted_at < :stop
+    GROUP BY day
+    ORDER BY day
+    """
+)
+
 
 def _stats_from_row(row) -> PublicPracticeStats:  # noqa: ANN001
     return PublicPracticeStats(
@@ -79,6 +97,24 @@ async def own_stats(db: AsyncSession, user_id: int) -> PublicPracticeStats:
     return _stats_from_row(row)
 
 
+async def submission_activity(db: AsyncSession, user_id: int) -> SubmissionActivityResponse:
+    today = datetime.now(_ACTIVITY_TZ).date()
+    start = today - timedelta(days=364)
+    rows = await db.execute(
+        _SUBMISSION_ACTIVITY_SQL,
+        {
+            "user_id": user_id,
+            "start": datetime.combine(start, time.min, _ACTIVITY_TZ),
+            "stop": datetime.combine(today + timedelta(days=1), time.min, _ACTIVITY_TZ),
+        },
+    )
+    return SubmissionActivityResponse(
+        start_date=start,
+        end_date=today,
+        days=[SubmissionActivityDay(date=row.day, submissions=row.submissions) for row in rows],
+    )
+
+
 def empty_stats() -> PublicPracticeStats:
     return PublicPracticeStats(
         practice_solved=0,
@@ -88,4 +124,4 @@ def empty_stats() -> PublicPracticeStats:
     )
 
 
-__all__ = ["public_practice_stats", "own_stats", "empty_stats"]
+__all__ = ["public_practice_stats", "own_stats", "submission_activity", "empty_stats"]

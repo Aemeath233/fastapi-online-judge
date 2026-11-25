@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from uuid import uuid4
 
 import httpx
@@ -23,7 +23,7 @@ from app.models import (
     Submission,
     User,
 )
-from app.services import rankings
+from app.services import rankings, stats
 from tests.conftest import login, register, write
 from tests.test_admin_accounts import make_admin
 from tests.test_admin_problems import ADMIN_PASSWORD, publish_flow
@@ -173,6 +173,59 @@ async def seed_practice_set(problems, users) -> None:
         await seed_submission(
             username=username, problem=p1, verdict="WA", submitted_at=base + timedelta(minutes=1)
         )
+
+
+async def test_my_submission_activity_counts_calendar_days(users, problems, client, monkeypatch):
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return datetime(2026, 11, 25, 8, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(stats, "datetime", FixedDateTime)
+    first_day = datetime(2025, 11, 25, 16, tzinfo=UTC)
+    last_day = datetime(2026, 11, 24, 16, tzinfo=UTC)
+    for timestamp in (
+        first_day - timedelta(microseconds=1),
+        first_day,
+        last_day - timedelta(microseconds=1),
+        last_day,
+        last_day + timedelta(days=1),
+    ):
+        await seed_submission(
+            username="alice",
+            problem=problems[0],
+            verdict="WA",
+            submitted_at=timestamp,
+            superseded_by="AC",
+        )
+    await seed_submission(
+        username="alice",
+        problem=problems[0],
+        verdict="SE",
+        submitted_at=last_day,
+        context="contest",
+    )
+    await seed_submission(username="bob", problem=problems[0], verdict="AC", submitted_at=last_day)
+
+    path = "/api/v1/users/me/activity"
+    response = await users["alice"].get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.json() == {
+        "start_date": "2025-11-26",
+        "end_date": "2026-11-25",
+        "days": [
+            {"date": "2025-11-26", "submissions": 1},
+            {"date": "2026-11-24", "submissions": 1},
+            {"date": "2026-11-25", "submissions": 2},
+        ],
+    }
+    response = await users["bob"].get(path)
+    assert response.status_code == 200
+    assert response.json()["days"] == [{"date": "2026-11-25", "submissions": 1}]
+    assert (await users["carol"].get(path)).json()["days"] == []
+    assert (await client.get(path)).status_code == 401
+    assert (await client.get("/api/v1/users/alice/activity")).status_code == 404
 
 
 async def ranking(client: httpx.AsyncClient, **params) -> dict:

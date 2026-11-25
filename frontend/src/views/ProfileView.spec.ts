@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getMyProfile: vi.fn(),
   getPublicProfile: vi.fn(),
   getSolvedProblems: vi.fn(),
+  getMySubmissionActivity: vi.fn(),
 }))
 
 vi.mock('@/api/auth', () => ({
@@ -23,6 +24,7 @@ vi.mock('@/api/auth', () => ({
 vi.mock('@/api/users', () => ({
   getPublicProfile: mocks.getPublicProfile,
   getSolvedProblems: mocks.getSolvedProblems,
+  getMySubmissionActivity: mocks.getMySubmissionActivity,
 }))
 
 vi.mock('vue-router', async () => {
@@ -110,6 +112,7 @@ function mountView(user: typeof adminUser) {
   const store = useAuthStore()
   store.user = user
   wrapper = mount(ProfileView, {
+    attachTo: document.body,
     global: {
       plugins: [pinia],
       stubs: {
@@ -134,6 +137,11 @@ beforeEach(async () => {
   mocks.getMyProfile.mockResolvedValue({ user: adminUser, own_stats: ownStats })
   mocks.getPublicProfile.mockResolvedValue({ user: aliceUser, stats: publicStats })
   mocks.getSolvedProblems.mockResolvedValue({ items: [] })
+  mocks.getMySubmissionActivity.mockResolvedValue({
+    start_date: '2025-11-26',
+    end_date: '2026-11-25',
+    days: [{ date: '2026-11-25', submissions: 3 }],
+  })
 })
 
 afterEach(() => {
@@ -181,6 +189,29 @@ describe('ProfileView 公开资格', () => {
     expect(view.text()).toContain('公开练习统计')
     expect(view.text()).toContain('我的全部提交')
     expect(view.text()).toContain('已通过题目（1）')
+    expect(view.text()).not.toContain('提交日历')
+    expect(mocks.getMySubmissionActivity).not.toHaveBeenCalled()
+  })
+
+  it('个人中心展示 365 个日期，键盘可切换日期，公开入口移除日历', async () => {
+    mocks.getMyProfile.mockResolvedValue({ user: aliceUser, own_stats: ownStats })
+    const view = mountView(aliceUser)
+    await flushPromises()
+
+    expect(view.text()).toContain('提交日历')
+    expect(mocks.getMySubmissionActivity).toHaveBeenCalledOnce()
+    const days = view.findAll('button.dot')
+    expect(days).toHaveLength(365)
+    expect(days[364]!.attributes('aria-label')).toContain('3 次提交')
+    expect(days[364]!.attributes('data-level')).toBe('2')
+    expect(days[364]!.attributes('tabindex')).toBe('0')
+    await days[364]!.trigger('keydown', { key: 'ArrowUp' })
+    expect(days[363]!.attributes('tabindex')).toBe('0')
+    expect(view.get('.activity-foot').text()).toContain('2026年11月24日 · 0 次提交')
+
+    routeRef.params = { username: 'alice' }
+    await flushPromises()
+    expect(view.text()).not.toContain('提交日历')
   })
 
   it('普通用户查看他人页面只走公开接口', async () => {

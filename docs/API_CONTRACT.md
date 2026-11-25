@@ -925,6 +925,20 @@ worst_case_seconds =
 
 `SolvedProblemItem`：`id` string(bigint)、`slug` string、`title` string、`first_ac_at` UTC 毫秒时间。口径 = practice 上下文 + 当前 public/published 题目 + `effective_run.verdict=AC`，每题取最早有效 AC 的 `submitted_at`。
 
+### 11.2 本人提交日历
+
+`GET /users/me/activity` 需要登录，仅返回当前账号的每日提交数，成功响应带 `Cache-Control: private, no-store`。普通账号与管理员可查看本人数据。公开主页不提供此数据。按 UTC+08:00 的自然日统计含今天在内的最近 365 天。
+
+**200 `SubmissionActivityResponse`**
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `start_date` | string(date) | 起始日，含该日，格式 `YYYY-MM-DD` |
+| `end_date` | string(date) | 截止日，含该日，格式 `YYYY-MM-DD` |
+| `days` | `SubmissionActivityDay[]` | 按日期升序，仅包含有提交的日期；无记录时返回空数组 |
+
+`SubmissionActivityDay` 含 `date` string(date) 与 `submissions` 正整数。以 `submitted_at` 为准，受理的练习和比赛提交均计入，每条提交计一次，重判不增加提交数。
+
 ---
 
 ## 12. 核心对象关系与状态机 [定稿]

@@ -10,6 +10,7 @@ import {
   type SolvedProblemItem,
 } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
+import SubmissionActivity from '@/components/SubmissionActivity.vue'
 
 const route = useRoute()
 const store = useAuthStore()
@@ -128,6 +129,8 @@ watch(
         class="state"
       />
 
+      <SubmissionActivity />
+
       <h3>本人统计</h3>
       <el-alert
         type="info"
@@ -172,6 +175,8 @@ watch(
           </router-link>
         </div>
       </header>
+
+      <SubmissionActivity v-if="!hasUsernameParam" />
 
       <h3>公开练习统计</h3>
       <div class="stats-grid">

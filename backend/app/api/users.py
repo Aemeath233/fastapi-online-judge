@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from sqlalchemy import select, text
 
 from app.api.deps import CurrentUser, DbSession
@@ -13,6 +13,7 @@ from app.schemas.user import (
     PublicProfile,
     SolvedProblemItem,
     SolvedProblemsResponse,
+    SubmissionActivityResponse,
     UpdateMeRequest,
 )
 from app.schemas.user import User as UserSchema
@@ -28,6 +29,24 @@ def _to_me(user: User, own: stats_service.PublicPracticeStats) -> MeResponse:
 @router.get("/me", response_model=MeResponse)
 async def get_me(db: DbSession, user: CurrentUser) -> MeResponse:
     return _to_me(user, await stats_service.own_stats(db, user.id))
+
+
+@router.get(
+    "/me/activity",
+    response_model=SubmissionActivityResponse,
+    responses={
+        200: {
+            "headers": {
+                "Cache-Control": {"schema": {"type": "string", "example": "private, no-store"}}
+            }
+        }
+    },
+)
+async def get_my_activity(
+    db: DbSession, user: CurrentUser, response: Response
+) -> SubmissionActivityResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    return await stats_service.submission_activity(db, user.id)
 
 
 @router.patch("/me", response_model=MeResponse)

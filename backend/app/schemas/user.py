@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,3 +54,14 @@ class SolvedProblemItem(BaseModel):
 class SolvedProblemsResponse(BaseModel):
     items: list[SolvedProblemItem]
     total: int
+
+
+class SubmissionActivityDay(BaseModel):
+    date: date
+    submissions: int
+
+
+class SubmissionActivityResponse(BaseModel):
+    start_date: date
+    end_date: date
+    days: list[SubmissionActivityDay]

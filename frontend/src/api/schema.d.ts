@@ -234,6 +234,23 @@ export interface paths {
         patch: operations["update_me_api_v1_users_me_patch"];
         trace?: never;
     };
+    "/api/v1/users/me/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Activity */
+        get: operations["get_my_activity_api_v1_users_me_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{username}": {
         parameters: {
             query?: never;
@@ -2420,6 +2437,31 @@ export interface components {
             /** Location */
             location: string;
         };
+        /** SubmissionActivityDay */
+        SubmissionActivityDay: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Submissions */
+            submissions: number;
+        };
+        /** SubmissionActivityResponse */
+        SubmissionActivityResponse: {
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Days */
+            days: components["schemas"]["SubmissionActivityDay"][];
+        };
         /** SubmissionCreate */
         SubmissionCreate: {
             /** Problem Id */
@@ -3067,6 +3109,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_activity_api_v1_users_me_activity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionActivityResponse"];
                 };
             };
         };

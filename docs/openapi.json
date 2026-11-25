@@ -430,6 +430,35 @@
         }
       }
     },
+    "/api/v1/users/me/activity": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Get My Activity",
+        "operationId": "get_my_activity_api_v1_users_me_activity_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "example": "private, no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionActivityResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{username}": {
       "get": {
         "tags": [
@@ -7506,6 +7535,53 @@
           "location"
         ],
         "title": "SubmissionAccepted"
+      },
+      "SubmissionActivityDay": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "submissions": {
+            "type": "integer",
+            "title": "Submissions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "submissions"
+        ],
+        "title": "SubmissionActivityDay"
+      },
+      "SubmissionActivityResponse": {
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Start Date"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "title": "End Date"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/SubmissionActivityDay"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_date",
+          "end_date",
+          "days"
+        ],
+        "title": "SubmissionActivityResponse"
       },
       "SubmissionCreate": {
         "properties": {
