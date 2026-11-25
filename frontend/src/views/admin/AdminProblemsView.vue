@@ -14,6 +14,7 @@ import {
   type ProblemStatus,
   type Visibility,
 } from '@/api/problems'
+import ProblemImportDialog from '@/components/ProblemImportDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -33,6 +34,7 @@ const filters = reactive<{
 }>({ q: '', status: null, visibility: null, page: 1, pageSize: 20 })
 
 const dialogVisible = ref(false)
+const importVisible = ref(false)
 const submitting = ref(false)
 const formError = ref('')
 const form = reactive<{
@@ -139,8 +141,12 @@ onMounted(load)
   <section class="admin-problems">
     <header class="head">
       <h2>题目管理</h2>
-      <el-button type="primary" @click="openCreate">新建题目</el-button>
+      <div class="head-actions">
+        <el-button @click="importVisible = true">导入整题 ZIP</el-button>
+        <el-button type="primary" @click="openCreate">新建题目</el-button>
+      </div>
     </header>
+    <ProblemImportDialog v-model="importVisible" />
 
     <div class="filters">
       <el-input
@@ -279,9 +285,16 @@ onMounted(load)
 
 .head {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+}
+
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
 }
 
 .filters {

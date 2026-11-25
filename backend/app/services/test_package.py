@@ -20,11 +20,15 @@ from typing import Any, NoReturn
 from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
 from app.core.config import get_settings
+from app.schemas.problem import ProblemPackageConfig
 from app.services.manifest_schema import MANIFEST_SCHEMA
 
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_IMPORT_CASE_PATH = re.compile(r"tests/([0-9]{3})\.(in|out)")
+_IMPORT_TEXT_LIMIT = 256 * 1024
 _CHUNK = 65536
 #: 未引用文件告警上限（避免报告体失控）
 _MAX_WARNINGS = 100
@@ -196,10 +200,124 @@ def _file_meta(path: Path) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
+def _read_import_package(
+    zf: zipfile.ZipFile,
+    entries: dict[str, zipfile.ZipInfo],
+    extract_dir: Path,
+    limits: PackageLimits,
+    counters: dict[str, int],
+) -> tuple[ProblemPackageConfig, str, bytes]:
+    required = ("problem.json", "statement.md")
+    cases: set[str] = set()
+    for name, entry in entries.items():
+        if entry.orig_filename != name:
+            _raise(_invalid("PATH_INVALID", "ZIP 条目名包含 NUL 或不规范分隔符", name))
+        if name == "tests/" and entry.is_dir():
+            if stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFDIR):
+                _raise(_invalid("FILE_TYPE_INVALID", "tests/ 必须是普通目录", name))
+            continue
+        if entry.flag_bits & 1 or entry.compress_type not in (
+            zipfile.ZIP_STORED,
+            zipfile.ZIP_DEFLATED,
+        ):
+            _raise(_invalid("FILE_TYPE_INVALID", "仅支持普通未加密的 ZIP 条目", name))
+        if name in required:
+            continue
+        match = _IMPORT_CASE_PATH.fullmatch(name)
+        if match is None or match[1] == "000":
+            _raise(_invalid("PATH_INVALID", "整题包条目不符合目录规范", name))
+        cases.add(match[1])
+
+    documents: dict[str, str] = {}
+    for name in required:
+        info = entries.get(name)
+        if info is None:
+            _raise(_invalid("SCHEMA_VIOLATION", "ZIP 根目录缺少必需文件", name))
+        if info.file_size > _IMPORT_TEXT_LIMIT:
+            _raise(_too_large(f"{name} 超过 256 KiB 上限"))
+        _check_regular_entry(info, name)
+        target = extract_dir / name
+        _extract_file(zf, info, target, limits, counters)
+        try:
+            documents[name] = target.read_bytes().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            _raise(_invalid("SCHEMA_VIOLATION", "文件必须使用 UTF-8", name))
+        finally:
+            target.unlink(missing_ok=True)
+
+    statement = documents["statement.md"]
+    if not statement.strip() or "\x00" in statement:
+        _raise(_invalid("SCHEMA_VIOLATION", "题面为空白或包含 NUL 字符", "statement.md"))
+    try:
+        values = json.loads(documents["problem.json"], object_pairs_hook=_unique_json_object)
+    except (ValueError, RecursionError):
+        _raise(_invalid("SCHEMA_VIOLATION", "JSON 语法无效或含重复字段", "problem.json"))
+    if not isinstance(values, dict) or type(values.get("format_version")) is not int:
+        _raise(
+            _invalid("SCHEMA_VIOLATION", "format_version 必须是整数", "problem.json.format_version")
+        )
+    if values["format_version"] != 1:
+        _raise(_invalid("FORMAT_UNSUPPORTED", "整题包仅支持版本 1", "problem.json.format_version"))
+    try:
+        config = ProblemPackageConfig.model_validate(values, strict=True, extra="forbid")
+    except ValidationError as exc:
+        raise PackageError(
+            "TEST_SUITE_INVALID",
+            "题目配置校验失败",
+            422,
+            [
+                {
+                    "code": "SCHEMA_VIOLATION",
+                    "path": ".".join(("problem.json", *map(str, issue["loc"]))),
+                    "message": issue["msg"],
+                }
+                for issue in exc.errors(include_input=False, include_url=False)
+            ],
+        ) from None
+    manifest = {
+        "format_version": 1,
+        "cases": [
+            {"id": key, "input": f"tests/{key}.in", "answer": f"tests/{key}.out"}
+            for key in sorted(cases)
+        ],
+    }
+    return config, statement, json.dumps(manifest, separators=(",", ":")).encode()
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        if not _valid_json_text(key) or not _valid_json_text(value):
+            raise ValueError("invalid text")
+        result[key] = value
+    return result
+
+
+def _valid_json_text(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" not in value and not any(0xD800 <= ord(c) <= 0xDFFF for c in value)
+    if isinstance(value, list):
+        return all(_valid_json_text(item) for item in value)
+    # Object contents are checked by the JSON object's own hook.
+    return True
+
+
+def _check_regular_entry(entry: zipfile.ZipInfo, locator: str) -> None:
+    mode = stat.S_IFMT(entry.external_attr >> 16)
+    if stat.S_ISLNK(mode):
+        _raise(_invalid("SYMLINK_NOT_ALLOWED", "不允许符号链接条目", locator))
+    if entry.is_dir() or (mode and not stat.S_ISREG(mode)):
+        _raise(_invalid("FILE_TYPE_INVALID", "必须是普通文件", locator))
+
+
 def validate_package(
     zip_path: Path,
     extract_dir: Path,
     limits: PackageLimits | None = None,
+    *,
+    import_problem: bool = False,
 ) -> dict[str, Any]:
     """校验并解压到 extract_dir，返回 outcome 字典。
 
@@ -235,16 +353,21 @@ def validate_package(
 
         by_name: dict[str, zipfile.ZipInfo] = {i.filename: i for i in infos}
 
-        # manifest 必须在根
-        manifest_info = by_name.get("manifest.json")
-        if manifest_info is None or manifest_info.is_dir():
-            _raise(_invalid("MANIFEST_NOT_FOUND", "manifest.json 必须位于 ZIP 根"))
-
         extract_dir.mkdir(parents=True, exist_ok=True)
         counters = {"total_bytes": 0}
-
-        _extract_file(zf, manifest_info, extract_dir / "manifest.json", limits, counters)
-        manifest_bytes = (extract_dir / "manifest.json").read_bytes()
+        metadata: dict[str, Any] = {}
+        if import_problem:
+            config, statement, manifest_bytes = _read_import_package(
+                zf, by_name, extract_dir, limits, counters
+            )
+            metadata = {"problem_config": config, "statement_md": statement}
+            (extract_dir / "manifest.json").write_bytes(manifest_bytes)
+        else:
+            manifest_info = by_name.get("manifest.json")
+            if manifest_info is None or manifest_info.is_dir():
+                _raise(_invalid("MANIFEST_NOT_FOUND", "manifest.json 必须位于 ZIP 根"))
+            _extract_file(zf, manifest_info, extract_dir / "manifest.json", limits, counters)
+            manifest_bytes = (extract_dir / "manifest.json").read_bytes()
         try:
             manifest = json.loads(manifest_bytes)
         except UnicodeDecodeError:
@@ -354,19 +477,7 @@ def validate_package(
                 _raise(_invalid(code, f"ZIP 中不存在引用文件：{normalized}", locator))
             # external_attr 高 16 位是 Unix mode；部分打包工具只写权限位（无 S_IFMT），
             # 这类（含 DOS 普通文件 mode=0）按普通文件处理。
-            mode = entry.external_attr >> 16
-            file_type = stat.S_IFMT(mode)
-            if file_type:
-                if stat.S_ISLNK(mode):
-                    _raise(
-                        _invalid(
-                            "SYMLINK_NOT_ALLOWED",
-                            f"不允许符号链接条目：{normalized}",
-                            locator,
-                        )
-                    )
-                if not stat.S_ISREG(mode):
-                    _raise(_invalid("FILE_TYPE_INVALID", f"非普通文件条目：{normalized}", locator))
+            _check_regular_entry(entry, locator)
 
         # 流式解压被引用文件（真实字节计数、压缩率上限）
         case_rows: list[dict[str, Any]] = []
@@ -409,6 +520,8 @@ def validate_package(
         # 未引用文件告警（§13.1）
         warnings: list[dict[str, str]] = []
         referenced = set(ref_norm)
+        if import_problem:
+            referenced.update(("problem.json", "statement.md"))
         overflow = 0
         for info in infos:
             if info.is_dir() or info.filename == "manifest.json" or info.filename in referenced:
@@ -433,13 +546,14 @@ def validate_package(
             "ok": True,
             "case_count": len(cases),
             "file_count": len(file_digests),
-            "total_bytes": counters["total_bytes"],
+            "total_bytes": len(manifest_bytes) + sum(size for size, _ in file_meta.values()),
             "content_hash": content_hash,
             "manifest": {"format_version": manifest["format_version"]},
             "errors": [],
             "warnings": warnings,
         }
         return {
+            **metadata,
             "report": report,
             "content_hash": content_hash,
             "manifest": manifest,

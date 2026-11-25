@@ -663,6 +663,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/problems/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Import Problem */
+        post: operations["admin_import_problem_api_v1_admin_problems_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/problems/{problem_id}": {
         parameters: {
             query?: never;
@@ -1372,6 +1389,11 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at: string | null;
+        };
+        /** Body_admin_import_problem_api_v1_admin_problems_import_post */
+        Body_admin_import_problem_api_v1_admin_problems_import_post: {
+            /** File */
+            file: string;
         };
         /** Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post */
         Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post: {
@@ -2138,6 +2160,11 @@ export interface components {
              */
             status: "draft" | "published" | "archived";
             context: components["schemas"]["ContextInfo"];
+        };
+        /** ProblemImportResponse */
+        ProblemImportResponse: {
+            problem: components["schemas"]["AdminProblemDetail"];
+            report: components["schemas"]["ValidationReport"];
         };
         /** ProblemListItem */
         ProblemListItem: {
@@ -3954,6 +3981,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_import_problem_api_v1_admin_problems_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_admin_import_problem_api_v1_admin_problems_import_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemImportResponse"];
                 };
             };
             /** @description Validation Error */

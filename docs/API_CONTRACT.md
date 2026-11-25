@@ -728,6 +728,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | --- | --- | --- | --- |
 | GET | `/admin/problems` | `page, page_size, q?, status?, visibility?`，含私有/草稿 | 200 分页 |
 | POST | `/admin/problems` | `{title, slug, difficulty, visibility, tags?}` | 201 `AdminProblemDetail`（创建首个草稿版本） |
+| POST | `/admin/problems/import` | `multipart/form-data` 的 `file`（整题 ZIP） | 201 `ProblemImportResponse`（`{problem: AdminProblemDetail, report: ValidationReport}`，新建私有 v1 草稿并绑定测试集） |
 | GET | `/admin/problems/{id}` | 含所有版本摘要、当前发布版本 | 200 |
 | PATCH | `/admin/problems/{id}` | 题目级字段 | 200 |
 | POST | `/admin/problems/{id}/versions` | `{change_note?}`；已有草稿 → 409 `NO_DRAFT_VERSION` 的反面：409 `DRAFT_ALREADY_EXISTS`；克隆当前发布版本，无发布版本则空模板 | 201 `AdminVersionDetail` |
@@ -794,6 +795,10 @@ worst_case_seconds =
 - `GET /admin/test-suites/{id}` → 200 同结构报告。
 - 版本通过 `PATCH /admin/versions/{id}` 的 `test_suite_id` 字段引用数据包；上传成功但未引用且超宽限期 → 孤立内容回收（P2）。
 - Worker 只读访问私有测试数据卷，读取接口按 `storage_key` 受控提供。
+
+### 10.2.1 整题 ZIP 导入
+
+整题包的文件结构及 `problem.json` 规范见 [整题导入规范](PROBLEM_PACKAGE.md)。仅管理员可使用，写操作核验 CSRF。服务端先校验 ZIP、元数据、题面和测试点，再在存储写锁中落位测试内容，同一数据库事务创建题目、版本、测试集与审计。编号已存在返回 409 `CONFLICT`（`details.fields` 指向 `problem.json.slug`），原有题目和版本保持原状。文件或配置无效返回 422 `TEST_SUITE_INVALID` 及 `details.errors[{code,message,path?}]`，超限返回 413 `UPLOAD_TOO_LARGE`。导入始终创建私有草稿，发布和可见性由管理员在题目详情页操作。
 
 ### 10.3 单次重判
 

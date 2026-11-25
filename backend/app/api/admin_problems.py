@@ -6,11 +6,17 @@
 from __future__ import annotations
 
 import shutil
-from typing import Annotated
+import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated, Any
 from uuid import uuid4
+from zlib import error as ZlibError
 
 from fastapi import APIRouter, File, Query, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app import storage
 from app.api.deps import AdminUser, DbSession
@@ -22,6 +28,8 @@ from app.schemas.problem import (
     AdminVersionDetail,
     CreateProblemRequest,
     CreateVersionRequest,
+    ProblemImportResponse,
+    ProblemPackageConfig,
     ProblemStatus,
     TestSuiteUploadResponse,
     UpdateProblemRequest,
@@ -48,6 +56,78 @@ from app.services.test_package import PackageError, PackageLimits, validate_pack
 router = APIRouter(prefix="/admin", tags=["admin-problems"])
 
 _UPLOAD_CHUNK = 65536
+
+
+@asynccontextmanager
+async def _validated_upload(
+    file: UploadFile, *, import_problem: bool = False
+) -> AsyncIterator[dict[str, Any]]:
+    limits = PackageLimits.from_settings()
+    zip_path = storage.tmp_dir() / f"upload_{uuid4().hex}.zip"
+    extract_dir = storage.tmp_dir() / f"extract_{uuid4().hex}"
+    async with storage.tmp_lease(zip_path, extract_dir):
+        try:
+            written = 0
+            try:
+                with zip_path.open("wb") as fh:
+                    while chunk := await file.read(_UPLOAD_CHUNK):
+                        written += len(chunk)
+                        if written > limits.zip_max_bytes:
+                            raise PackageError(
+                                "UPLOAD_TOO_LARGE",
+                                "数据包体积超出限制",
+                                413,
+                                [{"code": "UPLOAD_TOO_LARGE", "message": "ZIP 超过大小上限"}],
+                            )
+                        fh.write(chunk)
+            finally:
+                await file.close()
+            try:
+                outcome = await run_in_threadpool(
+                    validate_package, zip_path, extract_dir, limits, import_problem=import_problem
+                )
+            except (zipfile.BadZipFile, EOFError, RuntimeError, ZlibError) as exc:
+                raise AppError(
+                    "TEST_SUITE_INVALID",
+                    "ZIP 数据损坏、加密或压缩方式不受支持",
+                    422,
+                    {"errors": [{"code": "SCHEMA_VIOLATION", "message": "无法读取 ZIP 条目"}]},
+                ) from exc
+            yield outcome
+        except PackageError as exc:
+            raise AppError(
+                exc.top_code, exc.message, exc.status_code, {"errors": exc.errors}
+            ) from exc
+        finally:
+            zip_path.unlink(missing_ok=True)
+            shutil.rmtree(extract_dir, ignore_errors=True)
+
+
+async def _store_suite(db: DbSession, outcome: dict[str, Any], actor_id: int) -> TestSuite:
+    storage_key = storage.atomic_publish(outcome["extract_dir"], outcome["content_hash"])
+    report = outcome["report"]
+    suite = TestSuite(
+        content_hash=outcome["content_hash"],
+        storage_key=storage_key,
+        manifest=outcome["manifest"],
+        case_count=report["case_count"],
+        file_count=report["file_count"],
+        total_bytes=report["total_bytes"],
+        created_by=actor_id,
+    )
+    db.add(suite)
+    await db.flush()
+    db.add_all(TestCase(test_suite_id=suite.id, **row) for row in outcome["cases"])
+    return suite
+
+
+def _import_slug_taken() -> AppError:
+    return AppError(
+        "CONFLICT",
+        "题目编号已存在，请修改 problem.json 中的 slug",
+        409,
+        {"fields": [{"field": "problem.json.slug", "message": "编号已存在"}]},
+    )
 
 
 def _escape_like(value: str) -> str:
@@ -146,6 +226,66 @@ async def admin_create_problem(
     )
     await db.commit()
     return await _admin_detail(db, problem, include_versions=True)
+
+
+@router.post(
+    "/problems/import",
+    response_model=ProblemImportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def admin_import_problem(
+    request: Request, db: DbSession, user: AdminUser, file: Annotated[UploadFile, File()]
+) -> ProblemImportResponse:
+    request_id = getattr(request.state, "request_id", None)
+    async with _validated_upload(file, import_problem=True) as outcome:
+        config: ProblemPackageConfig = outcome["problem_config"]
+        async with storage.storage_write_lock():
+            if await db.scalar(select(Problem.id).where(Problem.slug == config.slug)) is not None:
+                raise _import_slug_taken()
+            try:
+                problem = await create_problem(
+                    db, body=config, actor_id=user.id, request_id=request_id
+                )
+            except IntegrityError as exc:
+                if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != (
+                    "uq_problems_slug"
+                ):
+                    raise
+                await db.rollback()
+                raise _import_slug_taken() from None
+            [version] = await _problem_versions(db, problem.id)
+            suite = await _store_suite(db, outcome, user.id)
+            await patch_version(
+                db,
+                version=version,
+                body=UpdateVersionRequest(
+                    statement_md=outcome["statement_md"],
+                    input_spec_md=config.input_spec_md,
+                    output_spec_md=config.output_spec_md,
+                    hint_md=config.hint_md,
+                    samples=config.samples,
+                    limits=config.limits,
+                    checker=config.checker,
+                    allowed_languages=list(config.allowed_languages),
+                    test_suite_id=suite.id,
+                ),
+                actor_id=user.id,
+                request_id=request_id,
+            )
+            await audit.record(
+                db,
+                actor_id=user.id,
+                action="problem.import",
+                object_type="problem",
+                object_id=problem.id,
+                summary=f"导入题目 {problem.slug}（{suite.case_count} 个测试点）",
+                request_id=request_id,
+            )
+            await db.commit()
+        return ProblemImportResponse(
+            problem=await _admin_detail(db, problem, include_versions=True),
+            report=ValidationReport.model_validate(outcome["report"]),
+        )
 
 
 @router.get("/problems/{problem_id}", response_model=AdminProblemDetail)
@@ -287,70 +427,27 @@ async def admin_upload_test_suite(
     file: Annotated[UploadFile, File()],
 ) -> TestSuiteUploadResponse:
     problem = await _get_problem(db, problem_id)
-    limits = PackageLimits.from_settings()
-    zip_path = storage.tmp_dir() / f"upload_{uuid4().hex}.zip"
-    extract_dir = storage.tmp_dir() / f"extract_{uuid4().hex}"
-    async with storage.tmp_lease(zip_path, extract_dir):
-        try:
-            written = 0
-            try:
-                with zip_path.open("wb") as fh:
-                    while chunk := await file.read(_UPLOAD_CHUNK):
-                        written += len(chunk)
-                        if written > limits.zip_max_bytes:
-                            raise PackageError(
-                                "UPLOAD_TOO_LARGE",
-                                "数据包体积超出限制",
-                                413,
-                                [{"code": "UPLOAD_TOO_LARGE", "message": "ZIP 超过大小上限"}],
-                            )
-                        fh.write(chunk)
-            finally:
-                await file.close()
-
-            # 锁外：接收与校验；锁内：内容落位 + 引用建立 + 提交（与 GC 互斥）
-            outcome = validate_package(zip_path, extract_dir, limits)
-            async with storage.storage_write_lock():
-                storage_key = storage.atomic_publish(extract_dir, outcome["content_hash"])
-
-                suite = TestSuite(
-                    content_hash=outcome["content_hash"],
-                    storage_key=storage_key,
-                    manifest=outcome["manifest"],
-                    case_count=outcome["report"]["case_count"],
-                    file_count=outcome["report"]["file_count"],
-                    total_bytes=outcome["report"]["total_bytes"],
-                    created_by=user.id,
-                )
-                db.add(suite)
-                await db.flush()
-                for row in outcome["cases"]:
-                    db.add(TestCase(test_suite_id=suite.id, **row))
-                await audit.record(
-                    db,
-                    actor_id=user.id,
-                    action="test_suite.upload",
-                    object_type="test_suite",
-                    object_id=suite.id,
-                    summary=(
-                        f"题目 {problem.slug} 上传数据包：{suite.case_count} 测试点 / "
-                        f"{suite.file_count} 文件 / {suite.total_bytes} 字节"
-                    ),
-                    request_id=getattr(request.state, "request_id", None),
-                )
-                # DB 失败时 content 目录已落位：由宽限期 GC 回收（§6.1 孤立文件）
-                await db.commit()
-            return TestSuiteUploadResponse(
-                test_suite_id=suite.id,
-                report=ValidationReport.model_validate(outcome["report"]),
+    async with _validated_upload(file) as outcome:
+        async with storage.storage_write_lock():
+            suite = await _store_suite(db, outcome, user.id)
+            await audit.record(
+                db,
+                actor_id=user.id,
+                action="test_suite.upload",
+                object_type="test_suite",
+                object_id=suite.id,
+                summary=(
+                    f"题目 {problem.slug} 上传数据包：{suite.case_count} 测试点 / "
+                    f"{suite.file_count} 文件 / {suite.total_bytes} 字节"
+                ),
+                request_id=getattr(request.state, "request_id", None),
             )
-        except PackageError as exc:
-            raise AppError(
-                exc.top_code, exc.message, exc.status_code, {"errors": exc.errors}
-            ) from exc
-        finally:
-            zip_path.unlink(missing_ok=True)
-            shutil.rmtree(extract_dir, ignore_errors=True)
+            # DB 失败时 content 目录已落位：由宽限期 GC 回收（§6.1 孤立文件）
+            await db.commit()
+        return TestSuiteUploadResponse(
+            test_suite_id=suite.id,
+            report=ValidationReport.model_validate(outcome["report"]),
+        )
 
 
 @router.get("/test-suites/{suite_id}", response_model=ValidationReport)

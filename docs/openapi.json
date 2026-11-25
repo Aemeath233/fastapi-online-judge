@@ -2147,6 +2147,47 @@
         }
       }
     },
+    "/api/v1/admin/problems/import": {
+      "post": {
+        "tags": [
+          "admin-problems"
+        ],
+        "summary": "Admin Import Problem",
+        "operationId": "admin_import_problem_api_v1_admin_problems_import_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_admin_import_problem_api_v1_admin_problems_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/problems/{problem_id}": {
       "get": {
         "tags": [
@@ -4459,6 +4500,20 @@
         ],
         "title": "BatchRejudgeResponse"
       },
+      "Body_admin_import_problem_api_v1_admin_problems_import_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_admin_import_problem_api_v1_admin_problems_import_post"
+      },
       "Body_admin_upload_test_suite_api_v1_admin_problems__problem_id__test_suites_post": {
         "properties": {
           "file": {
@@ -6633,6 +6688,22 @@
           "context"
         ],
         "title": "ProblemDetail"
+      },
+      "ProblemImportResponse": {
+        "properties": {
+          "problem": {
+            "$ref": "#/components/schemas/AdminProblemDetail"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ValidationReport"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem",
+          "report"
+        ],
+        "title": "ProblemImportResponse"
       },
       "ProblemListItem": {
         "properties": {

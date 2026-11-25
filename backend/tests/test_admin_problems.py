@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import os
+from pathlib import Path
 from uuid import uuid4
+from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -24,6 +28,7 @@ STATEMENT = "## 题目描述\n\n给定两个整数 A 和 B，输出 A+B。"
 ADMIN_ROUTES = [
     ("GET", "/api/v1/admin/problems", {}),
     ("POST", "/api/v1/admin/problems", {"json": {"title": "t", "slug": "route-t"}}),
+    ("POST", "/api/v1/admin/problems/import", {}),
     ("GET", "/api/v1/admin/problems/1", {}),
     ("PATCH", "/api/v1/admin/problems/1", {"json": {"title": "t"}}),
     ("DELETE", "/api/v1/admin/problems/1", {}),
@@ -34,6 +39,92 @@ ADMIN_ROUTES = [
     ("POST", "/api/v1/admin/versions/1/publish", {}),
     ("GET", "/api/v1/admin/test-suites/1", {}),
 ]
+
+IMPORT_URL = "/api/v1/admin/problems/import"
+IMPORT_EXAMPLE = (
+    Path(__file__).resolve().parents[2] / "frontend/public/examples/problem-package-v1.zip"
+)
+
+
+def _import_file(payload: bytes) -> dict[str, tuple[str, bytes, str]]:
+    return {"file": ("problem.zip", payload, "application/zip")}
+
+
+async def test_problem_zip_import_creates_bound_private_draft(admin, client):
+    files = _import_file(IMPORT_EXAMPLE.read_bytes())
+    assert (
+        await admin.post(IMPORT_URL, headers={"Origin": ORIGIN}, files=files)
+    ).status_code == 403
+    imported = await write(admin, "POST", IMPORT_URL, files=files)
+    assert imported.status_code == 201, imported.text
+    body = imported.json()
+    detail = body["problem"]
+    assert detail["status"] == "draft" and detail["visibility"] == "private"
+    assert detail["published_version"] is None
+    assert body["report"]["case_count"] == 2 and body["report"]["warnings"] == []
+    version_id = detail["draft_version"]["id"]
+    response = await admin.get(f"/api/v1/admin/versions/{version_id}")
+    version = response.json()
+    assert "给定两个整数" in version["statement_md"] and version["input_spec_md"]
+    assert version["samples"][0]["output"] == "5\n" and version["checker"] == "tokens"
+    suite_id = version["test_suite_id"]
+    async with session_scope() as db:
+        suite = await db.get(SuiteModel, int(suite_id))
+        assert suite is not None
+        content = storage.content_dir(suite.storage_key)
+        assert not (content / "problem.json").exists()
+        assert (content / "tests/002.out").read_bytes() == b"0\n"
+    assert (await client.get(f"/api/v1/problems/{detail['slug']}")).status_code == 404
+    duplicate = await write(admin, "POST", IMPORT_URL, files=files)
+    assert duplicate.status_code == 409 and duplicate.json()["code"] == "CONFLICT"
+    assert (await admin.get(f"/api/v1/admin/problems/{detail['id']}")).json()["draft_version"][
+        "test_suite_id"
+    ] == suite_id
+    published = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
+    assert published.status_code == 200, published.text
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_code"),
+    [
+        ("missing-answer", "CASE_ANSWER_MISSING"),
+        ("script", "PATH_INVALID"),
+        ("invalid-statement", "SCHEMA_VIOLATION"),
+        ("duplicate-config-key", "SCHEMA_VIOLATION"),
+    ],
+)
+async def test_invalid_problem_zip_creates_no_rows(admin, mutation, expected_code):
+    archive = io.BytesIO()
+    with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
+        for name in source.namelist():
+            if mutation == "missing-answer" and name == "tests/002.out":
+                continue
+            contents = source.read(name)
+            if mutation == "invalid-statement" and name == "statement.md":
+                contents = b"\xff"
+            if mutation == "duplicate-config-key" and name == "problem.json":
+                contents = contents.replace(b"{", b'{"format_version":1,', 1)
+            target.writestr(name, contents)
+        if mutation == "script":
+            target.writestr("solution.py", "print(0)")
+    response = await write(admin, "POST", IMPORT_URL, files=_import_file(archive.getvalue()))
+    assert response.status_code == 422
+    assert response.json()["details"]["errors"][0]["code"] == expected_code
+    async with session_scope() as db:
+        assert await db.scalar(select(func.count()).select_from(Problem)) == 0
+        assert await db.scalar(select(func.count()).select_from(SuiteModel)) == 0
+
+
+async def test_parallel_import_creates_only_one_problem_and_suite(admin):
+    headers = await get_csrf(admin)
+    archive = IMPORT_EXAMPLE.read_bytes()
+    replies = await asyncio.gather(
+        *[admin.post(IMPORT_URL, headers=headers, files=_import_file(archive)) for _ in range(2)]
+    )
+    assert sorted(reply.status_code for reply in replies) == [201, 409]
+    async with session_scope() as db:
+        assert await db.scalar(select(func.count()).select_from(Problem)) == 1
+        assert await db.scalar(select(func.count()).select_from(SuiteModel)) == 1
 
 
 @pytest_asyncio.fixture

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import BigId, UTCDateTime
 
@@ -159,6 +159,34 @@ class CreateProblemRequest(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=8)
 
 
+class ProblemPackageConfig(CreateProblemRequest):
+    format_version: Literal[1]
+    visibility: Literal["private"] = "private"
+    input_spec_md: str = Field(min_length=1)
+    output_spec_md: str = Field(min_length=1)
+    hint_md: str | None = None
+    samples: list[SampleInput] = Field(min_length=1, max_length=20)
+    limits: Limits = Field(default_factory=Limits)
+    checker: Checker = "tokens"
+    allowed_languages: list[LanguageKey] = Field(
+        default=["cpp17", "python3"], min_length=1, max_length=2
+    )
+
+    @field_validator("title", "input_spec_md", "output_spec_md")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("内容不能为空白")
+        return value
+
+    @field_validator("allowed_languages")
+    @classmethod
+    def unique_languages(cls, value: list[LanguageKey]) -> list[LanguageKey]:
+        if len(set(value)) != len(value):
+            raise ValueError("语言不能重复")
+        return value
+
+
 class UpdateProblemRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=120)
     slug: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -194,4 +222,9 @@ class VersionListResponse(BaseModel):
 
 class TestSuiteUploadResponse(BaseModel):
     test_suite_id: BigId
+    report: ValidationReport
+
+
+class ProblemImportResponse(BaseModel):
+    problem: AdminProblemDetail
     report: ValidationReport

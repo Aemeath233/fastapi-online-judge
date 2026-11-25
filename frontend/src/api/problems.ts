@@ -191,6 +191,16 @@ export function uploadTestSuite(
   return apiUpload(`/admin/problems/${problemId}/test-suites`, form, csrf, options)
 }
 
+export function importProblemPackage(
+  file: File,
+  csrf: string,
+  options: UnauthorizedOptions = {},
+): Promise<components['schemas']['ProblemImportResponse']> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  return apiUpload('/admin/problems/import', form, csrf, options)
+}
+
 export function getTestSuite(id: string): Promise<ValidationReport> {
   return apiFetch(`/admin/test-suites/${id}`)
 }

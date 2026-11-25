@@ -49,6 +49,10 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 健康检查：`GET /api/v1/health/live`、`GET /api/v1/health/ready`。go-judge 未启动时 API 仍可用，提交会按基础设施重试并最终 `SE`，`/admin/judge-health` 显示不可用。
 
+### 整题 ZIP 导入
+
+「管理 → 题目管理 → 导入整题 ZIP」可将配置、Markdown 题面和测试数据一起导入为私有草稿。规范包含可直接交给 AI 的提示词，管理页提供示例 ZIP 下载。 [整题 ZIP 规范 V1](docs/PROBLEM_PACKAGE.md)
+
 ### 账号管理与密码恢复
 
 生产注册需要验证邮箱，登录仍使用用户名。已有账号可以在「设置 → 邮箱与账号找回」用当前密码绑定邮箱。绑定后可从登录页打开「忘记密码」，使用邮件验证码设置新密码。用户的邮箱只在本人设置页显示。
