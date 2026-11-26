@@ -327,10 +327,7 @@ onBeforeUnmount(() => {
     <ProblemWorkspace v-else-if="problem" :submission-id="activeSubmission?.submission_id">
       <template #heading>
         <header class="work-heading practice-heading">
-          <div>
-            <router-link to="/problems">题库</router-link>
-            <h1 class="page-title">{{ problem.title }}</h1>
-          </div>
+          <h1 class="page-title">{{ problem.title }}</h1>
           <ProblemStudyActions :problem-id="problem.id" />
         </header>
       </template>
@@ -500,5 +497,9 @@ onBeforeUnmount(() => {
   align-items: end;
   flex-wrap: wrap;
   gap: 12px 20px;
+}
+
+.practice-heading .page-title {
+  margin: 0;
 }
 </style>
