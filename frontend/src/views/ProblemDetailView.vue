@@ -445,7 +445,6 @@ onBeforeUnmount(() => {
             <el-button size="small" :disabled="submitting" @click="clearLocalDraft">
               清空草稿
             </el-button>
-            <PracticeTrial :slug="problem.slug" :language="language" :source="source" :sample-count="problem.samples.length" />
             <el-button
               type="primary"
               :loading="submitting"
@@ -468,6 +467,7 @@ onBeforeUnmount(() => {
             class="submit-error"
           />
         </div>
+        <PracticeTrial :slug="problem.slug" :language="language" :source="source" :sample-count="problem.samples.length" />
       </template>
 
       <template #result>

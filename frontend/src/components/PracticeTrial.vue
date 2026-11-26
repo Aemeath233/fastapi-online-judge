@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -11,8 +11,8 @@ const props = defineProps<{ slug: string; language: string; source: string; samp
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const open = ref(false)
-const mode = ref<TrialRunRequest['mode']>(props.sampleCount ? 'samples' : 'custom')
+const id = useId()
+const customOpen = ref(!props.sampleCount)
 const input = ref('')
 const activeId = ref('')
 const submitting = ref(false)
@@ -58,32 +58,28 @@ function retryResult() {
   if (!working.value && activeId.value && pollFailed.value) start()
 }
 
-function show() {
+async function run(mode: TrialRunRequest['mode']) {
+  if (working.value || (mode === 'samples' && !props.sampleCount)) return
   if (!auth.isAuthenticated) {
     void router.push({ name: 'login', query: { next: route.fullPath } })
     return
   }
-  open.value = true
-}
-
-async function run() {
-  if (working.value || !auth.isAuthenticated) return
   if (!props.source.trim()) {
     error.value = '请先在代码编辑器中填写代码。'
     return
   }
-  if (mode.value === 'custom' && inputSize.value > 16384) return
+  if (mode === 'custom' && inputSize.value > 16384) return
   const ticket = generation
   const user = auth.user?.id
   const session = auth.sessionGeneration
   const slug = props.slug
   const current = () => ticket === generation && user === auth.user?.id &&
     session === auth.sessionGeneration && slug === props.slug
-  const body = {
+  const body: TrialRunRequest = {
     language_key: props.language,
     source_code: props.source,
-    mode: mode.value,
-    custom_input: mode.value === 'custom' ? input.value : '',
+    mode,
+    custom_input: mode === 'custom' ? input.value : '',
   }
   submitting.value = true
   activeId.value = ''
@@ -96,7 +92,7 @@ async function run() {
       : Promise.resolve(null))
     if (!current() || !accepted) return
     activeId.value = accepted.id
-    if (open.value) start()
+    start()
   } catch (cause) {
     if (current()) error.value = cause instanceof ApiError ? cause.message : '无法开始试运行'
   } finally {
@@ -104,47 +100,49 @@ async function run() {
   }
 }
 
-watch(open, (visible) => {
-  if (!visible) stop()
-  else if (activeId.value && (!result.value || !finished(result.value))) start()
-})
-
 watch([() => props.slug, () => auth.user?.id, () => auth.sessionGeneration], () => {
   generation += 1
   stop()
-  open.value = false
+  customOpen.value = !props.sampleCount
   input.value = ''
   activeId.value = ''
   submitting.value = false
   result.value = null
   error.value = ''
   pollFailed.value = false
-  mode.value = props.sampleCount ? 'samples' : 'custom'
 })
 
 onBeforeUnmount(() => { generation += 1; dispose() })
 </script>
 
 <template>
-  <el-button size="small" @click="show">试运行</el-button>
-  <el-dialog v-model="open" title="试运行" width="min(760px, calc(100vw - 32px))" append-to-body>
-    <form class="trial-form" @submit.prevent="run">
-      <fieldset class="modes" :disabled="working">
-        <legend class="sr-only">运行方式</legend>
-        <label><input v-model="mode" type="radio" value="samples" :disabled="!sampleCount" /> 运行样例</label>
-        <label><input v-model="mode" type="radio" value="custom" /> 自定义输入</label>
-      </fieldset>
-      <label v-if="mode === 'custom'" class="input-label">
-        自定义输入
-        <textarea v-model="input" rows="4" :disabled="working" placeholder="输入一段测试数据，也可以留空。" />
-      </label>
-      <p v-else class="hint">运行这道题的 {{ sampleCount }} 个公开样例。</p>
-      <p v-if="mode === 'custom' && inputSize > 16384" class="error" role="alert">自定义输入最多 16 KiB。</p>
+  <section class="practice-trial" :aria-labelledby="`${id}-title`">
+    <header class="trial-head">
+      <h2 :id="`${id}-title`">试运行</h2>
       <div class="trial-actions">
-        <p class="hint">试运行使用当前代码，每个测试点最多运行 3 秒。</p>
-        <button class="oj-button oj-button--primary" type="submit"
-          :disabled="working || (mode === 'custom' && inputSize > 16384)">开始运行</button>
+        <button
+          v-if="sampleCount"
+          class="oj-button run-button"
+          type="button"
+          :disabled="working"
+          @click="run('samples')"
+        >运行样例</button>
+        <button
+          class="oj-button custom-toggle"
+          type="button"
+          :aria-expanded="customOpen"
+          :aria-controls="`${id}-custom`"
+          @click="customOpen = !customOpen"
+        >自定义输入</button>
       </div>
+    </header>
+    <form v-show="customOpen" :id="`${id}-custom`" class="trial-form" @submit.prevent="run('custom')">
+      <label :for="`${id}-input`">输入数据</label>
+      <textarea :id="`${id}-input`" v-model="input" rows="3" placeholder="可以留空" />
+      <p v-if="inputSize > 16384" class="error" role="alert">自定义输入最多 16 KiB。</p>
+      <button class="oj-button run-button" type="submit" :disabled="working || inputSize > 16384">
+        运行自定义输入
+      </button>
     </form>
     <p v-if="working" role="status">{{ result?.state === 'RUNNING' ? '代码运行中…' : '等待运行…' }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -163,7 +161,7 @@ onBeforeUnmount(() => { generation += 1; dispose() })
           </span>
         </header>
         <p v-if="item.truncated" class="hint">内容较长，部分文本已省略。</p>
-        <div class="values">
+        <div class="values" :class="{ 'custom-values': result.mode === 'custom' }">
           <section><h4>输入</h4><pre>{{ item.input || '（空）' }}</pre></section>
           <section v-if="item.expected !== null"><h4>预期输出</h4><pre>{{ item.expected || '（空）' }}</pre></section>
           <section><h4>实际输出</h4><pre>{{ item.stdout || '（空）' }}</pre></section>
@@ -171,36 +169,71 @@ onBeforeUnmount(() => { generation += 1; dispose() })
         </div>
       </article>
     </template>
-  </el-dialog>
+  </section>
 </template>
 
 <style scoped>
-.trial-form, .values { display: grid; gap: 12px; }
-.trial-actions, .modes, .case-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
-.trial-actions, .case-head { justify-content: space-between; }
-.modes { border: 0; margin: 0; padding: 0; }
-.modes label { cursor: pointer; }
-.modes input { accent-color: var(--accent); }
-.input-label { display: grid; gap: 5px; }
-.input-label textarea {
-  box-sizing: border-box; width: 100%; min-width: 0; padding: 8px;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
-  color: var(--ink); font: inherit; font-family: var(--mono); resize: vertical;
+.practice-trial {
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
+
+.trial-head, .trial-actions, .case-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.trial-head, .case-head { justify-content: space-between; }
+.trial-head h2 { margin: 0; font-size: 1rem; }
+.trial-actions { gap: 6px; }
+.practice-trial .oj-button { min-height: 38px; padding: 6px 11px; cursor: pointer; }
+.run-button, .custom-toggle[aria-expanded='true'] { background: var(--accent-soft); color: var(--accent-strong); }
+.practice-trial .oj-button:disabled { opacity: .55; cursor: not-allowed; }
+
+.trial-form { display: grid; gap: 6px; margin-top: 12px; }
+.trial-form label { color: var(--muted); font-size: .8125rem; }
+.trial-form button { justify-self: end; }
+.trial-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: .875rem/1.5 var(--mono);
+  resize: vertical;
+}
+
+.trial-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hint, .case-head span { margin: 0; font-size: .8125rem; color: var(--muted); }
 .case-head .good { color: var(--accent); }
 .error, .case-head .error { color: var(--danger); }
 .outcome { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line); }
 .outcome h3, .outcome h4 { margin: 0 0 5px; }
 .outcome h4 { font-size: .8125rem; }
-.values { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
+.values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.values.custom-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .values section { min-width: 0; }
 .values .stderr { grid-column: 1 / -1; }
 .outcome pre {
   max-height: 160px; overflow: auto; margin: 0; padding: 8px; border-radius: 6px;
   background: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono);
 }
-.oj-button:disabled { opacity: .55; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (max-width: 600px) { .values { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 819px) {
+  .practice-trial .oj-button { min-height: 42px; }
+}
+
+@media (max-width: 600px) {
+  .values, .values.custom-values { grid-template-columns: minmax(0, 1fr); }
+}
 </style>
