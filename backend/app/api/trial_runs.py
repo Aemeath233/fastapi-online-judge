@@ -46,6 +46,11 @@ async def start_trial(
         raise AppError("VALIDATION_ERROR", "自定义输入限 16 KiB", 422)
     if body.mode == "samples" and not version.samples:
         raise AppError("VALIDATION_ERROR", "此题没有公开样例，可以使用自定义输入", 422)
+    if body.sample_ordinal is not None and (
+        body.mode != "samples"
+        or not any(sample.get("ordinal") == body.sample_ordinal for sample in version.samples)
+    ):
+        raise AppError("VALIDATION_ERROR", "选择的样例不可用", 422)
     await db.commit()
     await enforce_rate_limit(f"trial:u:{user.id}:minute", 6, 60)
     id_ = await trial_runs.enqueue_trial(
@@ -55,6 +60,7 @@ async def start_trial(
         mode=body.mode,
         source=body.source_code,
         custom_input=body.custom_input if body.mode == "custom" else "",
+        sample_ordinal=body.sample_ordinal,
     )
     response.headers["Cache-Control"] = "private, no-store"
     return TrialRunAccepted(id=id_)

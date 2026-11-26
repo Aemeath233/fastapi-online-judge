@@ -3,17 +3,22 @@ import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
+import type { ProblemDetail } from '@/api/problems'
 import { getTrialRun, startTrialRun, type TrialRunRequest, type TrialRunResult } from '@/api/trialRuns'
 import { useRunPolling } from '@/composables/runPolling'
 import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ slug: string; language: string; source: string; sampleCount: number }>()
+type TrialSample = Pick<ProblemDetail['samples'][number], 'ordinal' | 'input'>
+
+const props = defineProps<{ slug: string; language: string; source: string; samples: TrialSample[] }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const id = useId()
-const customOpen = ref(!props.sampleCount)
-const input = ref('')
+const selectedOrdinal = ref(props.samples[0]?.ordinal)
+const selectedSample = computed(() => props.samples.find((sample) => sample.ordinal === selectedOrdinal.value))
+const input = ref(selectedSample.value?.input ?? '')
+const sampleToRun = computed(() => selectedSample.value?.input === input.value ? selectedSample.value : undefined)
 const activeId = ref('')
 const submitting = ref(false)
 const result = shallowRef<TrialRunResult | null>(null)
@@ -25,7 +30,7 @@ const labels = {
   MATCH: '与预期一致', MISMATCH: '与预期不一致', OK: '运行完成',
   RE: '运行错误', TLE: '运行超时', MLE: '内存超限', OLE: '输出超限',
 }
-const inputSize = computed(() => new TextEncoder().encode(input.value).length)
+const inputTooLarge = computed(() => !sampleToRun.value && new TextEncoder().encode(input.value).length > 16384)
 
 function finished(value: TrialRunResult): boolean {
   return value.state !== 'QUEUED' && value.state !== 'RUNNING'
@@ -58,8 +63,17 @@ function retryResult() {
   if (!working.value && activeId.value && pollFailed.value) start()
 }
 
-async function run(mode: TrialRunRequest['mode']) {
-  if (working.value || (mode === 'samples' && !props.sampleCount)) return
+function restoreSample() {
+  input.value = selectedSample.value?.input ?? ''
+}
+
+function selectSample(event: Event) {
+  selectedOrdinal.value = Number((event.currentTarget as HTMLSelectElement).value)
+  restoreSample()
+}
+
+async function run() {
+  if (working.value || inputTooLarge.value) return
   if (!auth.isAuthenticated) {
     void router.push({ name: 'login', query: { next: route.fullPath } })
     return
@@ -68,7 +82,6 @@ async function run(mode: TrialRunRequest['mode']) {
     error.value = '请先在代码编辑器中填写代码。'
     return
   }
-  if (mode === 'custom' && inputSize.value > 16384) return
   const ticket = generation
   const user = auth.user?.id
   const session = auth.sessionGeneration
@@ -78,8 +91,9 @@ async function run(mode: TrialRunRequest['mode']) {
   const body: TrialRunRequest = {
     language_key: props.language,
     source_code: props.source,
-    mode,
-    custom_input: mode === 'custom' ? input.value : '',
+    ...(sampleToRun.value
+      ? { mode: 'samples', sample_ordinal: sampleToRun.value.ordinal, custom_input: '' }
+      : { mode: 'custom', custom_input: input.value }),
   }
   submitting.value = true
   activeId.value = ''
@@ -94,17 +108,17 @@ async function run(mode: TrialRunRequest['mode']) {
     activeId.value = accepted.id
     start()
   } catch (cause) {
-    if (current()) error.value = cause instanceof ApiError ? cause.message : '无法开始试运行'
+    if (current()) error.value = cause instanceof ApiError ? cause.message : '无法运行代码'
   } finally {
     if (current()) submitting.value = false
   }
 }
 
-watch([() => props.slug, () => auth.user?.id, () => auth.sessionGeneration], () => {
+watch([() => props.slug, () => props.samples, () => auth.user?.id, () => auth.sessionGeneration], () => {
   generation += 1
   stop()
-  customOpen.value = !props.sampleCount
-  input.value = ''
+  selectedOrdinal.value = props.samples[0]?.ordinal
+  restoreSample()
   activeId.value = ''
   submitting.value = false
   result.value = null
@@ -116,33 +130,30 @@ onBeforeUnmount(() => { generation += 1; dispose() })
 </script>
 
 <template>
-  <section class="practice-trial" :aria-labelledby="`${id}-title`">
-    <header class="trial-head">
-      <h2 :id="`${id}-title`">试运行</h2>
-      <div class="trial-actions">
+  <section class="practice-trial" aria-label="代码运行">
+    <form class="trial-form" @submit.prevent="run">
+      <div class="trial-head">
+        <label :for="`${id}-input`">输入</label>
+        <select
+          v-if="samples.length > 1"
+          aria-label="选择样例"
+          :value="selectedOrdinal"
+          @change="selectSample"
+        >
+          <option v-for="sample in samples" :key="sample.ordinal" :value="sample.ordinal">
+            样例 {{ sample.ordinal }}
+          </option>
+        </select>
         <button
-          v-if="sampleCount"
-          class="oj-button run-button"
+          v-if="selectedSample && !sampleToRun"
+          class="sample-reset"
           type="button"
-          :disabled="working"
-          @click="run('samples')"
-        >运行样例</button>
-        <button
-          class="oj-button custom-toggle"
-          type="button"
-          :aria-expanded="customOpen"
-          :aria-controls="`${id}-custom`"
-          @click="customOpen = !customOpen"
-        >自定义输入</button>
+          @click="restoreSample"
+        >恢复样例</button>
+        <button class="oj-button run-button" type="submit" :disabled="working || inputTooLarge">运行</button>
       </div>
-    </header>
-    <form v-show="customOpen" :id="`${id}-custom`" class="trial-form" @submit.prevent="run('custom')">
-      <label :for="`${id}-input`">输入数据</label>
-      <textarea :id="`${id}-input`" v-model="input" rows="3" placeholder="可以留空" />
-      <p v-if="inputSize > 16384" class="error" role="alert">自定义输入最多 16 KiB。</p>
-      <button class="oj-button run-button" type="submit" :disabled="working || inputSize > 16384">
-        运行自定义输入
-      </button>
+      <textarea :id="`${id}-input`" v-model="input" rows="2" spellcheck="false" />
+      <p v-if="inputTooLarge" class="error" role="alert">输入最多 16 KiB。</p>
     </form>
     <p v-if="working" role="status">{{ result?.state === 'RUNNING' ? '代码运行中…' : '等待运行…' }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -155,16 +166,18 @@ onBeforeUnmount(() => { generation += 1; dispose() })
       </section>
       <article v-for="item in result.cases" :key="item.ordinal" class="outcome">
         <header class="case-head">
-          <h3>{{ result.mode === 'samples' ? `样例 ${item.ordinal}` : '自定义测试' }}</h3>
+          <h3>{{ result.mode === 'samples' && samples.length > 1 ? `样例 ${item.ordinal} 输出` : '输出' }}</h3>
           <span :class="item.status === 'MATCH' || item.status === 'OK' ? 'good' : 'error'">
             {{ labels[item.status] }} · {{ item.time_ms }} ms
           </span>
         </header>
         <p v-if="item.truncated" class="hint">内容较长，部分文本已省略。</p>
-        <div class="values" :class="{ 'custom-values': result.mode === 'custom' }">
-          <section><h4>输入</h4><pre>{{ item.input || '（空）' }}</pre></section>
+        <div class="values" :class="{ 'with-expected': item.expected !== null }">
           <section v-if="item.expected !== null"><h4>预期输出</h4><pre>{{ item.expected || '（空）' }}</pre></section>
-          <section><h4>实际输出</h4><pre>{{ item.stdout || '（空）' }}</pre></section>
+          <section>
+            <h4 v-if="item.expected !== null">实际输出</h4>
+            <pre aria-label="实际输出">{{ item.stdout || '（空）' }}</pre>
+          </section>
           <section v-if="item.stderr" class="stderr"><h4>标准错误</h4><pre>{{ item.stderr }}</pre></section>
         </div>
       </article>
@@ -179,23 +192,44 @@ onBeforeUnmount(() => { generation += 1; dispose() })
   overflow-wrap: anywhere;
 }
 
-.trial-head, .trial-actions, .case-head {
+.trial-head, .case-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.trial-head, .case-head { justify-content: space-between; }
-.trial-head h2 { margin: 0; font-size: 1rem; }
-.trial-actions { gap: 6px; }
+.case-head { justify-content: space-between; }
+.trial-head label { font-weight: 700; }
 .practice-trial .oj-button { min-height: 38px; padding: 6px 11px; cursor: pointer; }
-.run-button, .custom-toggle[aria-expanded='true'] { background: var(--accent-soft); color: var(--accent-strong); }
+.run-button {
+  margin-inline-start: auto;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
 .practice-trial .oj-button:disabled { opacity: .55; cursor: not-allowed; }
 
-.trial-form { display: grid; gap: 6px; margin-top: 12px; }
-.trial-form label { color: var(--muted); font-size: .8125rem; }
-.trial-form button { justify-self: end; }
+.trial-form { display: grid; gap: 6px; }
+.trial-head select {
+  min-height: 34px;
+  padding-inline: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .8125rem;
+}
+.sample-reset {
+  min-height: 34px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: .8125rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
 .trial-form textarea {
   box-sizing: border-box;
   width: 100%;
@@ -218,11 +252,11 @@ onBeforeUnmount(() => { generation += 1; dispose() })
 .outcome h4 { font-size: .8125rem; }
 .values {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 8px;
 }
-.values.custom-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.values.with-expected { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .values section { min-width: 0; }
 .values .stderr { grid-column: 1 / -1; }
 .outcome pre {
@@ -230,10 +264,10 @@ onBeforeUnmount(() => { generation += 1; dispose() })
   background: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono);
 }
 @media (max-width: 819px) {
-  .practice-trial .oj-button { min-height: 42px; }
+  .practice-trial .oj-button, .trial-head select, .sample-reset { min-height: 42px; }
 }
 
 @media (max-width: 600px) {
-  .values, .values.custom-values { grid-template-columns: minmax(0, 1fr); }
+  .values.with-expected { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

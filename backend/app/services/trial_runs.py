@@ -29,6 +29,7 @@ class TrialJob(BaseModel):
     mode: TrialMode
     source: str
     custom_input: str
+    sample_ordinal: int | None = None
 
 
 class TrialRecord(BaseModel):
@@ -57,6 +58,7 @@ async def enqueue_trial(
     mode: TrialMode,
     source: str,
     custom_input: str,
+    sample_ordinal: int | None,
 ) -> UUID:
     from app.tasks.celery_app import celery_app
 
@@ -69,6 +71,7 @@ async def enqueue_trial(
         mode=mode,
         source=source,
         custom_input=custom_input,
+        sample_ordinal=sample_ordinal,
     )
     result_key, job_key = _result_key(id_), _job_key(id_)
     record = TrialRecord(
@@ -140,7 +143,13 @@ async def process_trial(id_: UUID) -> None:
             raise ValueError("trial target missing")
         async with asyncio.timeout(90):
             record.result = await execute_trial(
-                id_, job.mode, profile, version, job.source, job.custom_input
+                id_,
+                job.mode,
+                profile,
+                version,
+                job.source,
+                job.custom_input,
+                sample_ordinal=job.sample_ordinal,
             )
     except Exception as exc:
         logger.warning("trial_failed", trial_id=str(id_), error_type=type(exc).__name__)

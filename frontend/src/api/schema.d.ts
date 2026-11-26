@@ -3028,6 +3028,8 @@ export interface components {
              * @default
              */
             custom_input: string;
+            /** Sample Ordinal */
+            sample_ordinal?: number | null;
         };
         /** TrialRunResult */
         TrialRunResult: {

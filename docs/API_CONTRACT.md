@@ -982,7 +982,7 @@ worst_case_seconds =
 
 ### 11.6 练习题试运行
 
-- `POST /problems/{slug}/trial-runs` 仅本人登录后可调用，写入核验 CSRF。请求为 `{language_key,source_code,mode,custom_input?}`，其中 `mode` 为 `samples` 或 `custom`。样例从当前公开题的发布版本读取；自定义输入允许为空，最多 16 KiB UTF-8。语言、源码和题目公开资格与练习提交一致。每账号每分钟最多 6 次。受理返回 202 `{id}`。
+- `POST /problems/{slug}/trial-runs` 仅本人登录后可调用，写入核验 CSRF。请求为 `{language_key,source_code,mode,custom_input?,sample_ordinal?}`，其中 `mode` 为 `samples` 或 `custom`。样例从当前公开题的发布版本读取。样例模式指定正整数 `sample_ordinal` 时只运行该公开样例并返回其原编号，省略时运行全部公开样例。指定不存在的编号或在自定义模式传入样例编号时返回 422 `VALIDATION_ERROR`。自定义输入允许为空，最多 16 KiB UTF-8。语言、源码和题目公开资格与练习提交一致。每账号每分钟最多 6 次。受理返回 202 `{id}`。
 - `GET /trial-runs/{id}` 返回本人的试运行状态，`id` 为 UUID；其他用户、过期或不存在返回 404。成功响应带 `Cache-Control: private, no-store`。状态包括 `QUEUED`、`RUNNING`、`FINISHED`、`COMPILE_ERROR`、`FAILED`。结果保留约 10 分钟。
 - 返回输入、实际输出、标准错误、耗时与状态。样例额外返回预期输出并沿用题目比较器，预览读取各字段的前 8 KiB 原始字节并标记截断。判题 Worker 以低于正式评测的队列优先级处理试运行，单点墙钟最高 3 秒、输出最高 64 KiB。试运行不写正式提交或榜单。
 

@@ -138,15 +138,21 @@ async def execute_trial(
     version: ProblemVersion,
     source: str,
     custom_input: str,
+    *,
+    sample_ordinal: int | None = None,
 ) -> TrialRunResult:
     limits = _merge_limits(version.limits, profile.defaults)
     limits["wall_ms"] = min(3000, limits["wall_ms"])
     limits["cpu_ms"] = min(limits["cpu_ms"], limits["wall_ms"])
     limits["output_bytes"] = min(65536, limits["output_bytes"])
-    samples: list[tuple[str, str | None]] = (
-        [(sample.input, sample.output) for sample in load_samples(version.samples)]
+    cases: list[tuple[int, str, str | None]] = (
+        [
+            (sample.ordinal, sample.input, sample.output)
+            for sample in load_samples(version.samples)
+            if sample_ordinal is None or sample.ordinal == sample_ordinal
+        ]
         if mode == "samples"
-        else [(custom_input, None)]
+        else [(1, custom_input, None)]
     )
     async with create_client() as client:
         compiled = await compile_source(client, profile, source)
@@ -165,12 +171,12 @@ async def execute_trial(
                     source,
                     compiled.artifact_id,
                     limits,
-                    n,
+                    ordinal,
                     input_,
                     expected,
                     version.checker,
                 )
-                for n, (input_, expected) in enumerate(samples, start=1)
+                for ordinal, input_, expected in cases
             ]
         finally:
             if compiled.artifact_id:

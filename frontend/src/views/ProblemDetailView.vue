@@ -467,7 +467,7 @@ onBeforeUnmount(() => {
             class="submit-error"
           />
         </div>
-        <PracticeTrial :slug="problem.slug" :language="language" :source="source" :sample-count="problem.samples.length" />
+        <PracticeTrial :slug="problem.slug" :language="language" :source="source" :samples="problem.samples" />
       </template>
 
       <template #result>

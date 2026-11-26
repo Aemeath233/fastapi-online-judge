@@ -14,6 +14,7 @@ class TrialRunRequest(BaseModel):
     source_code: str = Field(min_length=1, max_length=65536)
     mode: TrialMode
     custom_input: str = Field(default="", max_length=16384)
+    sample_ordinal: int | None = Field(default=None, ge=1, strict=True)
 
 
 class TrialRunAccepted(BaseModel):

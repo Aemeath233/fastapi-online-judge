@@ -9437,6 +9437,18 @@
             "maxLength": 16384,
             "title": "Custom Input",
             "default": ""
+          },
+          "sample_ordinal": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Ordinal"
           }
         },
         "type": "object",
