@@ -2014,3 +2014,8 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 在隔离 PostgreSQL 17.6 / Redis 7.4 上执行 `uv run --frozen pytest -q tests/test_trial_runs.py tests/test_study_lists.py tests/test_problem_progress.py tests/test_judge_units.py tests_unit` 为 **91 passed**。Ruff、格式检查、mypy、OpenAPI 导出和 API 类型生成通过。前端 `pnpm test` **25 文件 / 160 项通过**，`pnpm type-check`、`pnpm build` 通过。
 - 桌面和 390 px Playwright 走通收藏、同题加入两个题单、读取通过进度、旧草稿恢复、Windows go-judge v1.14.0 的 Python 样例输出 3 和自定义输入输出 42。另用同源 API 验证 C++ 自定义输出、标准错误、Python 编译错误和正式提交数不变。预览入口已更新，就绪探针 200。
 - WSL 启动报 `ERROR_NO_SYSTEM_RESOURCES`，本次未完成 Linux 沙箱实测。下次 Linux 发版验证补验试运行与正式队列并行处理。
+
+### 题面与题解页签（2026-11-26）
+
+- 桌面阅读区改为贴着卡片上沿的文字页签，对齐正文，以细绿线标记当前项。手机继续使用四项区域导航。
+- `pnpm test` 160 项通过，`pnpm build` 成功。Playwright 在同源预览验证 1440 px 的视觉、Tab 和 Enter 切换以及编辑器保留，并在 390 px 验证题面、题解和作答切换无横向溢出。预览已更新。

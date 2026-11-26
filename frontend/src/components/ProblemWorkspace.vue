@@ -58,14 +58,14 @@ watch(() => props.submissionId, (submissionId) => {
 
     <div class="workspace-grid">
       <section class="workspace-reading" aria-label="题面与题解">
-        <div v-if="slots.solutions" class="workspace-controls workspace-reading-controls" role="group" aria-label="阅读区域">
+        <div v-if="slots.solutions" class="workspace-reading-controls" role="group" aria-label="阅读区域">
           <button type="button" :aria-pressed="activePane !== 'solutions'" :aria-controls="`${id}-statement`" @click="showPane('statement')">题面</button>
           <button type="button" :aria-pressed="activePane === 'solutions'" :aria-controls="`${id}-solutions`" @click="showPane('solutions')">题解</button>
         </div>
-        <div v-show="activePane !== 'solutions'" :id="`${id}-statement`">
+        <div v-show="activePane !== 'solutions'" :id="`${id}-statement`" class="workspace-reading-panel">
           <slot name="statement" />
         </div>
-        <div v-if="slots.solutions" v-show="activePane === 'solutions'" :id="`${id}-solutions`">
+        <div v-if="slots.solutions" v-show="activePane === 'solutions'" :id="`${id}-solutions`" class="workspace-reading-panel">
           <slot v-if="visitedSolutions" name="solutions" :active="activePane === 'solutions'" />
         </div>
       </section>

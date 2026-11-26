@@ -64,7 +64,15 @@
 }
 
 .workspace-reading {
-  padding: clamp(16px, 2.4vw, 28px);
+  --reading-padding: clamp(16px, 2.4vw, 28px);
+}
+
+.workspace-reading-panel {
+  padding: var(--reading-padding);
+}
+
+.workspace-reading-controls {
+  display: none;
 }
 
 .workspace-side {
@@ -249,7 +257,6 @@
 }
 
 @media (max-width: 819px) {
-  .workspace-reading-controls,
   .problem-workspace:not([data-pane='statement']):not([data-pane='solutions']) .workspace-reading,
   .problem-workspace:not([data-pane='editor']) .workspace-editor,
   .problem-workspace:not([data-pane='result']) .workspace-result {
@@ -273,8 +280,51 @@
     align-items: start;
     gap: 20px;
   }
-}
 
-.workspace-reading-controls {
-  max-width: 232px;
+  .workspace-reading-controls {
+    display: flex;
+    gap: 16px;
+    padding-inline: var(--reading-padding);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .workspace-reading-controls button {
+    position: relative;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .workspace-reading-controls button:hover,
+  .workspace-reading-controls button[aria-pressed='true'] {
+    color: var(--accent-strong);
+  }
+
+  .workspace-reading-controls button[aria-pressed='true']::after {
+    position: absolute;
+    inset-block-end: -1px;
+    inset-inline-start: 0;
+    inline-size: 2em;
+    block-size: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent);
+    content: '';
+  }
+
+  .workspace-reading-controls button:focus-visible {
+    outline-offset: -3px;
+    border-radius: 4px;
+  }
+
+  .workspace-reading-controls ~ .workspace-reading-panel {
+    padding-block-start: 18px;
+  }
 }
