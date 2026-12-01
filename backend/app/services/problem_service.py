@@ -17,6 +17,7 @@ from app import storage
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.judge.budget import estimate_worst_case
+from app.judge.execution import supports_language
 from app.models import (
     LanguageProfile,
     Problem,
@@ -46,7 +47,7 @@ from app.schemas.problem import (
 from app.services import audit
 
 #: V1 固定语言（§2 language_key）
-AVAILABLE_LANGUAGES = ("cpp17", "python3")
+AVAILABLE_LANGUAGES = ("cpp17", "python3", "java21")
 #: 发布预算边界（§10.1「预算不超限」；[可逆] 默认值）
 LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "cpu_ms": (100, 60000),
@@ -55,7 +56,7 @@ LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "output_bytes": (1024, 67108864),
 }
 DEFAULT_LIMITS = Limits()
-DEFAULT_LANGUAGES = list(AVAILABLE_LANGUAGES)
+DEFAULT_LANGUAGES = ["cpp17", "python3"]
 DEFAULT_SAMPLES: list[dict[str, Any]] = []
 
 
@@ -428,7 +429,9 @@ def collect_publish_errors(version: ProblemVersion) -> list[dict[str, str]]:
     if version.test_suite_id is None:
         add("TEST_SUITE_REQUIRED", "发布前必须绑定测试数据包", "test_suite_id")
     langs = version.allowed_languages or []
-    if not langs or any(lang not in AVAILABLE_LANGUAGES for lang in langs):
+    if not langs or any(
+        lang not in AVAILABLE_LANGUAGES or not supports_language(lang) for lang in langs
+    ):
         add("LANGUAGE_UNAVAILABLE", "允许语言为空或包含不可用语言", "allowed_languages")
     limits = version.limits or {}
     for field_name, (low, high) in LIMIT_RANGES.items():

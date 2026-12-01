@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
+from app.judge.execution import supports_language
 from app.models import (
     Contest,
     ContestProblem,
@@ -246,7 +247,10 @@ def _raise_fields(errors: list[dict[str, str]]) -> None:
 async def _validate_languages(db: AsyncSession, languages: list[str]) -> None:
     if not languages:
         raise _field("allowed_languages", "至少选择一种语言")
-    if any(lang not in problem_service.AVAILABLE_LANGUAGES for lang in languages):
+    if any(
+        lang not in problem_service.AVAILABLE_LANGUAGES or not supports_language(lang)
+        for lang in languages
+    ):
         raise _field("allowed_languages", "包含不可用语言")
     enabled = set(
         (
@@ -654,7 +658,7 @@ async def contest_problem_detail(
         samples=[Sample.model_validate(s) for s in version.samples],
         limits=Limits.model_validate(version.limits),
         checker=version.checker,  # type: ignore[arg-type]
-        allowed_languages=list(version.allowed_languages),
+        allowed_languages=[key for key in version.allowed_languages if supports_language(key)],
         version=VersionRef(
             id=version.id,
             version_no=version.version_no,
@@ -826,8 +830,10 @@ async def accept_contest_submission(
     if row is None:
         raise AppError("NOT_FOUND", "比赛题目不存在", 404)
     item, problem, version = row
-    if language_key not in (contest.allowed_languages or []) or language_key not in (
-        version.allowed_languages or []
+    if (
+        not supports_language(language_key)
+        or language_key not in (contest.allowed_languages or [])
+        or language_key not in (version.allowed_languages or [])
     ):
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言不在比赛或题目允许范围内", 422)
     profile = (

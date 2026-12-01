@@ -64,7 +64,9 @@ class CountingClient:
 
     async def run(self, request):
         args = [str(a) for a in request["cmd"][0].get("args", [])]
-        if args and args[0] in ("/usr/bin/g++", "/usr/bin/python3"):
+        if "Main.java" in request["cmd"][0].get("copyIn", {}) or (
+            args and args[0] in ("/usr/bin/g++", "/usr/bin/python3")
+        ):
             self.stats.compile_runs += 1
         else:
             self.stats.case_runs += 1
@@ -161,6 +163,7 @@ async def publish_custom(
     files: dict[str, bytes],
     checker: str | None = None,
     limits: dict | None = None,
+    allowed_languages: list[str] | None = None,
 ) -> str:
     detail = await create_problem(admin, slug=slug)
     problem_id = detail["id"]
@@ -182,6 +185,8 @@ async def publish_custom(
         patch["checker"] = checker
     if limits:
         patch["limits"] = limits
+    if allowed_languages:
+        patch["allowed_languages"] = allowed_languages
     patched = await write(admin, "PATCH", f"/api/v1/admin/versions/{version_id}", json=patch)
     assert patched.status_code == 200, patched.text
     published = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
@@ -190,6 +195,56 @@ async def publish_custom(
 
 
 # ---------- A3.2 结果表 ----------
+
+
+@pytest.mark.parametrize("verdict", ["AC", "WA", "CE"])
+async def test_real_java21(admin, alice, real, verdict):
+    source = """
+        import java.util.Scanner;
+        public class Main {
+            static class Sum {
+                static int add(int a, int b) { return a + b; }
+            }
+            public static void main(String[] args) {
+                Scanner in = new Scanner(System.in);
+                System.out.println(Sum.add(in.nextInt(), in.nextInt()));
+            }
+        }
+    """
+    if verdict == "WA":
+        source = source.replace("return a + b;", "return a + b + 1;")
+    elif verdict == "CE":
+        source = source.replace("return a + b;", "return ;")
+    slug = f"real-java-{verdict.lower()}"
+    problem_id = await publish_custom(
+        admin,
+        slug=slug,
+        manifest={
+            "format_version": 1,
+            "name": "Java A+B",
+            "cases": [
+                {"id": key, "input": f"tests/{key}.in", "answer": f"tests/{key}.out"}
+                for key in ("001", "002")
+            ],
+        },
+        files={
+            "tests/001.in": b"1 2\n",
+            "tests/001.out": b"3\n",
+            "tests/002.in": b"-5 7\n",
+            "tests/002.out": b"2\n",
+        },
+        allowed_languages=["java21"],
+    )
+    detail = await submit_and_run(
+        admin, alice, slug=slug, source=source, language="java21", problem_id=problem_id
+    )
+    assert detail["current_run"]["verdict"] == verdict, detail
+    assert real.compile_runs == 1
+    if verdict == "AC":
+        assert [case["verdict"] for case in detail["case_results"]] == ["AC", "AC"]
+        assert real.case_runs == 2
+    async with GoJudgeClient() as client:
+        assert await client.list_files() == {}
 
 
 @pytest.mark.parametrize(

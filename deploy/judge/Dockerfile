@@ -8,7 +8,7 @@ ARG GO_JUDGE_SHA256=b49c711f22dfce6c2d3620ff71eb9bc284de5d474ffe73b286b7ede64d72
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl g++ python3 \
+    && apt-get install -y --no-install-recommends ca-certificates curl g++ python3 openjdk-21-jdk-headless \
     && rm -rf /var/lib/apt/lists/*
 
 # 固定版本二进制并按官方 checksums.txt 校验

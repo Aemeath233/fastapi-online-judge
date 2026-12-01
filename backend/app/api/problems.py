@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
 from app.core.errors import AppError
+from app.judge.execution import supports_language
 from app.models import (
     JudgeRun,
     Problem,
@@ -367,7 +368,7 @@ async def get_problem(slug: str, db: DbSession) -> ProblemDetail:
         samples=load_samples(version.samples),
         limits=Limits.model_validate(version.limits),
         checker=version.checker,  # type: ignore[arg-type]
-        allowed_languages=list(version.allowed_languages),
+        allowed_languages=[key for key in version.allowed_languages if supports_language(key)],
         version=VersionRef(
             id=version.id,
             version_no=version.version_no,

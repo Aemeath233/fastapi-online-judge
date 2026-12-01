@@ -129,5 +129,9 @@ def detect_platform(settings: Settings | None = None) -> Literal["linux", "windo
     return (settings or get_settings()).oj_judge_platform
 
 
+def supports_language(key: str) -> bool:
+    return key != "java21" or detect_platform() == "linux"
+
+
 def get_execution_profile(settings: Settings | None = None) -> ExecutionProfile:
     return build_execution_profile(detect_platform(settings), settings)

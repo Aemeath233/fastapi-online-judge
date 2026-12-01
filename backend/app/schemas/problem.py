@@ -13,11 +13,11 @@ Visibility = Literal["private", "public"]
 ProblemStatus = Literal["draft", "published", "archived"]
 Checker = Literal["tokens", "exact"]
 VersionStatus = Literal["draft", "published"]
-LanguageKey = Literal["cpp17", "python3"]
+LanguageKey = Literal["cpp17", "python3", "java21"]
 PracticeStatus = Literal["solved", "attempted", "unattempted"]
 
 #: V1 固定语言（display_name；`GET /languages` 按契约 §11 留待 P3 追加实值）
-LANGUAGE_LABELS: dict[str, str] = {"cpp17": "C++17", "python3": "Python 3"}
+LANGUAGE_LABELS: dict[str, str] = {"cpp17": "C++17", "python3": "Python 3", "java21": "Java 21"}
 
 
 class Tag(BaseModel):
@@ -169,7 +169,7 @@ class ProblemPackageConfig(CreateProblemRequest):
     limits: Limits = Field(default_factory=Limits)
     checker: Checker = "tokens"
     allowed_languages: list[LanguageKey] = Field(
-        default=["cpp17", "python3"], min_length=1, max_length=2
+        default=["cpp17", "python3"], min_length=1, max_length=3
     )
 
     @field_validator("title", "input_spec_md", "output_spec_md")

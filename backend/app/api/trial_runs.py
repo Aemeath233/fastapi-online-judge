@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.api.deps import CurrentUser, DbSession
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
+from app.judge.execution import supports_language
 from app.models import LanguageProfile, Problem, ProblemVersion
 from app.schemas.trial_run import TrialRunAccepted, TrialRunRequest, TrialRunResult
 from app.services import trial_runs
@@ -36,7 +37,11 @@ async def start_trial(
             LanguageProfile.language_key == body.language_key, LanguageProfile.enabled.is_(True)
         )
     )
-    if profile is None or body.language_key not in version.allowed_languages:
+    if (
+        profile is None
+        or not supports_language(body.language_key)
+        or body.language_key not in version.allowed_languages
+    ):
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用于此题", 422)
     if len(body.source_code.encode()) > min(65536, profile.source_max_bytes):
         raise AppError("SOURCE_TOO_LARGE", "源码超出大小限制", 413)

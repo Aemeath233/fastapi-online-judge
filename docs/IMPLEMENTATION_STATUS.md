@@ -2045,3 +2045,9 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 部署定向测试 5 项通过。迁移退出 0，数据库在 `0009_study_lists`，就绪探针确认 PostgreSQL 与 Redis 可用，首页、题目与整题 ZIP 示例均为 200。经 Nginx 和真实 Worker 提交 A+B，Python #1、C++ #2 均为首次尝试 AC。
 - 测试结束后宿主约有 599 MiB 可用内存，为短时采样。邮箱 SMTP、公开 HTTPS 和持续负载待验。
 - 用户接好 HTTPS 反代后，应用仅允许 `https://oj.homeofmjr.top` 作为写操作来源，并启用 Secure 会话 Cookie。只重建了 API 容器。通过公开域名实测管理员登录 200、会话 Cookie 含 Secure / HttpOnly / SameSite=Lax、其他来源返回 403，验证会话已退出。SMTP 与持续负载仍待验。
+
+### Java 21 判题（2026-12-01）
+
+- Linux 判题镜像增加 OpenJDK 21，迁移 `0010_java21` 注册 `java21`。默认包 `Main` 的编译产物打成单一 JAR，供同一评测的多个测试点复用。Windows 原生模式不开放 Java。编辑器增加 Java 高亮和模板，题目及比赛继续各自配置允许语言。
+- 本机 WSL2 真实沙箱验证 Java AC、WA、CE、嵌套类打包、两测试点复用与缓存清理。题库、比赛、代码运行、提交和真实沙箱定向 pytest 共 119 项通过，Ruff、格式检查、mypy、前端 160 项测试与构建通过，OpenAPI 无差异。
+- ECS 更新前完成一致性备份 `20261201T104000Z`。新发布目录 `/opt/fastapi-oj/releases/java21`，应用镜像标签 `ecs-java21`，判题镜像标签 `1.14.0-java21`，判题并行仍为 1。为 A+B 发布支持 Java 的 v2，保留 v1 和已有绑定。公开 HTTPS 上 Java 样例 MATCH，正式测试提交 #3 AC 2/2，峰值约 18 MiB。Chrome 确认语言下拉框显示 Java 21、C++17、Python 3。

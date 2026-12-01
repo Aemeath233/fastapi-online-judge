@@ -33,6 +33,7 @@ export type TestSuiteUploadResponse = S['TestSuiteUploadResponse']
 export const LANGUAGE_LABELS: Record<string, string> = {
   cpp17: 'C++17',
   python3: 'Python 3',
+  java21: 'Java 21',
 }
 
 export const DIFFICULTY_LABELS: Record<Difficulty, string> = {

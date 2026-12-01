@@ -1094,5 +1094,5 @@ async def test_accept_rolls_back_all_rows_on_commit_failure(admin, alice):
 async def test_language_profiles_are_seeded():
     async with session_scope() as db:
         profiles = list((await db.execute(select(LanguageProfile))).scalars().all())
-    assert {p.language_key for p in profiles} == {"cpp17", "python3"}
+    assert {p.language_key for p in profiles} == {"cpp17", "python3", "java21"}
     assert all(p.enabled for p in profiles)

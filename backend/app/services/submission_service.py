@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
+from app.judge.execution import supports_language
 from app.models import (
     ContestProblem,
     IdempotencyRecord,
@@ -183,7 +184,7 @@ async def accept_practice_submission(
     if version is None:
         raise AppError("PROBLEM_NOT_PUBLISHED", "题目不存在或未发布", 404)
 
-    if language_key not in (version.allowed_languages or []):
+    if not supports_language(language_key) or language_key not in (version.allowed_languages or []):
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言不在题目允许范围内", 422)
     profile = (
         await db.execute(

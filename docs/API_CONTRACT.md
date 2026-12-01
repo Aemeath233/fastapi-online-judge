@@ -162,7 +162,7 @@
 | `contest_status`（管理状态） | `draft`, `published`, `cancelled` |
 | `contest_phase`（按数据库时间派生） | `upcoming`, `running`, `ended` |
 | `registration_status` | `active`, `cancelled` |
-| `language_key`（V1 固定） | `cpp17`, `python3` |
+| `language_key` | `cpp17`, `python3`, `java21`（仅 Linux 沙箱） |
 
 Verdict 语义与方案 §8.1 一致：
 
@@ -325,6 +325,8 @@ Verdict 语义与方案 §8.1 一致：
 | `enabled` | bool | 否 | 站点级开关 |
 | `source_max_bytes` | int | 否 | 默认 65536 |
 | `defaults` | Limits | 否 | 该语言默认限制 |
+
+Linux 判题支持 `java21`（Java 21）。代码入口为默认包中的 `Main` 类，按题目版本和比赛白名单开放。既有发布版本和比赛绑定继续使用发布时的配置。Windows 原生判题不启用此语言。
 
 ---
 

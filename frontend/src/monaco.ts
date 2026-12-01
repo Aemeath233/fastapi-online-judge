@@ -30,5 +30,6 @@ monaco.editor.defineTheme('oj-editor', {
 export { monaco }
 
 export function languageId(key: string): string {
+  if (key === 'java21') return 'java'
   return key === 'python3' ? 'python' : 'cpp'
 }

@@ -60,7 +60,7 @@ tests/
 | `difficulty` | 可选，`easy`、`medium` 或 `hard`，默认 `easy` |
 | `tags` | 可选，最多 8 个标签，默认空 |
 | `checker` | 可选，`tokens` 按空白分隔比较，`exact` 按原始字节比较；默认 `tokens` |
-| `allowed_languages` | 可选，为 `cpp17` 和 `python3` 的非空、不重复子集，默认两者 |
+| `allowed_languages` | 可选，支持 `cpp17`、`python3` 和 Linux 判题的 `java21`，至少选择一种且不得重复。省略时默认前两种 |
 | `limits` | 可选，使用示例中的四个正整数字段，单位为毫秒和字节。省略的字段采用示例值，发布时按系统预算复核 |
 | `visibility` | 可选，整题导入只接受 `private`，默认私有 |
 
