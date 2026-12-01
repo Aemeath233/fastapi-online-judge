@@ -2036,3 +2036,11 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 
 - 普通用户和管理员个人中心的页首操作统一使用站内链接按钮。各按钮等宽等高，查看提交使用主按钮配色，窄屏自动换行。
 - `pnpm exec vitest run src/views/ProfileView.spec.ts` 6 项通过，`pnpm build` 通过。本机 Chrome 实测管理员页三个按钮桌面均为 120 × 42 px，390 px 和 320 px 下均为 100 × 42 px，页面无横向溢出。
+
+### 阿里云 ECS 私有试运行（2026-12-01）
+
+- 基于 `db0bc82` 和本次前端镜像静态资源修复，在本机通过生产 Compose 构建 Linux amd64 镜像，经 Workbench 传输，服务器校验 SHA256 后启动独立项目 `fastapi-oj`。源码配置位于 `/opt/fastapi-oj/releases/db0bc82`，环境配置位于 `/opt/fastapi-oj/production.env`。使用独立数据卷、全新数据库和 A+B 演示题。
+- Nginx 只绑定 `127.0.0.1:18573`。Celery 和 go-judge 并行度均为 1。现有 1Panel/OpenResty 和 QQ Farm 在部署后仍运行。用户后续自行配置反代和 DNS。切换到 HTTPS 时，在环境文件增加对应的 `ALLOWED_ORIGINS` 并设置 `SESSION_COOKIE_SECURE=true`。
+- 维护命令在发布目录执行 `docker compose -p fastapi-oj --env-file /opt/fastapi-oj/production.env -f compose.prod.yml -f compose.ecs.yml ps`。初始管理员为 `ojadmin`，凭据保存在服务器 root 专用文件 `/opt/fastapi-oj/admin-initial.txt`。
+- 部署定向测试 5 项通过。迁移退出 0，数据库在 `0009_study_lists`，就绪探针确认 PostgreSQL 与 Redis 可用，首页、题目与整题 ZIP 示例均为 200。经 Nginx 和真实 Worker 提交 A+B，Python #1、C++ #2 均为首次尝试 AC。
+- 测试结束后宿主约有 599 MiB 可用内存，为短时采样。邮箱 SMTP、公开 HTTPS 和持续负载待验。

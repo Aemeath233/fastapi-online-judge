@@ -10,6 +10,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY frontend/tsconfig.json frontend/vite.config.ts frontend/vitest.config.ts frontend/index.html ./
 COPY frontend/src ./src
+COPY frontend/public ./public
 RUN pnpm build
 
 FROM nginx:1.27-alpine
