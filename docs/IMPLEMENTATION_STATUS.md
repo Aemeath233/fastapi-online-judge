@@ -2044,3 +2044,4 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 维护命令在发布目录执行 `docker compose -p fastapi-oj --env-file /opt/fastapi-oj/production.env -f compose.prod.yml -f compose.ecs.yml ps`。初始管理员为 `ojadmin`，凭据保存在服务器 root 专用文件 `/opt/fastapi-oj/admin-initial.txt`。
 - 部署定向测试 5 项通过。迁移退出 0，数据库在 `0009_study_lists`，就绪探针确认 PostgreSQL 与 Redis 可用，首页、题目与整题 ZIP 示例均为 200。经 Nginx 和真实 Worker 提交 A+B，Python #1、C++ #2 均为首次尝试 AC。
 - 测试结束后宿主约有 599 MiB 可用内存，为短时采样。邮箱 SMTP、公开 HTTPS 和持续负载待验。
+- 用户接好 HTTPS 反代后，应用仅允许 `https://oj.homeofmjr.top` 作为写操作来源，并启用 Secure 会话 Cookie。只重建了 API 容器。通过公开域名实测管理员登录 200、会话 Cookie 含 Secure / HttpOnly / SameSite=Lax、其他来源返回 403，验证会话已退出。SMTP 与持续负载仍待验。
