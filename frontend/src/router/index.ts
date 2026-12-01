@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
 import { installRouteLoadRecovery } from './loadRecovery'
+import { sessionRedirect } from './sessionAccess'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -150,14 +151,7 @@ router.beforeEach(async (to) => {
   if (store.sessionStatus === 'uninitialized' || store.sessionStatus === 'loading') {
     await store.initSession()
   }
-  if (!to.meta.requiresAuth) return true
-  if (!store.isAuthenticated) {
-    return { name: 'login', query: { next: to.fullPath } }
-  }
-  if (to.meta.requiresAdmin && !store.isAdmin) {
-    return { name: 'home' }
-  }
-  return true
+  return sessionRedirect(to, store)
 })
 
 export default router

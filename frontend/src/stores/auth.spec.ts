@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as authApi from '@/api/auth'
 import type { User } from '@/api/auth'
+import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
 vi.mock('@/api/auth', () => ({
@@ -26,6 +27,26 @@ const meOk: { user: User } = {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it('旧标签页校验返回的 401 不清除随后切换的会话', async () => {
+  setActivePinia(createPinia())
+  const store = useAuthStore()
+  vi.mocked(authApi.getMe).mockClear()
+  let reject!: (error: unknown) => void
+  vi.mocked(authApi.getMe).mockReturnValueOnce(new Promise((_, fail) => {
+    reject = fail
+  }))
+  const request = store.refreshSession()
+  const concurrent = store.refreshSession()
+  expect(authApi.getMe).toHaveBeenCalledOnce()
+  store.expireSession()
+  store.user = meOk.user
+  store.sessionStatus = 'authenticated'
+  reject(new ApiError({ code: 'AUTH_REQUIRED', message: '请登录' }, 401))
+  await Promise.all([request, concurrent])
+  expect(store.user?.id).toBe(meOk.user.id)
+  expect(store.sessionStatus).toBe('authenticated')
 })
 
 describe('initSession 失败后恢复（initPromise 释放回归）', () => {

@@ -34,7 +34,7 @@ async function onLogout(): Promise<void> {
   try {
     const loggedOut = await store.logout()
     if (!loggedOut) return
-    await router.push({ name: 'home' })
+    await router.replace({ name: 'home' })
   } catch (error) {
     ElMessage.error(error instanceof ApiError ? error.message : '退出失败，请稍后重试')
   } finally {

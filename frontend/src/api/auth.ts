@@ -62,7 +62,7 @@ export function logout(): Promise<void> {
 }
 
 export function getMe(): Promise<{ user: User }> {
-  return apiFetch('/auth/me')
+  return apiFetch('/auth/me', { cache: 'no-store', notifyUnauthorized: false })
 }
 
 export function changePassword(body: {

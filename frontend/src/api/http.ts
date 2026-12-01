@@ -32,6 +32,7 @@ export interface RequestOptions {
   /** 非安全方法必须携带的 CSRF 令牌 */
   csrf?: string | null
   signal?: AbortSignal
+  cache?: RequestCache
   headers?: Record<string, string>
   /**
    * 默认通知全局会话处理器；false 由调用方处理，函数在收到 401 时校验请求归属。
@@ -108,6 +109,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     credentials: 'include',
     signal: options.signal,
+    cache: options.cache,
   })
 
   return parseResponse<T>(response, options.notifyUnauthorized)

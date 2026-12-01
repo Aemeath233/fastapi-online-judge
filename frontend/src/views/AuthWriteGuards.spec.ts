@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   updateNickname: vi.fn(),
   changePassword: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
   success: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock('vue-router', async () => {
   const { reactive } = await vi.importActual<typeof import('vue')>('vue')
   return {
     useRoute: () => reactive({ query: {}, fullPath: '/' }),
-    useRouter: () => ({ push: mocks.push }),
+    useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
   }
 })
 
@@ -114,6 +115,7 @@ beforeEach(() => {
   mocks.updateNickname.mockReset()
   mocks.changePassword.mockReset()
   mocks.push.mockReset()
+  mocks.replace.mockReset()
   mocks.success.mockReset()
   mocks.warning.mockReset()
   mocks.error.mockReset()
@@ -167,6 +169,7 @@ describe('注册与登录防重入', () => {
     expect(mocks.login).toHaveBeenCalledOnce()
     pending.resolve()
     await flushPromises()
+    expect(mocks.replace).toHaveBeenCalledWith('/')
     wrapper.unmount()
   })
 })

@@ -24,7 +24,7 @@ async function onSubmit() {
     await store.login(form.username, form.password)
     ElMessage.success('登录成功')
     const next = typeof route.query.next === 'string' ? route.query.next : '/'
-    await router.push(next)
+    await router.replace(next)
   } catch (error) {
     if (error instanceof ApiError) {
       ElMessage.error(error.message)

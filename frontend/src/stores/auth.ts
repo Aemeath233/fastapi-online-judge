@@ -23,6 +23,7 @@ export const useAuthStore = defineStore('auth', () => {
   // 会话恢复序号：登录/注册/退出/改密后递增，作废仍在途的恢复响应（R6 迟到响应）
   let sessionSeq = 0
   let initPromise: Promise<void> | null = null
+  let refreshPromise: Promise<void> | null = null
   // CSRF 获取合并与作废：并发调用共享同一请求；轮换后在途响应不得回填旧令牌
   let csrfPromise: Promise<string> | null = null
   let csrfSeq = 0
@@ -103,6 +104,7 @@ export const useAuthStore = defineStore('auth', () => {
     sessionGeneration.value += 1
     csrfSeq += 1
     initPromise = null
+    refreshPromise = null
     csrfPromise = null
     csrfToken.value = null
   }
@@ -158,6 +160,28 @@ export const useAuthStore = defineStore('auth', () => {
     invalidateSession()
     user.value = null
     sessionStatus.value = 'anonymous'
+  }
+
+  function refreshSession(): Promise<void> {
+    if (refreshPromise) return refreshPromise
+    if (initPromise) return initPromise
+    const ticket = currentTicket()
+    const request = authApi.getMe().then(
+      ({ user: next }) => {
+        if (!ticketValid(ticket)) return
+        if (user.value?.id !== next.id || user.value?.role !== next.role) invalidateSession()
+        user.value = next
+        sessionStatus.value = 'authenticated'
+      },
+      (error: unknown) => {
+        if (!ticketValid(ticket) || !isAuthExpiry(error)) return
+        if (user.value || sessionStatus.value !== 'anonymous') expireSession()
+      },
+    ).finally(() => {
+      if (refreshPromise === request) refreshPromise = null
+    })
+    refreshPromise = request
+    return request
   }
 
   async function login(username: string, password: string): Promise<User> {
@@ -329,6 +353,7 @@ export const useAuthStore = defineStore('auth', () => {
     ensureCsrf,
     write,
     initSession,
+    refreshSession,
     login,
     register,
     logout,

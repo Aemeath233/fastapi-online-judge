@@ -9,7 +9,7 @@ import { ApiError } from '@/api/http'
 
 const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
-  push: vi.fn(),
+  replace: vi.fn(),
   error: vi.fn(),
   state: {
     authenticated: false,
@@ -35,7 +35,7 @@ vi.mock('@/stores/auth', () => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/' }),
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ replace: mocks.replace }),
 }))
 
 vi.mock('element-plus', () => ({
@@ -64,7 +64,7 @@ function deferred() {
 
 beforeEach(() => {
   mocks.logout.mockReset()
-  mocks.push.mockReset()
+  mocks.replace.mockReset()
   mocks.error.mockReset()
   mocks.state.authenticated = false
   mocks.state.admin = false
@@ -121,7 +121,7 @@ describe('AppNav', () => {
     expect(mocks.logout).toHaveBeenCalledOnce()
     pending.resolve(true)
     await flushPromises()
-    expect(mocks.push).toHaveBeenCalledWith({ name: 'home' })
+    expect(mocks.replace).toHaveBeenCalledWith({ name: 'home' })
     wrapper.unmount()
   })
 
@@ -133,7 +133,7 @@ describe('AppNav', () => {
     await wrapper.find('button.logout').trigger('click')
     await flushPromises()
     expect(mocks.error).toHaveBeenCalledWith('网络错误')
-    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.replace).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

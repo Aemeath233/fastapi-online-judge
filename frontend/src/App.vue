@@ -1,6 +1,43 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+
 import AppNav from '@/components/AppNav.vue'
+import { sessionRedirect } from '@/router/sessionAccess'
+import { useAuthStore } from '@/stores/auth'
 import '@/assets/ui.css'
+
+const router = useRouter()
+const auth = useAuthStore()
+
+async function syncSession(): Promise<void> {
+  try {
+    await auth.refreshSession()
+  } catch {
+    return
+  }
+  const route = router.currentRoute.value
+  const target = sessionRedirect(route, auth)
+  if (target) await router.replace(target)
+}
+
+function onPageShow(event: PageTransitionEvent): void {
+  if (event.persisted) void syncSession()
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'visible') void syncSession()
+}
+
+onMounted(() => {
+  window.addEventListener('pageshow', onPageShow)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('pageshow', onPageShow)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 </script>
 
 <template>
