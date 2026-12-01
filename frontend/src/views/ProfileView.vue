@@ -113,13 +113,12 @@ watch(
         </div>
         <div class="head-actions">
           <router-link class="oj-button" :to="{ name: 'study-lists' }">我的题单</router-link>
-          <router-link :to="{ name: 'settings' }">
-            <el-button plain>账号设置</el-button>
-          </router-link>
+          <router-link class="oj-button" :to="{ name: 'settings' }">账号设置</router-link>
           <router-link
+            class="oj-button oj-button--primary"
             :to="{ name: 'submissions', query: { mine: '1' } }"
           >
-            <el-button type="primary" plain>查看测试提交</el-button>
+            查看测试提交
           </router-link>
         </div>
       </header>
@@ -169,13 +168,14 @@ watch(
         </div>
         <div class="head-actions">
           <router-link v-if="!hasUsernameParam" class="oj-button" :to="{ name: 'study-lists' }">我的题单</router-link>
-          <router-link v-if="isSelf" :to="{ name: 'settings' }">
-            <el-button plain>账号设置</el-button>
+          <router-link v-if="isSelf" class="oj-button" :to="{ name: 'settings' }">
+            账号设置
           </router-link>
           <router-link
+            class="oj-button oj-button--primary"
             :to="{ name: 'submissions', query: { username: profile.user.username } }"
           >
-            <el-button type="primary" plain>查看提交</el-button>
+            查看提交
           </router-link>
         </div>
       </header>
@@ -255,6 +255,18 @@ watch(
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.head-actions .oj-button {
+  inline-size: 7.5rem;
+  padding-inline: 8px;
+}
+
+@media (max-width: 480px) {
+  .head-actions .oj-button {
+    inline-size: 6.25rem;
+    padding-inline: 6px;
+  }
 }
 
 .head {
