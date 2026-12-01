@@ -1,66 +1,100 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { ApiError } from '@/api/http'
 import { importProblemPackage } from '@/api/problems'
 import { useAuthStore } from '@/stores/auth'
 
+type Row = {
+  id: number
+  name: string
+  status: 'queued' | 'uploading' | 'imported' | 'failed'
+  problem?: { id: string; title: string }
+  error?: string
+  issues?: Array<{ message: string; path?: string }>
+}
+
 const open = defineModel<boolean>({ required: true })
-const router = useRouter()
+const emit = defineEmits<{ imported: [] }>()
 const auth = useAuthStore()
-const file = shallowRef<File | null>(null)
+const input = ref<HTMLInputElement | null>(null)
+const rows = ref<Row[]>([])
 const pending = ref(false)
-const error = ref('')
-const details = ref<Array<{ message: string; path?: string }>>([])
+const dragging = ref(false)
 let generation = 0
+let nextId = 0
 
 watch(open, () => {
   generation += 1
-  file.value = null
+  rows.value = []
   pending.value = false
-  error.value = ''
-  details.value = []
+  dragging.value = false
 }, { flush: 'sync' })
+watch(() => auth.sessionGeneration, () => { open.value = false }, { flush: 'sync' })
 onBeforeUnmount(() => { generation += 1 })
 
-function choose(event: Event) {
-  const input = event.target as HTMLInputElement
-  file.value = input.files?.[0] ?? null
-  error.value = ''
-  details.value = []
+function choose(event: Event): void {
+  const picker = event.target as HTMLInputElement
+  const files = Array.from(picker.files ?? [])
+  picker.value = ''
+  void upload(files)
 }
 
-async function submit() {
-  if (!file.value || pending.value || !auth.isAdmin) return
-  const archive = file.value
+function drop(event: DragEvent): void {
+  dragging.value = false
+  void upload(Array.from(event.dataTransfer?.files ?? []))
+}
+
+async function upload(files: File[]): Promise<void> {
+  if (!files.length || pending.value || !open.value || !auth.isAdmin) return
   const scope = generation
   const actor = auth.user?.id
   const session = auth.sessionGeneration
   const current = () =>
     generation === scope && open.value && auth.isAdmin && auth.user?.id === actor &&
     auth.sessionGeneration === session
-  error.value = ''
-  details.value = []
+
+  const batch = files.map((file) => ({
+    file,
+    id: ++nextId,
+    name: file.name,
+    status: 'queued' as const,
+  }))
+  rows.value.push(...batch.map(({ id, name, status }) => ({ id, name, status })))
+  const first = rows.value.length - batch.length
   pending.value = true
+  let imported = false
   try {
-    const result = await auth.write((csrf) => current()
-      ? importProblemPackage(archive, csrf, { notifyUnauthorized: current })
-      : Promise.resolve(null))
-    if (!current() || !result) return
-    open.value = false
-    ElMessage.success(`已导入 ${result.report.case_count} 个测试点，草稿已创建`)
-    await router.push({ name: 'admin-problem-detail', params: { id: result.problem.id } })
-  } catch (cause) {
-    if (!current()) return
-    error.value = cause instanceof ApiError ? cause.message : '网络错误，请稍后重试。'
-    if (cause instanceof ApiError) {
-      const report = cause.details as { errors?: Array<{ message: string; path?: string }> } | null
-      details.value = report?.errors?.slice(0, 12) ?? []
+    for (const [index, entry] of batch.entries()) {
+      if (!current()) return
+      const row = rows.value[first + index]
+      if (!/\.zip$/i.test(entry.name)) {
+        row.status = 'failed'
+        row.error = '请选择 .zip 文件'
+        continue
+      }
+      row.status = 'uploading'
+      try {
+        const result = await auth.write((csrf) => current()
+          ? importProblemPackage(entry.file, csrf, { notifyUnauthorized: current })
+          : Promise.resolve(null))
+        if (!current() || !result) return
+        row.problem = { id: result.problem.id, title: result.problem.title }
+        row.status = 'imported'
+        imported = true
+      } catch (cause) {
+        if (!current()) return
+        row.status = 'failed'
+        row.error = cause instanceof ApiError ? cause.message : '网络错误，请重新选择此文件重试。'
+        if (cause instanceof ApiError) {
+          const report = cause.details as { errors?: Row['issues'] } | null
+          row.issues = report?.errors?.slice(0, 12)
+        }
+      }
     }
   } finally {
     if (scope === generation) pending.value = false
+    if (imported && current()) emit('imported')
   }
 }
 </script>
@@ -69,66 +103,142 @@ async function submit() {
   <el-dialog
     v-model="open"
     title="导入整题 ZIP"
-    width="min(520px, calc(100% - 32px))"
+    width="min(560px, calc(100% - 32px))"
     destroy-on-close
     :show-close="!pending"
     :close-on-click-modal="!pending"
     :close-on-press-escape="!pending"
   >
-    <p class="description">导入后创建私有草稿。检查题面、样例和测试点后，可在详情页发布。</p>
     <p class="description">
-      ZIP 根放置 <code>problem.json</code>、<code>statement.md</code> 和 <code>tests/</code>。
+      每个 ZIP 创建一道私有草稿。ZIP 根目录需包含
+      <code>problem.json</code>、<code>statement.md</code> 和 <code>tests/</code>。
+      <a href="/examples/problem-package-v1.zip" download>下载示例</a>
     </p>
-    <a href="/examples/problem-package-v1.zip" download>下载示例 ZIP</a>
-    <form class="import-form" @submit.prevent="submit">
-      <label for="problem-import-zip">选择题目 ZIP</label>
-      <input id="problem-import-zip" type="file" accept=".zip,application/zip" :disabled="pending" @change="choose" />
-      <div v-if="error" class="import-error" role="alert">
-        <p>{{ error }}</p>
-        <ul v-if="details.length">
-          <li v-for="(issue, index) in details" :key="index">
-            <code v-if="issue.path">{{ issue.path }} </code>{{ issue.message }}
-          </li>
-        </ul>
-      </div>
-      <div class="actions">
-        <el-button :disabled="pending" @click="open = false">取消</el-button>
-        <el-button type="primary" native-type="submit" :loading="pending" :disabled="!file || pending">
-          导入草稿
-        </el-button>
-      </div>
-    </form>
+    <input
+      ref="input"
+      type="file"
+      accept=".zip,application/zip"
+      multiple
+      hidden
+      :disabled="pending"
+      @change="choose"
+    />
+    <div
+      @dragover.prevent="dragging = !pending"
+      @dragleave="dragging = false"
+      @drop.prevent="drop"
+    >
+      <button
+        type="button"
+        class="dropzone"
+        :class="{ 'is-dragging': dragging }"
+        :disabled="pending"
+        @click="input?.click()"
+      >
+        <strong>{{ pending ? '正在导入…' : '拖入 ZIP 或点击选择文件' }}</strong>
+        <span>可选多个文件，添加后立即上传</span>
+      </button>
+    </div>
+
+    <ul v-if="rows.length" class="results" aria-label="导入结果" aria-live="polite">
+      <li v-for="row in rows" :key="row.id">
+        <div class="result-heading">
+          <span>{{ row.name }}</span>
+          <span :class="{ 'import-error': row.status === 'failed' }">
+            {{ { queued: '排队中', uploading: '导入中', imported: '已导入', failed: '失败' }[row.status] }}
+          </span>
+        </div>
+        <router-link
+          v-if="row.problem && !pending"
+          :to="{ name: 'admin-problem-detail', params: { id: row.problem.id } }"
+        >
+          查看草稿：{{ row.problem.title }}
+        </router-link>
+        <div v-if="row.error" class="import-error">
+          <div>{{ row.error }}</div>
+          <ul v-if="row.issues?.length">
+            <li v-for="(issue, index) in row.issues" :key="index">
+              <code v-if="issue.path">{{ issue.path }} </code>{{ issue.message }}
+            </li>
+          </ul>
+        </div>
+      </li>
+    </ul>
+
+    <template #footer>
+      <el-button :disabled="pending" @click="open = false">关闭</el-button>
+    </template>
   </el-dialog>
 </template>
 
 <style scoped>
 .description {
-  margin: 0 0 8px;
+  margin: 0 0 14px;
   color: var(--muted);
 }
 
-.import-form {
-  margin-top: 18px;
-  display: grid;
-  gap: 8px;
-}
-
-.import-form input {
+.dropzone {
   width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 20px 12px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px dashed var(--muted);
+  border-radius: var(--radius);
+  font: inherit;
+  cursor: pointer;
 }
 
-.import-error {
-  color: var(--danger);
+.dropzone:not(:disabled):hover,
+.dropzone.is-dragging {
+  border-color: var(--accent);
+  background: var(--subtle);
+}
+
+.dropzone:disabled {
+  cursor: wait;
+}
+
+.dropzone span {
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.dropzone strong {
+  pointer-events: none;
+}
+
+.results {
+  display: grid;
+  max-height: min(34vh, 280px);
+  overflow: auto;
+  padding: 0;
+  margin: 14px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.results > li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 
-.import-error p {
-  margin: 0;
+.result-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
+.result-heading > :last-child {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.import-error,
+.result-heading > .import-error {
+  color: var(--danger);
 }
 </style>

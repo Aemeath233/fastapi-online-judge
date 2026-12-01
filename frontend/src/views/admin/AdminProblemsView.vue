@@ -146,7 +146,7 @@ onMounted(load)
         <el-button type="primary" @click="openCreate">新建题目</el-button>
       </div>
     </header>
-    <ProblemImportDialog v-model="importVisible" />
+    <ProblemImportDialog v-model="importVisible" @imported="load" />
 
     <div class="filters">
       <el-input
