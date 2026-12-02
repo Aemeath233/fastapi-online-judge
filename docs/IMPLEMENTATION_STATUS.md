@@ -2099,3 +2099,11 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - Chromium 经本机隔离 Nginx HTTPS、Mailpit STARTTLS、go-judge 单并行跑通 `frontend/e2e/rc2_smoke.py`。14 项通过，0 个未捕获页面异常。含草稿保存失败、登录接续、确认清空与恢复、题库返回和 200 HTML 重试、两种运行输入、正式练习 AC、比赛报名/撤销/再报名/自动开赛/AC/榜单自动刷新。[脱敏结果](rc2-evidence/remediation-browser.json)
 - `OJ_REAL_JUDGE=1 uv run --frozen pytest -q -x --tb=short tests/test_judge_real.py tests/test_p5_worker.py` 31 passed（47.02 秒）。暂停隔离 Worker 后，已受理的试运行于 85.41 秒观察到失败终态，恢复 Worker 后仍为 FAILED。单并行混合样本中，正式提交在试运行期间 62 ms 受理，随后排队并于 2.28 秒观察到首轮 AC。[脱敏结果](rc2-evidence/remediation-worker.json)
 - 候选签收继续跟踪同目标并发恢复（RC2-025）、实际部署拓扑的两来源代理链（RC2-027）、Windows 原生完整判题矩阵和容量复测。
+
+### RC2 阿里云部署（2026-12-02）
+
+- 部署源码 `577cde3`。按锁文件构建 Linux amd64 前后端镜像 `ecs-rc2-577cde3`，以 Workbench 上传压缩包并在 ECS 验证 SHA256、镜像 ID 和源码标签。备份 `20261202T051600Z` 已完成，含数据库转储与逐文件核对后的测试数据归档。
+- 生产 Compose 变更经解析对比，仅更新 OJ 服务的镜像引用。API、Nginx、Dispatcher 和 Worker 实际切换至 RC2。PostgreSQL、Redis、go-judge 和判题代理的容器 ID 保留，数据库版本与新镜像 head 同为 `0010_java21`。Worker 和沙箱沿用单并行，内网入口沿用 `127.0.0.1:18573`。
+- 首次切换前的字节校验发现回退配置副本多了尾随换行，原配置和运行容器仍在。按原字节重存副本后切换于 13:20:19 开始、13:22:18 完成（北京时间）。旧 Dispatcher 的退出等待拉长了切换窗口，入口期间观察到 502，切换后就绪探针恢复 200。
+- 本机通过公网 HTTPS 核对 `/login`、前端 JS、就绪和 RC2 题目 ID 筛选。公网 HTML 与容器文件的 SHA256 一致。Celery 返回 `pong`，仅 1 个节点。管理员经 HTTPS 登录成功，Python 真实试运行自定义输入 `19 23` 输出 `42`，验证会话以 204 退出。
+- 服务器保留原镜像与 `/opt/fastapi-oj/releases/rc2-577cde3/compose.ecs.rollback.yml`。回退只需恢复该 Compose 覆盖并重新应用 OJ 的四个运行服务。备份用于数据恢复演练或应急，应用版本回退无需覆盖数据库。
