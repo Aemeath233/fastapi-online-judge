@@ -69,19 +69,16 @@ onBeforeUnmount(() => {
 <template>
   <section v-loading="loading" class="standings">
     <header class="head">
-      <div>
-        <h2>比赛榜单</h2>
-        <p v-if="data" class="meta">
-          规则 {{ data.rule_version }} · 生成于 {{ formatTime(data.generated_at) }}
-        </p>
-      </div>
+      <h2>比赛榜单</h2>
       <div v-if="data" class="badges">
         <el-tag :type="data.provisional ? 'warning' : 'success'">
           {{ contestSettlementLabel(data.provisional) }}
         </el-tag>
-        <el-tag type="info" effect="plain">待判 {{ data.pending_count }}</el-tag>
+        <el-tag v-if="data.pending_count > 0" type="info" effect="plain">
+          {{ data.pending_count }} 条提交待评测
+        </el-tag>
         <el-tag v-if="data.unresolved_system_errors > 0" type="danger" effect="plain">
-          未确认系统错误 {{ data.unresolved_system_errors }}
+          {{ data.unresolved_system_errors }} 条提交待复核
         </el-tag>
         <el-button size="small" @click="load(String(route.params.id))">刷新</el-button>
       </div>
@@ -108,7 +105,7 @@ onBeforeUnmount(() => {
         type="warning"
         :closable="false"
         class="state"
-        title="榜单为临时结果，待判提交或未确认系统错误可能改变名次。"
+        title="还有提交待处理，排名可能更新。"
       />
 
       <el-table :data="data.items" empty-text="暂无榜单数据" class="oj-table">
@@ -191,12 +188,6 @@ onBeforeUnmount(() => {
 
 .head h2 {
   margin: 0 0 6px;
-}
-
-.meta {
-  margin: 0;
-  font-size: 13px;
-  color: #4e5969;
 }
 
 .badges {

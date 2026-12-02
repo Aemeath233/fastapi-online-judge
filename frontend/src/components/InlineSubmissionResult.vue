@@ -204,12 +204,12 @@ onBeforeUnmount(() => {
       <span class="result-title">本次提交 #{{ submissionId }}</span>
       <el-tag :type="statusType" size="small">{{ statusLabel }}</el-tag>
       <el-tag v-if="current && current.generation > 1" size="small" type="info" effect="plain">
-        第 {{ current.generation }} 代
+        第 {{ current.generation }} 轮评测
       </el-tag>
     </div>
 
     <p v-if="showEffectiveHint" class="effective">
-      上次有效结果：{{ effectiveLabel }}（{{ effectiveTime }}）；当前进度见上方状态。
+      上次结果：{{ effectiveLabel }}（{{ effectiveTime }}）
     </p>
 
     <p v-if="resourceText || passedText || loading" class="metrics">

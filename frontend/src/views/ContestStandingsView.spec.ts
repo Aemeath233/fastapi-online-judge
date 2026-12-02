@@ -116,24 +116,24 @@ describe('ContestStandingsView 榜单状态', () => {
 
     const text = wrapper.text()
     expect(text).toContain('比赛榜单')
-    expect(text).toContain('临时榜（存在待判提交）')
-    expect(text).toContain('待判 3')
-    expect(text).toContain('未确认系统错误 1')
-    expect(text).toContain('acm-v1')
-    expect(text).toContain('榜单为临时结果')
+    expect(text).toContain('暂定排名')
+    expect(text).toContain('3 条提交待评测')
+    expect(text).toContain('1 条提交待复核')
+    expect(text).not.toContain('acm-v1')
+    expect(text).toContain('还有提交待处理')
     wrapper.unmount()
   })
 
-  it('无待判提交时显示已结算，不显示临时榜提示', async () => {
+  it('暂无待处理提交时显示当前排名，不显示暂定提示', async () => {
     mocks.getContestStandings.mockResolvedValue(standings(false))
 
     const wrapper = mountView()
     await flushPromises()
 
     const text = wrapper.text()
-    expect(text).toContain('已结算')
-    expect(text).not.toContain('临时榜')
-    expect(text).not.toContain('榜单为临时结果')
+    expect(text).toContain('当前排名')
+    expect(text).not.toContain('暂定排名')
+    expect(text).not.toContain('还有提交待处理')
     wrapper.unmount()
   })
 

@@ -17,7 +17,6 @@ const loading = ref(false)
 const errorMessage = ref('')
 const items = ref<ContestListItem[]>([])
 const total = ref(0)
-const serverTime = ref('')
 
 const filters = reactive<{
   phase: ContestPhase | ''
@@ -47,7 +46,6 @@ async function load(): Promise<void> {
     })
     items.value = data.items
     total.value = data.total
-    serverTime.value = data.items[0]?.server_time ?? ''
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
@@ -71,12 +69,7 @@ onMounted(load)
 <template>
   <section class="contests">
     <header class="head page-head">
-      <div>
-        <h1 class="page-title">比赛</h1>
-        <p class="meta">
-          服务器时间：{{ formatTime(serverTime) }} · 赛前仅显示题目数量
-        </p>
-      </div>
+      <h1 class="page-title">比赛</h1>
       <div class="filters">
         <el-select v-model="filters.phase" placeholder="阶段" class="select" @change="search">
           <el-option label="全部阶段" value="" />
@@ -106,7 +99,7 @@ onMounted(load)
       v-loading="loading"
       :data="items"
       row-key="id"
-      empty-text="暂无比赛"
+      :empty-text="filters.phase ? '这个阶段暂无比赛' : '暂无比赛'"
       class="table oj-table"
       @row-click="(row: ContestListItem) => router.push(`/contests/${row.id}`)"
     >
@@ -179,12 +172,6 @@ onMounted(load)
 
 .head h2 {
   margin: 0 0 6px;
-}
-
-.meta {
-  margin: 0;
-  font-size: 13px;
-  color: #4e5969;
 }
 
 .filters {

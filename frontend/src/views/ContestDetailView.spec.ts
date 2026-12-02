@@ -225,7 +225,7 @@ describe('ContestDetailView 赛中报名', () => {
     try {
       await flushPromises()
       expect(mocks.listContestProblems).not.toHaveBeenCalled()
-      expect(wrapper.text()).toContain('赛前仅显示题目数量')
+      expect(wrapper.text()).toContain('题，开赛后可查看')
     } finally {
       wrapper.unmount()
     }

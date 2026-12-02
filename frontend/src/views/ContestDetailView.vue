@@ -192,8 +192,6 @@ onBeforeUnmount(() => {
           <h2>{{ contest.title }}</h2>
           <p class="meta">
             <el-tag size="small">{{ CONTEST_PHASE_LABELS[contest.phase as ContestPhase] }}</el-tag>
-            <span class="divider">·</span>
-            服务器时间：{{ formatTime(contest.server_time) }}
           </p>
         </div>
         <div class="actions">
@@ -287,7 +285,7 @@ onBeforeUnmount(() => {
       <section class="block">
         <h3>比赛题目</h3>
         <p v-if="isUpcoming" class="count">
-          赛前仅显示题目数量：共 {{ contest.problem_count }} 题，开始后显示题目标题。
+          共 {{ contest.problem_count }} 题，开赛后可查看。
         </p>
         <template v-else>
           <el-alert
@@ -356,10 +354,6 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 13px;
   color: #4e5969;
-}
-
-.divider {
-  margin: 0 6px;
 }
 
 .actions {

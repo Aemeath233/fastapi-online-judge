@@ -66,7 +66,7 @@ export function registrationLabel(registration: RegistrationInfo | null): string
 
 /** 榜单结算状态：存在待判提交或未确认 SE 时为临时榜。 */
 export function contestSettlementLabel(provisional: boolean): string {
-  return provisional ? '临时榜（存在待判提交）' : '已结算'
+  return provisional ? '暂定排名' : '当前排名'
 }
 
 /** 罚时秒数展示（mm 分 ss 秒）。 */

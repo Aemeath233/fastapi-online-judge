@@ -11,9 +11,6 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const includeZero = ref(true)
-const generatedAt = ref('')
-const cacheHit = ref(false)
-const ruleVersion = ref('')
 
 function formatTime(value: string | null): string {
   if (!value) return '—'
@@ -32,9 +29,6 @@ async function load(): Promise<void> {
     })
     items.value = data.items
     total.value = data.total
-    generatedAt.value = data.generated_at
-    cacheHit.value = data.cache_hit
-    ruleVersion.value = data.rule_version
   } catch (error) {
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
@@ -58,17 +52,11 @@ onMounted(() => void load())
 <template>
   <section class="rankings">
     <header class="head page-head">
-      <div>
-        <h1 class="page-title">练习排行榜</h1>
-        <p class="meta">
-          规则 {{ ruleVersion || 'practice-v1' }} · 生成于 {{ formatTime(generatedAt) }}
-          <el-tag v-if="cacheHit" size="small" type="info" effect="plain">缓存</el-tag>
-        </p>
-      </div>
+      <h1 class="page-title">练习排行榜</h1>
       <div class="actions">
         <el-switch
           v-model="includeZero"
-          active-text="显示零通过"
+          active-text="显示尚未通过题目的用户"
           @change="search"
         />
         <el-button :loading="loading" @click="load">刷新</el-button>
@@ -83,7 +71,7 @@ onMounted(() => void load())
       class="state"
     />
 
-    <el-table v-loading="loading" :data="items" class="oj-table" empty-text="暂无排行数据">
+    <el-table v-loading="loading" :data="items" class="oj-table" empty-text="暂无排名">
       <el-table-column prop="rank" label="排名" width="64" />
       <el-table-column label="用户" min-width="168">
         <template #default="{ row }">
@@ -94,11 +82,11 @@ onMounted(() => void load())
         </template>
       </el-table-column>
       <el-table-column prop="solved" label="通过题数" width="110" />
-      <el-table-column label="最近 AC" width="200">
+      <el-table-column label="最近通过" width="200">
         <template #default="{ row }">{{ formatTime(row.last_ac_at) }}</template>
       </el-table-column>
       <el-table-column prop="practice_submissions" label="练习提交" width="110" />
-      <el-table-column prop="practice_accepted" label="有效 AC" width="110" />
+      <el-table-column prop="practice_accepted" label="通过次数" width="110" />
     </el-table>
 
     <div class="pager">
@@ -129,12 +117,6 @@ onMounted(() => void load())
   align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
-}
-
-.meta {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
 }
 
 .actions {

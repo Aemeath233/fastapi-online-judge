@@ -134,7 +134,7 @@ describe('InlineSubmissionResult', () => {
     )
     const wrapper = mountResult()
     await flushPromises()
-    expect(wrapper.text()).toContain('上次有效结果')
+    expect(wrapper.text()).toContain('上次结果：通过')
     wrapper.unmount()
   })
 

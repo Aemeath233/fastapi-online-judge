@@ -137,7 +137,7 @@ watch(
       <el-alert
         type="info"
         :closable="false"
-        title="本人统计包含比赛等非公开上下文，公开榜只统计公开练习题"
+        title="这里也统计比赛提交。练习榜只统计公开练习题。"
       />
       <div class="stats-grid">
         <el-card shadow="never" class="stat">
@@ -149,11 +149,11 @@ watch(
           <p class="stat-value">{{ myProfile.own_stats.practice_submissions }}</p>
         </el-card>
         <el-card shadow="never" class="stat">
-          <p class="stat-label">有效 AC</p>
+          <p class="stat-label">通过次数</p>
           <p class="stat-value">{{ myProfile.own_stats.practice_accepted }}</p>
         </el-card>
         <el-card shadow="never" class="stat">
-          <p class="stat-label">最近 AC</p>
+          <p class="stat-label">最近通过</p>
           <p class="stat-value small">{{ formatTime(myProfile.own_stats.last_ac_at) }}</p>
         </el-card>
       </div>
@@ -194,11 +194,11 @@ watch(
           <p class="stat-value">{{ profile.stats.practice_submissions }}</p>
         </el-card>
         <el-card shadow="never" class="stat">
-          <p class="stat-label">有效 AC</p>
+          <p class="stat-label">通过次数</p>
           <p class="stat-value">{{ profile.stats.practice_accepted }}</p>
         </el-card>
         <el-card shadow="never" class="stat">
-          <p class="stat-label">最近 AC</p>
+          <p class="stat-label">最近通过</p>
           <p class="stat-value small">{{ formatTime(profile.stats.last_ac_at) }}</p>
         </el-card>
       </div>
@@ -208,7 +208,7 @@ watch(
         <el-alert
           type="info"
           :closable="false"
-          title="本人统计包含比赛等非公开上下文，公开榜只统计公开练习题"
+          title="这里也统计比赛提交。练习榜只统计公开练习题。"
         />
         <div class="stats-grid">
           <el-card shadow="never" class="stat">
@@ -220,11 +220,11 @@ watch(
             <p class="stat-value">{{ ownStats.practice_submissions }}</p>
           </el-card>
           <el-card shadow="never" class="stat">
-            <p class="stat-label">有效 AC</p>
+            <p class="stat-label">通过次数</p>
             <p class="stat-value">{{ ownStats.practice_accepted }}</p>
           </el-card>
           <el-card shadow="never" class="stat">
-            <p class="stat-label">最近 AC</p>
+            <p class="stat-label">最近通过</p>
             <p class="stat-value small">{{ formatTime(ownStats.last_ac_at) }}</p>
           </el-card>
         </div>
@@ -237,7 +237,7 @@ watch(
             <router-link :to="`/problems/${row.slug}`">{{ row.title }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column label="首次有效 AC" width="200">
+        <el-table-column label="首次通过时间" width="200">
           <template #default="{ row }">{{ formatTime(row.first_ac_at) }}</template>
         </el-table-column>
         <el-table-column prop="slug" label="Slug" width="180" />

@@ -251,18 +251,18 @@ onBeforeUnmount(() => {
         class="state"
         title="重判进行中"
       >
-        当前展示上一份有效结果（{{ effective ? formatTime(effective.finished_at) : '—' }}），
-        新结果发布后自动切换。
+        暂时显示上次结果（{{ effective ? formatTime(effective.finished_at) : '—' }}），
+        新结果生效后会更新。
       </el-alert>
 
       <el-descriptions v-if="detail" :column="3" border class="summary">
-        <el-descriptions-item label="当前代">
-          #{{ current?.generation }} / {{ current?.attempt_count }} 次尝试
+        <el-descriptions-item label="评测轮次">
+          第 {{ current?.generation }} 轮 · 已尝试 {{ current?.attempt_count }} 次
         </el-descriptions-item>
-        <el-descriptions-item label="当前资源">
+        <el-descriptions-item label="用时 / 内存">
           {{ current ? resource(current) : '—' }}
         </el-descriptions-item>
-        <el-descriptions-item label="有效结果">
+        <el-descriptions-item label="计入成绩的结果">
           {{ effective ? `${effective.verdict ?? '—'} · ${formatTime(effective.finished_at)}` : '—' }}
         </el-descriptions-item>
       </el-descriptions>
