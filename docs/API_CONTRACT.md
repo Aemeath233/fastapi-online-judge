@@ -731,6 +731,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | GET | `/admin/problems` | `page, page_size, q?, status?, visibility?`，含私有/草稿 | 200 分页 |
 | POST | `/admin/problems` | `{title, slug, difficulty, visibility, tags?}` | 201 `AdminProblemDetail`（创建首个草稿版本） |
 | POST | `/admin/problems/import` | `multipart/form-data` 的 `file`（整题 ZIP） | 201 `ProblemImportResponse`（`{problem: AdminProblemDetail, report: ValidationReport}`，新建私有 v1 草稿并绑定测试集） |
+| POST | `/admin/problems/publish-batch` | `{items: [{problem_id, version_id}], visibility}`，批量首次发布 | 200 `PublishProblemBatchResponse` |
 | GET | `/admin/problems/{id}` | 含所有版本摘要、当前发布版本 | 200 |
 | PATCH | `/admin/problems/{id}` | 题目级字段 | 200 |
 | POST | `/admin/problems/{id}/versions` | `{change_note?}`；已有草稿 → 409 `NO_DRAFT_VERSION` 的反面：409 `DRAFT_ALREADY_EXISTS`；克隆当前发布版本，无发布版本则空模板 | 201 `AdminVersionDetail` |
@@ -755,6 +756,12 @@ worst_case_seconds =
 - **已有发布题目**不做追溯校验：已发布版本保持只读可访问、历史提交与重判仍按原版本执行；新建草稿版本在下一次 publish 时按上述规则校验。若历史版本超出预算，重判可能以 SE 结束，需管理员评估后发布新版本或受控提高预算。
 
 状态转换：`draft → published`（publish 后禁止 PATCH，违者 409 `VERSION_NOT_DRAFT`）。题目 `status`：`draft → published → archived`，发布仅通过版本 publish 联动（首个版本发布时题目转 `published`）。
+
+批量首次发布受管理端统一权限、Origin 和 CSRF 校验保护。每次提交 1–100 道题，题目 ID 不得重复，编号使用十进制字符串（兼容 JSON 整数），范围 `1..9223372036854775807`。请求结构校验失败返回 422，任何题目均不写入。
+
+- `visibility` 必填。可选值为 `keep`（保留每题当前可见性）、`public`、`private`。可见性与该题的首次发布在同一事务写入。
+- 每道题锁定并复核指定的草稿版本归属、题目仍未发布且未归档，再执行单题发布的所有校验和审计。修改已发布题目的版本沿用单题发布入口。
+- 成功与业务失败按请求顺序返回 `{items: [{problem_id, version_id, error}]}`。`error=null` 表示该题发布成功，否则为 `{code, message, details}`。不存在的题目或不属于该题的版本为 `NOT_FOUND`，已经发布或已归档的题目为 `PROBLEM_NOT_DRAFT`，其余校验沿用单题发布错误。逐题提交，失败项不影响其他题目。请求异常中断时，已提交的题目保留，调用方应刷新列表确认状态。
 
 ### 10.2 数据包上传与验证
 

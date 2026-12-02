@@ -29,6 +29,7 @@ ADMIN_ROUTES = [
     ("GET", "/api/v1/admin/problems", {}),
     ("POST", "/api/v1/admin/problems", {"json": {"title": "t", "slug": "route-t"}}),
     ("POST", "/api/v1/admin/problems/import", {}),
+    ("POST", "/api/v1/admin/problems/publish-batch", {"json": {}}),
     ("GET", "/api/v1/admin/problems/1", {}),
     ("PATCH", "/api/v1/admin/problems/1", {"json": {"title": "t"}}),
     ("DELETE", "/api/v1/admin/problems/1", {}),
@@ -41,6 +42,7 @@ ADMIN_ROUTES = [
 ]
 
 IMPORT_URL = "/api/v1/admin/problems/import"
+BATCH_PUBLISH_URL = "/api/v1/admin/problems/publish-batch"
 IMPORT_EXAMPLE = (
     Path(__file__).resolve().parents[2] / "frontend/public/examples/problem-package-v1.zip"
 )
@@ -170,8 +172,7 @@ async def upload_suite(admin: httpx.AsyncClient, problem_id: str) -> dict:
     return r.json()
 
 
-async def publish_flow(admin: httpx.AsyncClient, *, slug: str, **kwargs) -> tuple[str, str, str]:
-    """建题 -> 上传数据包 -> 编辑草稿 -> 发布，返回 (problem_id, version_id, suite_id)。"""
+async def prepare_draft(admin: httpx.AsyncClient, *, slug: str, **kwargs) -> tuple[str, str, str]:
     detail = await create_problem(admin, slug=slug, **kwargs)
     problem_id = detail["id"]
     version_id = detail["versions"][0]["id"]
@@ -186,15 +187,98 @@ async def publish_flow(admin: httpx.AsyncClient, *, slug: str, **kwargs) -> tupl
         },
     )
     assert r.status_code == 200, r.text
+    return problem_id, version_id, uploaded["test_suite_id"]
+
+
+async def publish_flow(admin: httpx.AsyncClient, *, slug: str, **kwargs) -> tuple[str, str, str]:
+    """建题 -> 上传数据包 -> 编辑草稿 -> 发布，返回 (problem_id, version_id, suite_id)。"""
+    problem_id, version_id, suite_id = await prepare_draft(admin, slug=slug, **kwargs)
     r = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
     assert r.status_code == 200, r.text
-    return problem_id, version_id, uploaded["test_suite_id"]
+    return problem_id, version_id, suite_id
 
 
 async def audit_actions() -> list[str]:
     async with session_scope() as db:
         rows = (await db.execute(select(AuditLog.action))).scalars().all()
     return list(rows)
+
+
+async def test_bulk_publish_handles_invalid_rows_and_applies_visibility_atomically(admin, client):
+    first, first_version, _ = await prepare_draft(admin, slug="batch-first", visibility="private")
+    last, last_version, _ = await prepare_draft(admin, slug="batch-last", visibility="private")
+    invalid = await create_problem(admin, slug="batch-invalid", visibility="private")
+    wrong = await create_problem(admin, slug="batch-wrong", visibility="private")
+    targets = [
+        {"problem_id": first, "version_id": first_version},
+        {"problem_id": invalid["id"], "version_id": invalid["draft_version"]["id"]},
+        {"problem_id": wrong["id"], "version_id": last_version},
+        {"problem_id": last, "version_id": last_version},
+    ]
+    body = {"items": targets, "visibility": "public"}
+    denied = await admin.post(BATCH_PUBLISH_URL, json=body, headers={"Origin": ORIGIN})
+    assert denied.status_code == 403
+
+    response = await write(admin, "POST", BATCH_PUBLISH_URL, json=body)
+    assert response.status_code == 200, response.text
+    results = response.json()["items"]
+    assert [
+        {k: item[k] for k in target} for item, target in zip(results, targets, strict=True)
+    ] == (targets)
+    assert [item["error"]["code"] if item["error"] else None for item in results] == [
+        None,
+        "VALIDATION_ERROR",
+        "NOT_FOUND",
+        None,
+    ]
+    assert results[1]["error"]["details"]["errors"]
+    assert (await client.get("/api/v1/problems/batch-first")).status_code == 200
+    assert (await client.get("/api/v1/problems/batch-last")).status_code == 200
+    for problem in [invalid, wrong]:
+        detail = (await admin.get(f"/api/v1/admin/problems/{problem['id']}")).json()
+        assert detail["status"] == "draft" and detail["visibility"] == "private"
+    assert (await audit_actions()).count("version.publish") == 2
+
+    replay = await write(
+        admin, "POST", BATCH_PUBLISH_URL, json={"items": targets[:1], "visibility": "private"}
+    )
+    assert replay.json()["items"][0]["error"]["code"] == "PROBLEM_NOT_DRAFT"
+    assert (await client.get("/api/v1/problems/batch-first")).status_code == 200
+    assert (await audit_actions()).count("version.publish") == 2
+
+
+async def test_bulk_publish_validates_all_ids_before_writes_and_preserves_visibility(admin, client):
+    problem_id, version_id, _ = await prepare_draft(
+        admin, slug="batch-private", visibility="private"
+    )
+    target = {"problem_id": problem_id, "version_id": version_id}
+    for items in [
+        [target, target],
+        [target, {"problem_id": "9223372036854775808", "version_id": "1"}],
+        [target, {"problem_id": "01", "version_id": "1"}],
+        [target, {"problem_id": True, "version_id": "1"}],
+        [],
+        [target] * 101,
+    ]:
+        rejected = await write(
+            admin, "POST", BATCH_PUBLISH_URL, json={"items": items, "visibility": "public"}
+        )
+        assert rejected.status_code == 422
+    assert "version.publish" not in await audit_actions()
+
+    headers = await get_csrf(admin)
+    body = {"items": [target], "visibility": "keep"}
+    responses = await asyncio.gather(
+        *(admin.post(BATCH_PUBLISH_URL, json=body, headers=headers) for _ in range(2))
+    )
+    assert all(response.status_code == 200 for response in responses)
+    errors = [response.json()["items"][0]["error"] for response in responses]
+    assert errors.count(None) == 1
+    assert next(error for error in errors if error)["code"] == "PROBLEM_NOT_DRAFT"
+    assert (await audit_actions()).count("version.publish") == 1
+    detail = (await admin.get(f"/api/v1/admin/problems/{problem_id}")).json()
+    assert detail["status"] == "published" and detail["visibility"] == "private"
+    assert (await client.get("/api/v1/problems/batch-private")).status_code == 404
 
 
 # ---------- 越权与 CSRF ----------

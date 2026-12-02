@@ -17,6 +17,8 @@ export type ProblemDetail = S['ProblemDetail']
 export type ProblemPage = S['Page_ProblemListItem_']
 export type AdminProblemDetail = S['AdminProblemDetail']
 export type AdminProblemPage = S['Page_AdminProblemDetail_']
+export type PublishProblemBatchRequest = S['PublishProblemBatchRequest']
+export type PublishProblemBatchResponse = S['PublishProblemBatchResponse']
 export type AdminVersionSummary = S['AdminVersionSummary']
 export type AdminVersionDetail = S['AdminVersionDetail']
 export type VersionListResponse = S['VersionListResponse']
@@ -115,6 +117,14 @@ export function createProblem(
   csrf: string | null,
 ): Promise<AdminProblemDetail> {
   return apiFetch('/admin/problems', { method: 'POST', body, csrf })
+}
+
+export function publishProblemBatch(
+  body: PublishProblemBatchRequest,
+  csrf: string,
+  options: UnauthorizedOptions = {},
+): Promise<PublishProblemBatchResponse> {
+  return apiFetch('/admin/problems/publish-batch', { method: 'POST', body, csrf, ...options })
 }
 
 export function adminGetProblem(

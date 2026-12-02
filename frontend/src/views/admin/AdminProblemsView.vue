@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -9,9 +9,12 @@ import {
   PROBLEM_STATUS_LABELS,
   adminListProblems,
   createProblem,
+  publishProblemBatch,
   type AdminProblemDetail,
   type Difficulty,
   type ProblemStatus,
+  type PublishProblemBatchRequest,
+  type PublishProblemBatchResponse,
   type Visibility,
 } from '@/api/problems'
 import ProblemImportDialog from '@/components/ProblemImportDialog.vue'
@@ -24,6 +27,7 @@ const loading = ref(false)
 const errorMessage = ref('')
 const items = ref<Awaited<ReturnType<typeof adminListProblems>>['items']>([])
 const total = ref(0)
+let listSequence = 0
 
 const filters = reactive<{
   q: string
@@ -32,6 +36,106 @@ const filters = reactive<{
   page: number
   pageSize: number
 }>({ q: '', status: null, visibility: null, page: 1, pageSize: 20 })
+const appliedFilters = ref({ q: filters.q, status: filters.status, visibility: filters.visibility })
+
+const batchLimit = 100
+type Target = PublishProblemBatchRequest['items'][number] & { title: string }
+const selected = ref(new Map<string, Target>())
+const batchVisible = ref(false)
+const batchPending = ref(false)
+const batchTargets = ref<Target[]>([])
+const batchVisibility = ref<PublishProblemBatchRequest['visibility']>('keep')
+const batchResult = ref<PublishProblemBatchResponse | null>(null)
+const batchError = ref('')
+const eligibleOnPage = computed(() => items.value.filter((row) => Boolean(draftTarget(row))))
+const selectedOnPage = computed(
+  () => eligibleOnPage.value.filter((row) => selected.value.has(row.id)).length,
+)
+const allOnPage = computed(
+  () => selectedOnPage.value > 0 && selectedOnPage.value === eligibleOnPage.value.length,
+)
+const publishFailures = computed(() => batchResult.value?.items.filter((item) => item.error) ?? [])
+const publishSuccesses = computed(
+  () => (batchResult.value?.items.length ?? 0) - publishFailures.value.length,
+)
+let active = true
+
+function draftTarget(row: AdminProblemDetail): Target | undefined {
+  if (row.status !== 'draft' || !row.draft_version) return
+  return { problem_id: row.id, version_id: row.draft_version.id, title: row.title }
+}
+
+function setSelected(row: AdminProblemDetail, checked: boolean) {
+  const target = draftTarget(row)
+  if (!target || loading.value || batchPending.value) return
+  if (!checked) selected.value.delete(row.id)
+  else if (selected.value.size < batchLimit) selected.value.set(row.id, target)
+}
+
+function selectPage(checked: boolean) {
+  for (const row of eligibleOnPage.value) setSelected(row, checked)
+}
+
+function openBatch() {
+  if (!selected.value.size || batchPending.value || loading.value) return
+  batchTargets.value = [...selected.value.values()]
+  batchVisibility.value = 'keep'
+  batchResult.value = null
+  batchError.value = ''
+  batchVisible.value = true
+}
+
+function batchFailureMessage(error: PublishProblemBatchResponse['items'][number]['error']) {
+  const details = error?.details as { errors?: Array<{ message: string }> } | null
+  return details?.errors?.[0]?.message ?? error?.message
+}
+
+async function submitBatch() {
+  if (!store.isAdmin || !batchVisible.value || batchPending.value || batchResult.value || batchError.value) return
+  const sessionGeneration = store.sessionGeneration
+  const actor = store.user?.id
+  const current = () =>
+    active && store.isAdmin && store.user?.id === actor && store.sessionGeneration === sessionGeneration
+  const body: PublishProblemBatchRequest = {
+    items: batchTargets.value.map(({ problem_id, version_id }) => ({ problem_id, version_id })),
+    visibility: batchVisibility.value,
+  }
+  batchPending.value = true
+  try {
+    const result = await store.write((csrf) =>
+      current() ? publishProblemBatch(body, csrf, { notifyUnauthorized: current }) : Promise.resolve(null),
+    )
+    if (!current() || !result) return
+    batchResult.value = result
+    for (const item of result.items) {
+      if (!item.error) selected.value.delete(item.problem_id)
+    }
+    await load()
+  } catch (error) {
+    if (!current()) return
+    batchError.value = error instanceof ApiError && error.status < 500
+      ? error.message
+      : '未收到完整发布结果。请刷新列表核对状态，再处理剩余草稿。'
+    await load()
+  } finally {
+    if (current()) batchPending.value = false
+  }
+}
+
+watch(() => [store.sessionGeneration, store.user?.id, store.isAdmin], () => {
+  listSequence += 1
+  items.value = []
+  total.value = 0
+  selected.value.clear()
+  batchVisible.value = false
+  batchPending.value = false
+  loading.value = false
+  if (store.isAdmin) void load()
+}, { flush: 'sync' })
+onBeforeUnmount(() => {
+  active = false
+  listSequence += 1
+})
 
 const dialogVisible = ref(false)
 const importVisible = ref(false)
@@ -49,26 +153,44 @@ const tagNames = ref<string[]>([])
 const newTag = ref('')
 
 async function load() {
+  const sequence = ++listSequence
+  const current = () => sequence === listSequence
   loading.value = true
   errorMessage.value = ''
   try {
     const data = await adminListProblems({
-      q: filters.q.trim() || undefined,
-      status: filters.status,
-      visibility: filters.visibility,
+      ...appliedFilters.value,
       page: filters.page,
       page_size: filters.pageSize,
     })
+    if (!current()) return
+    const lastPage = Math.max(1, Math.ceil(data.total / filters.pageSize))
+    if (filters.page > lastPage) {
+      filters.page = lastPage
+      await load()
+      return
+    }
     items.value = data.items
     total.value = data.total
+    for (const row of data.items) {
+      const target = selected.value.get(row.id)
+      if (target && target.version_id !== draftTarget(row)?.version_id) selected.value.delete(row.id)
+    }
   } catch (error) {
+    if (!current()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 function search() {
+  const next = { q: filters.q.trim(), status: filters.status, visibility: filters.visibility }
+  if (next.q !== appliedFilters.value.q || next.status !== appliedFilters.value.status ||
+    next.visibility !== appliedFilters.value.visibility) {
+    selected.value.clear()
+  }
+  appliedFilters.value = next
   filters.page = 1
   void load()
 }
@@ -130,7 +252,14 @@ async function submitCreate() {
 }
 
 function onPageChange(page: number) {
+  if (page === filters.page) return
   filters.page = page
+  void load()
+}
+
+function onSizeChange(size: number) {
+  filters.pageSize = size
+  filters.page = 1
   void load()
 }
 
@@ -172,6 +301,16 @@ onMounted(load)
       <el-button type="primary" @click="search">搜索</el-button>
     </div>
 
+    <div class="batch-actions">
+      <el-button type="primary" plain :disabled="!selected.size || loading || batchPending" @click="openBatch">
+        批量发布
+      </el-button>
+      <template v-if="selected.size">
+        <span class="selection-count">已选 {{ selected.size }} 道题{{ selected.size === batchLimit ? '，已达单次上限' : '' }}</span>
+        <el-button link :disabled="batchPending" @click="selected.clear()">清空选择</el-button>
+      </template>
+    </div>
+
     <el-alert
       v-if="errorMessage"
       type="error"
@@ -191,6 +330,27 @@ onMounted(load)
       class="table"
       @row-click="(row: AdminProblemDetail) => router.push(`/admin/problems/${row.id}`)"
     >
+      <el-table-column width="48" align="center">
+        <template #header>
+          <el-checkbox
+            aria-label="全选本页草稿"
+            :model-value="allOnPage"
+            :indeterminate="selectedOnPage > 0 && !allOnPage"
+            :disabled="!eligibleOnPage.length || loading || batchPending || (!selectedOnPage && selected.size === batchLimit)"
+            @change="(checked: unknown) => selectPage(checked === true)"
+          />
+        </template>
+        <template #default="{ row }">
+          <div v-if="draftTarget(row)" @click.stop>
+            <el-checkbox
+              :aria-label="`选择 ${row.title}`"
+              :model-value="selected.has(row.id)"
+              :disabled="loading || batchPending || (!selected.has(row.id) && selected.size === batchLimit)"
+              @change="(checked: unknown) => setSelected(row, checked === true)"
+            />
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column prop="id" label="ID" width="80" />
       <el-table-column prop="slug" label="编号" width="160" />
       <el-table-column prop="title" label="标题" min-width="200" />
@@ -213,11 +373,57 @@ onMounted(load)
       <el-pagination
         :current-page="filters.page"
         :page-size="filters.pageSize"
+        :page-sizes="[20, 50, 100]"
         :total="total"
-        layout="total, prev, pager, next"
+        layout="total, sizes, prev, pager, next"
         @current-change="onPageChange"
+        @size-change="onSizeChange"
       />
     </div>
+
+    <el-dialog
+      v-model="batchVisible"
+      title="批量发布题目"
+      width="min(520px, calc(100% - 32px))"
+      :show-close="!batchPending"
+      :close-on-click-modal="!batchPending"
+      :close-on-press-escape="!batchPending"
+    >
+      <template v-if="batchResult">
+        <p>已发布 {{ publishSuccesses }} 道，失败 {{ publishFailures.length }} 道。</p>
+        <ul v-if="publishFailures.length" class="batch-failures">
+          <li v-for="item in publishFailures" :key="item.problem_id">
+            <RouterLink :to="`/admin/problems/${item.problem_id}`">
+              {{ batchTargets.find((target) => target.problem_id === item.problem_id)?.title ?? item.problem_id }}
+            </RouterLink>
+            <span>{{ batchFailureMessage(item.error) }}</span>
+          </li>
+        </ul>
+      </template>
+      <el-alert v-else-if="batchError" type="error" :closable="false" :title="batchError" />
+      <template v-else>
+        <p>发布选中的 {{ batchTargets.length }} 道草稿。</p>
+        <el-radio-group v-model="batchVisibility" aria-label="发布后的可见性" :disabled="batchPending">
+          <el-radio value="keep">保留原可见性</el-radio>
+          <el-radio value="public">全部公开</el-radio>
+          <el-radio value="private">全部私有</el-radio>
+        </el-radio-group>
+        <p v-if="batchVisibility === 'public'">发布成功的题目会出现在公开题库。</p>
+        <p v-else-if="batchVisibility === 'keep'">私有草稿发布后仍是私有题。</p>
+      </template>
+      <template #footer>
+        <el-button :disabled="batchPending" @click="batchVisible = false">
+          {{ batchResult || batchError ? '关闭' : '取消' }}
+        </el-button>
+        <el-button
+          v-if="!batchResult && !batchError"
+          type="primary"
+          :loading="batchPending"
+          :disabled="batchPending"
+          @click="submitBatch"
+        >确认发布</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="dialogVisible" title="新建题目" width="560px">
       <el-form label-width="88px" @submit.prevent>
@@ -307,6 +513,28 @@ onMounted(load)
 
 .select {
   width: 130px;
+}
+
+.batch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.batch-failures {
+  max-height: 280px;
+  overflow: auto;
+  padding-left: 20px;
+}
+
+.batch-failures li {
+  margin-bottom: 8px;
+}
+
+.batch-failures span {
+  display: block;
 }
 
 .table {

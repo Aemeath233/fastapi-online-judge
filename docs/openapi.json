@@ -2834,6 +2834,47 @@
         }
       }
     },
+    "/api/v1/admin/problems/publish-batch": {
+      "post": {
+        "tags": [
+          "admin-problems"
+        ],
+        "summary": "Admin Publish Problem Batch",
+        "operationId": "admin_publish_problem_batch_api_v1_admin_problems_publish_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishProblemBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishProblemBatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/problems/{problem_id}": {
       "get": {
         "tags": [
@@ -7564,6 +7605,136 @@
           "stats"
         ],
         "title": "PublicProfile"
+      },
+      "PublishProblemBatchRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublishProblemTarget"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "public",
+              "private"
+            ],
+            "title": "Visibility"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "visibility"
+        ],
+        "title": "PublishProblemBatchRequest"
+      },
+      "PublishProblemBatchResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublishProblemResult"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PublishProblemBatchResponse"
+      },
+      "PublishProblemError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "details"
+        ],
+        "title": "PublishProblemError"
+      },
+      "PublishProblemResult": {
+        "properties": {
+          "problem_id": {
+            "type": "string",
+            "title": "Problem Id"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishProblemError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem_id",
+          "version_id",
+          "error"
+        ],
+        "title": "PublishProblemResult"
+      },
+      "PublishProblemTarget": {
+        "properties": {
+          "problem_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$",
+            "title": "Problem Id",
+            "description": "十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807"
+          },
+          "version_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$",
+            "title": "Version Id",
+            "description": "十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807"
+          }
+        },
+        "type": "object",
+        "required": [
+          "problem_id",
+          "version_id"
+        ],
+        "title": "PublishProblemTarget"
       },
       "RankingUser": {
         "properties": {

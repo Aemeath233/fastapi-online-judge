@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.common import BigId, UTCDateTime
+from app.schemas.common import BigId, PositiveBigId, UTCDateTime
 
 Difficulty = Literal["easy", "medium", "hard"]
 Visibility = Literal["private", "public"]
@@ -23,6 +23,41 @@ LANGUAGE_LABELS: dict[str, str] = {"cpp17": "C++17", "python3": "Python 3", "jav
 class Tag(BaseModel):
     id: BigId
     name: str
+
+
+class PublishProblemTarget(BaseModel):
+    problem_id: PositiveBigId
+    version_id: PositiveBigId
+
+
+class PublishProblemBatchRequest(BaseModel):
+    items: list[PublishProblemTarget] = Field(min_length=1, max_length=100)
+    visibility: Literal["keep", "public", "private"]
+
+    @field_validator("items")
+    @classmethod
+    def validate_unique_problems(
+        cls, items: list[PublishProblemTarget]
+    ) -> list[PublishProblemTarget]:
+        if len({item.problem_id for item in items}) != len(items):
+            raise ValueError("题目编号不能重复")
+        return items
+
+
+class PublishProblemError(BaseModel):
+    code: str
+    message: str
+    details: dict[str, Any] | list[Any] | None
+
+
+class PublishProblemResult(BaseModel):
+    problem_id: BigId
+    version_id: BigId
+    error: PublishProblemError | None
+
+
+class PublishProblemBatchResponse(BaseModel):
+    items: list[PublishProblemResult]
 
 
 class Sample(BaseModel):

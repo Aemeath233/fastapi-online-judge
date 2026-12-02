@@ -16,6 +16,7 @@ frontend/dist/
 # 环境与秘密
 .env
 .env.*
+deploy/.env.prod
 !.env.example
 !.env.*.example
 !/backend/.env.test

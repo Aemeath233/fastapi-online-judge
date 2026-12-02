@@ -2071,3 +2071,12 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 
 - 源码仓库为 [Aemeath233/fastapi-online-judge](https://github.com/Aemeath233/fastapi-online-judge)，可见性为私有。保留项目提交历史。
 - `.gitignore` 覆盖本机 AI 助手目录、真实环境配置和本地备份。环境配置示例与隔离测试配置继续随源码维护。
+
+### 导入草稿批量发布（2026-12-02）
+
+- 题目管理可多选草稿、全选本页和跨页保留选择。每页可选 20、50 或 100 条。批量首次发布每次最多 100 道，可保留原可见性、全部公开或全部设为私有。失败项显示原因和题目链接。已发布题目的修订仍从详情页发布。
+- `POST /admin/problems/publish-batch` 按选中的题目和草稿 ID 逐题锁定、校验并提交。发布与可见性同事务，成功后失效练习榜缓存，无数据库迁移。契约和 OpenAPI 已同步。
+- 后端题库管理与比赛定向 `pytest -q tests/test_admin_problems.py tests/test_contests.py` 55 项、`pytest -q tests_unit` 51 项通过。Ruff、格式检查、mypy 通过。前端 `pnpm test` 164 项、`pnpm type-check` 和 `pnpm build` 通过。恢复 `.gitignore` 中显式生产环境文件规则，继续通过部署入口断言。
+- 隔离 PostgreSQL 17 / Redis 7 + Vite preview 的 Playwright 验证覆盖 80 道题跨页勾选，79 道公开成功，1 道缺测试数据的题保留为私有草稿。390 px 视口没有页面横向溢出。
+- 用户确认后，ECS 仅切换 API 和 Nginx 至 `ecs-bulk-publish`。应用入口及批量发布前端资源经 HTTPS 返回 200，匿名批量请求返回 404；PostgreSQL、Redis、Worker、Dispatcher 与判题容器 ID 核对一致。业务发布走查使用隔离库，生产草稿由管理员确认发布。
+- 回退配置为服务器发布目录中的 `compose.ecs.before-bulk-publish.yml`，保留前一版 API 和前端镜像。

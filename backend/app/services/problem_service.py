@@ -82,18 +82,24 @@ async def _lock_problem(db: AsyncSession, problem_id: int) -> Problem:
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    return result.scalar_one()
+    problem = result.scalar_one_or_none()
+    if problem is None:
+        raise AppError("NOT_FOUND", "题目不存在", 404)
+    return problem
 
 
-async def _lock_version(db: AsyncSession, version_id: int) -> ProblemVersion:
+async def _lock_version(
+    db: AsyncSession, version_id: int, *, problem_id: int | None = None
+) -> ProblemVersion:
     """取得 ProblemVersion 行锁并刷新（PATCH/publish 必须以数据库当前状态判断）。"""
-    result = await db.execute(
-        select(ProblemVersion)
-        .where(ProblemVersion.id == version_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    return result.scalar_one()
+    query = select(ProblemVersion).where(ProblemVersion.id == version_id)
+    if problem_id is not None:
+        query = query.where(ProblemVersion.problem_id == problem_id)
+    result = await db.execute(query.with_for_update().execution_options(populate_existing=True))
+    version = result.scalar_one_or_none()
+    if version is None:
+        raise AppError("NOT_FOUND", "题目的草稿不存在", 404)
+    return version
 
 
 async def _version_problem_id(db: AsyncSession, version_id: int) -> int:
@@ -458,6 +464,31 @@ async def publish_version(
         version = await _lock_version(db, version.id)
         return await _publish_version_locked(
             db, version=version, actor_id=actor_id, request_id=request_id
+        )
+
+
+async def publish_first_version(
+    db: AsyncSession,
+    *,
+    problem_id: int,
+    version_id: int,
+    visibility: Visibility | None,
+    actor_id: int,
+    request_id: str | None,
+) -> None:
+    """发布选中的首个草稿。调用方持有存储写锁直至该题事务结束。"""
+    problem = await _lock_problem(db, problem_id)
+    if problem.status != "draft" or problem.published_version_id is not None:
+        raise _conflict("PROBLEM_NOT_DRAFT", "题目已发布或已归档")
+    version = await _lock_version(db, version_id, problem_id=problem_id)
+    await _publish_version_locked(db, version=version, actor_id=actor_id, request_id=request_id)
+    if visibility is not None and visibility != problem.visibility:
+        await patch_problem(
+            db,
+            problem=problem,
+            body=UpdateProblemRequest(visibility=visibility),
+            actor_id=actor_id,
+            request_id=request_id,
         )
 
 

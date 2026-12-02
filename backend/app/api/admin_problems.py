@@ -31,6 +31,10 @@ from app.schemas.problem import (
     ProblemImportResponse,
     ProblemPackageConfig,
     ProblemStatus,
+    PublishProblemBatchRequest,
+    PublishProblemBatchResponse,
+    PublishProblemError,
+    PublishProblemResult,
     TestSuiteUploadResponse,
     UpdateProblemRequest,
     UpdateVersionRequest,
@@ -46,6 +50,7 @@ from app.services.problem_service import (
     patch_problem,
     patch_version,
     problem_detail,
+    publish_first_version,
     publish_version,
     tags_for_problems,
     version_detail,
@@ -286,6 +291,48 @@ async def admin_import_problem(
             problem=await _admin_detail(db, problem, include_versions=True),
             report=ValidationReport.model_validate(outcome["report"]),
         )
+
+
+@router.post("/problems/publish-batch", response_model=PublishProblemBatchResponse)
+async def admin_publish_problem_batch(
+    request: Request, body: PublishProblemBatchRequest, db: DbSession, user: AdminUser
+) -> PublishProblemBatchResponse:
+    actor_id = user.id
+    request_id = getattr(request.state, "request_id", None)
+    visibility = None if body.visibility == "keep" else body.visibility
+    results = []
+    published = False
+    try:
+        for item in body.items:
+            error = None
+            async with storage.storage_write_lock():
+                try:
+                    await publish_first_version(
+                        db,
+                        problem_id=item.problem_id,
+                        version_id=item.version_id,
+                        visibility=visibility,
+                        actor_id=actor_id,
+                        request_id=request_id,
+                    )
+                    await db.commit()
+                    published = True
+                except AppError as exc:
+                    await db.rollback()
+                    if exc.status_code not in (404, 409, 422):
+                        raise
+                    error = PublishProblemError(
+                        code=exc.code, message=exc.message, details=exc.details
+                    )
+            results.append(
+                PublishProblemResult(
+                    problem_id=item.problem_id, version_id=item.version_id, error=error
+                )
+            )
+    finally:
+        if published:
+            await rankings.invalidate_practice_cache()
+    return PublishProblemBatchResponse(items=results)
 
 
 @router.get("/problems/{problem_id}", response_model=AdminProblemDetail)

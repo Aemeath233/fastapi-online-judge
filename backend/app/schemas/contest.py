@@ -3,18 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    Field,
-    PlainSerializer,
-    WithJsonSchema,
-    field_validator,
-)
+from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.common import BigId, UTCDateTime
+from app.schemas.common import BigId, PositiveBigId, UTCDateTime
 from app.schemas.problem import ProblemDetail
 from app.schemas.submission import SubmissionSummary
 
@@ -22,46 +15,6 @@ ContestStatus = Literal["draft", "published", "cancelled"]
 ContestPhase = Literal["upcoming", "running", "ended"]
 RegistrationStatus = Literal["active", "cancelled"]
 StandingProblemStatus = Literal["solved", "failed", "pending", "untouched"]
-
-MAX_BINDING_ID = 9223372036854775807
-
-
-def _parse_binding_id(value: object) -> int:
-    """十进制字符串（兼容 JSON 整数）-> int，范围 1..bigint 上限。"""
-    if isinstance(value, bool):
-        raise ValueError("必须为十进制整数")
-    if isinstance(value, int):
-        number = value
-    elif isinstance(value, str):
-        if (
-            not value
-            or not value.isascii()
-            or not value.isdigit()
-            or (len(value) > 1 and value[0] == "0")
-        ):
-            raise ValueError("必须为十进制整数")
-        number = int(value)
-    else:
-        raise ValueError("必须为十进制整数")
-    if not 1 <= number <= MAX_BINDING_ID:
-        raise ValueError(f"必须在 1..{MAX_BINDING_ID} 之间")
-    return number
-
-
-#: 比赛题目绑定输入 ID：按十进制字符串发送，兼容旧客户端 JSON 整数（API_CONTRACT §7.4）
-BindingId = Annotated[
-    int,
-    BeforeValidator(_parse_binding_id),
-    PlainSerializer(lambda v: str(v), return_type=str, when_used="json"),
-    WithJsonSchema(
-        {
-            "type": "string",
-            "pattern": "^[1-9][0-9]*$",
-            "description": "十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807",
-        },
-        mode="validation",
-    ),
-]
 
 
 class RegistrationInfo(BaseModel):
@@ -153,8 +106,8 @@ class ContestStandingsResponse(BaseModel):
 
 
 class ContestProblemWrite(BaseModel):
-    problem_id: BindingId
-    version_id: BindingId
+    problem_id: PositiveBigId
+    version_id: PositiveBigId
     label: str = Field(min_length=1, max_length=8)
 
 
