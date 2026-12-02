@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
+from zipfile import ZipFile
 
 from playwright.sync_api import BrowserContext, Page, expect, sync_playwright
 
@@ -144,14 +146,20 @@ def check_practice_drafts(page: Page, origin: str, username: str) -> None:
     owner = page.request.get(origin + API + "/users/me").json()["user"]["id"]
     key = f"oj:draft:v2:{owner}:{problem['id']}:cpp17:practice"
     page.wait_for_function("key => localStorage.getItem(key) === 'rc2_guest_to_login'", arg=key)
-    page.get_by_role("button", name="清空草稿", exact=True).click()
-    expect(editor).to_contain_text("rc2_guest_to_login")
-    page.get_by_role("button", name="确认清空", exact=True).click()
-    expect(editor).not_to_contain_text("rc2_guest_to_login")
-    page.wait_for_timeout(500)  # 超过自动保存间隔
-    assert page.evaluate("key => localStorage.getItem(key)", key) is None
-    page.get_by_role("button", name="恢复原稿", exact=True).click()
-    expect(editor).to_contain_text("rc2_guest_to_login")
+    expect(page.get_by_role("button", name="清空草稿", exact=True)).to_have_count(0)
+    expect(page.get_by_text("草稿已自动保存", exact=False)).to_have_count(0)
+    set_source(page, "rc2_code_before_close")
+    context = page.context
+    page.close(run_before_unload=True)
+    reopened = context.new_page()
+    try:
+        reopened.goto(origin + DEMO)
+        expect(reopened.locator(".monaco-editor .view-lines").first).to_contain_text(
+            "rc2_code_before_close"
+        )
+        expect(reopened.get_by_text("已恢复本地草稿", exact=True)).to_have_count(0)
+    finally:
+        reopened.close()
 
 
 def check_problem_list_navigation(page: Page, origin: str) -> None:
@@ -234,6 +242,78 @@ def check_live_contest(admin_page: Page, player: Page, origin: str, suffix: str)
     data = refresh.value.json()
     assert refresh.value.ok and data["phase"] in ("running", "ended")
     assert any(entry["solved"] == 1 for entry in data["items"])
+
+
+def check_full_markdown(admin: Page, player: Page, origin: str, suffix: str) -> None:
+    example = Path(__file__).resolve().parents[1] / "public/examples/problem-package-v1.zip"
+    slug = f"rc2-markdown-{suffix}"
+    statement = "## 题目说明\n\n可供$15$头牛吃$20$天。\n\n## 提示\n\n提示位于样例之后。"
+    archive = io.BytesIO()
+    with ZipFile(example) as source, ZipFile(archive, "w") as target:
+        config = json.loads(source.read("problem.json"))
+        config.update(slug=slug, title=f"RC2 题面 {suffix}")
+        for name in ("input_spec_md", "output_spec_md", "hint_md"):
+            config.pop(name, None)
+        target.writestr("problem.json", json.dumps(config))
+        target.writestr("statement.md", statement)
+        for name in source.namelist():
+            if name.startswith("tests/"):
+                target.writestr(name, source.read(name))
+
+    api = origin + API
+    csrf = admin.request.get(api + "/auth/csrf").json()["csrf_token"]
+    headers = {"Origin": origin, "X-CSRF-Token": csrf}
+    imported = admin.request.post(
+        api + "/admin/problems/import",
+        headers=headers,
+        multipart={
+            "file": {
+                "name": "fixture.zip",
+                "mimeType": "application/zip",
+                "buffer": archive.getvalue(),
+            }
+        },
+    )
+    assert imported.status == 201, f"Markdown ZIP import returned {imported.status}"
+    problem = imported.json()["problem"]
+    version_id = problem["draft_version"]["id"]
+    admin.goto(origin + f"/admin/problems/{problem['id']}")
+    editor = admin.locator(".statement-field textarea")
+    expect(editor).to_have_value(statement)
+    editor.focus()
+    editor.evaluate(
+        "node => node.setSelectionRange(node.value.indexOf('。'), node.value.indexOf('。'))"
+    )
+    admin.get_by_role("button", name="插入样例位置", exact=True).click()
+    expect(editor).to_have_value(re.compile(r"\[\[samples\]\]"))
+    admin.get_by_role("button", name="预览题面", exact=True).click()
+    preview = admin.locator(".statement-field .problem-statement")
+    expect(preview.locator(".katex")).to_have_count(2)
+    expect(preview.locator(".sample-section + .markdown")).to_contain_text("提示位于样例之后")
+    with admin.expect_response(
+        lambda response: (
+            response.request.method == "PATCH" and response.url.endswith("/versions/" + version_id)
+        )
+    ) as saved:
+        admin.get_by_role("button", name="保存草稿", exact=True).click()
+    assert saved.value.ok
+    published = admin.request.post(
+        api + "/admin/problems/publish-batch",
+        headers=headers,
+        data={
+            "items": [{"problem_id": problem["id"], "version_id": version_id}],
+            "visibility": "public",
+        },
+    )
+    assert published.ok and published.json()["items"] == [
+        {"problem_id": problem["id"], "version_id": version_id, "error": None}
+    ]
+    player.set_viewport_size({"width": 390, "height": 844})
+    player.goto(origin + "/problems/" + slug)
+    body = player.locator(".problem-statement")
+    expect(body.locator(".katex")).to_have_count(2)
+    expect(body.locator(".sample-section + .markdown")).to_contain_text("提示位于样例之后")
+    assert player.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
 
 
 def main() -> None:
@@ -321,7 +401,7 @@ def main() -> None:
             attach(draft_page)
             check_practice_drafts(draft_page, origin, username)
             draft_context.close()
-            report["checks"].append("draft_quota_guest_login_clear_undo")
+            report["checks"].append("draft_quota_guest_login_silent_close_reopen")
             check_problem_list_navigation(page, origin)
             report["checks"].append("catalog_back_html_protocol_error_and_retry")
             judge_practice(page, origin, report)
@@ -405,6 +485,8 @@ def main() -> None:
             report["checks"].append("admin_five_entry_points_and_ops_api")
             check_live_contest(page, recovery_page, origin, suffix)
             report["checks"].append("contest_registration_start_ac_and_board_refresh")
+            check_full_markdown(page, recovery_page, origin, suffix)
+            report["checks"].append("markdown_zip_admin_preview_samples_math_mobile")
             assert report["page_errors"] == 0
             browser.close()
     finally:

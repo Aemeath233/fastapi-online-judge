@@ -1,6 +1,6 @@
 /** 本地草稿：键包含用户/题目/语言/上下文，隔离不同身份与语言（方案 §3.3）。 */
 
-import { ref, shallowRef, watch, type Ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 
 export interface DraftKey {
   userId: string | null
@@ -40,21 +40,6 @@ export function saveDraft(key: DraftKey, source: string): boolean {
     }
   } catch {
     // 索引写失败时源码仍已保存在主键。
-  }
-  return true
-}
-
-export function clearDraft(key: DraftKey): boolean {
-  const storageKey = draftStorageKey(key)
-  try {
-    localStorage.removeItem(storageKey)
-  } catch {
-    return false
-  }
-  try {
-    localStorage.removeItem(EDITED_AT + storageKey)
-  } catch {
-    // 继续做题只读取存在的源码键。
   }
   return true
 }
@@ -175,8 +160,7 @@ export function consumeAnonymousDraft(problemId: string, context: string) {
 }
 
 export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | null) {
-  const draftHint = ref('')
-  const confirmingClear = ref(false)
+  const draftError = ref('')
   const undoSource = shallowRef<string | null>(null)
   const recoverable = shallowRef<{ source: string; label: string } | null>(null)
   const temporary = new Map<string, string>()
@@ -203,17 +187,30 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
     const key = draftStorageKey(edit.key)
     if (saveDraft(edit.key, edit.source)) {
       temporary.delete(key)
-      draftHint.value = '草稿已自动保存到本机'
+      draftError.value = ''
     } else {
       temporary.set(key, edit.source)
-      draftHint.value = '草稿保存失败，请在刷新前复制源码。'
+      draftError.value = '草稿保存失败，请在刷新前复制源码。'
     }
   }
+
+  function saveWhenHidden(): void {
+    if (document.hidden) flushDraft()
+  }
+
+  onMounted(() => {
+    window.addEventListener('pagehide', flushDraft)
+    document.addEventListener('visibilitychange', saveWhenHidden)
+  })
+  onBeforeUnmount(() => {
+    window.removeEventListener('pagehide', flushDraft)
+    document.removeEventListener('visibilitychange', saveWhenHidden)
+    flushDraft()
+  })
 
   watch(source, (value) => {
     const key = getKey()
     if (restoring || !key) return
-    confirmingClear.value = false
     undoSource.value = null
     pending = { key, source: value }
     clearTimer()
@@ -222,22 +219,19 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
 
   function loadSource(legacySlug: string, anonymousSource?: string, legacyContext?: string): void {
     flushDraft()
-    confirmingClear.value = false
     undoSource.value = null
     recoverable.value = null
     const key = getKey()
     if (!key) {
       setSource('')
-      draftHint.value = ''
+      draftError.value = ''
       return
     }
     const temporarySource = temporary.get(draftStorageKey(key))
     const draft = temporarySource ?? loadDraft(key)
     const template = LANGUAGE_TEMPLATES[key.language] ?? ''
     setSource(draft ?? template)
-    draftHint.value = temporarySource !== undefined
-      ? '草稿保存失败，请在刷新前复制源码。'
-      : draft !== null ? '已恢复本地草稿' : ''
+    draftError.value = temporarySource === undefined ? '' : '草稿保存失败，请在刷新前复制源码。'
     if (anonymousSource !== undefined) {
       if (draft === null) {
         setSource(anonymousSource)
@@ -250,24 +244,8 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
     }
     if (draft === null) {
       const legacy = legacySlug && loadLegacyDraft({ ...key, context: legacyContext ?? key.context }, legacySlug)
-      if (legacy) recoverable.value = { source: legacy, label: '按旧题号保存的草稿' }
+      if (legacy) recoverable.value = { source: legacy, label: '旧草稿' }
     }
-  }
-
-  function clearLocalDraft(): void {
-    const key = getKey()
-    if (!key) return
-    confirmingClear.value = false
-    if (!clearDraft(key)) {
-      draftHint.value = '无法清空本机草稿，当前源码已保留。'
-      return
-    }
-    clearTimer()
-    pending = null
-    temporary.delete(draftStorageKey(key))
-    undoSource.value = source.value
-    setSource(LANGUAGE_TEMPLATES[key.language] ?? '')
-    draftHint.value = '草稿已清空'
   }
 
   function restoreSource(value: string): void {
@@ -278,7 +256,7 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
     flushDraft()
   }
 
-  function undoClear(): void {
+  function undoRestore(): void {
     const previous = undoSource.value
     if (previous === null) return
     undoSource.value = null
@@ -293,5 +271,5 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
     restoreSource(candidate.source)
   }
 
-  return { draftHint, confirmingClear, undoSource, recoverable, flushDraft, loadSource, clearLocalDraft, undoClear, restoreCandidate }
+  return { draftError, undoSource, recoverable, flushDraft, loadSource, undoRestore, restoreCandidate }
 }

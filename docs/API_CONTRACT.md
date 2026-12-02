@@ -728,6 +728,8 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 题目级字段（不进版本）：`title`、`slug`、`difficulty`、`visibility`、`tags`、`status`。
 版本级字段（不可变快照）：题面三段、`hint_md`、`samples`、`limits`、`checker`、`allowed_languages`、`test_suite_id`、`change_note`。
 
+完整题面可写入 `statement_md`，旧版 `input_spec_md`、`output_spec_md` 可传空串，`hint_md` 可传 `null`。正文中单独一段的 `[[samples]]` 指定结构化样例的展示位置，省略时在文末展示，代码块和引用内的标记按原文显示。`samples` 继续作为复制和运行样例的数据来源。原有分栏题面按旧字段兼容展示。
+
 | 方法 | 路由 | 请求/说明 | 成功 |
 | --- | --- | --- | --- |
 | GET | `/admin/problems` | `page, page_size, q?, status?, visibility?`，含私有/草稿 | 200 分页 |
@@ -811,6 +813,8 @@ worst_case_seconds =
 ### 10.2.1 整题 ZIP 导入
 
 整题包的文件结构及 `problem.json` 规范见 [整题导入规范](PROBLEM_PACKAGE.md)。仅管理员可使用，写操作核验 CSRF。服务端先校验 ZIP、元数据、题面和测试点，再在存储写锁中落位测试内容，同一数据库事务创建题目、版本、测试集与审计。编号已存在返回 409 `CONFLICT`（`details.fields` 指向 `problem.json.slug`），原有题目和版本保持原状。文件或配置无效返回 422 `TEST_SUITE_INVALID` 及 `details.errors[{code,message,path?}]`，超限返回 413 `UPLOAD_TOO_LARGE`。导入始终创建私有草稿，发布和可见性由管理员在题目详情页操作。
+
+整题 ZIP V1 可在 `statement.md` 写完整题面，省略 `problem.json` 中的 `input_spec_md`、`output_spec_md` 和 `hint_md`。旧包中的分栏字段仍可导入。
 
 ### 10.3 单次重判
 

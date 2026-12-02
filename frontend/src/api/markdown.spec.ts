@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { renderMarkdown, renderSolutionMarkdown } from '@/api/markdown'
+import { problemStatementSource, renderMarkdown, renderProblemStatement, renderSolutionMarkdown } from '@/api/markdown'
 
 describe('renderMarkdown XSS 清洗', () => {
   it('剥离 script / 内联事件 / 危险协议', () => {
@@ -102,5 +102,47 @@ describe('renderMarkdown Markdown 保真（P2-R4）', () => {
   it('重复渲染同一源文得到稳定输出', () => {
     const source = '## 标题\n\n```cpp\n#include <iostream>\n```'
     expect(renderMarkdown(source)).toBe(renderMarkdown(source))
+  })
+})
+
+describe('题面公式与样例位置', () => {
+  it('渲染紧邻中文的行内公式与独立公式，代码中的美元符号保持原样', () => {
+    const source = [
+      '可供$15$头牛吃$20$天。', '', '$$', String.raw`\frac{a}{b} \le 10^9`, '$$', '', '`price=$20`',
+    ].join('\n')
+    const host = renderDoc(source)
+    expect(host.querySelectorAll('.katex')).toHaveLength(3)
+    expect(host.querySelector('.katex-display math mfrac')).not.toBeNull()
+    expect(host.querySelector('p')?.textContent).not.toContain('$15$')
+    expect(host.querySelector('code')?.textContent).toBe('price=$20')
+  })
+
+  it('坏公式不会中断后续段落，也不会创建 LaTeX 指定的外部资源', () => {
+    const host = renderDoc(String.raw`$\frac{$ $\includegraphics{https://example.com/image.png}$` + '\n\n后续正文')
+    expect(host.querySelector('img')).toBeNull()
+    expect(host.textContent).toContain('后续正文')
+  })
+
+  it('样例只认顶层独立标记，标记两侧共享 Markdown 链接定义', () => {
+    const statement = [
+      '```text', '[[samples]]', '```', '', '> [[samples]]', '',
+      '[说明][link]', '', '[[samples]]', '', '## 提示', '', '[link]: https://example.com',
+    ].join('\n')
+    const blocks = renderProblemStatement(statement)
+    expect(blocks.beforeSamples).toContain('<code class="language-text">[[samples]]')
+    expect(blocks.beforeSamples).toContain('<blockquote>')
+    expect(blocks.beforeSamples).toContain('href="https://example.com"')
+    expect(blocks.afterSamples).toContain('<h2>提示</h2>')
+  })
+
+  it('旧字段合并时保留输入输出，将提示放在样例下面', () => {
+    const source = problemStatementSource({
+      statement_md: '## 描述\n\n已有题面', input_spec_md: '无', output_spec_md: '输出整数', hint_md: '提示文本',
+    })
+    const blocks = renderProblemStatement(source)
+    expect(blocks.beforeSamples).toContain('<h2>描述</h2>')
+    expect(blocks.beforeSamples).toContain('输入格式')
+    expect(blocks.beforeSamples).toContain('输出整数')
+    expect(blocks.afterSamples).toContain('提示文本')
   })
 })

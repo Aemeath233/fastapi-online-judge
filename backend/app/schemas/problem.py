@@ -197,8 +197,8 @@ class CreateProblemRequest(BaseModel):
 class ProblemPackageConfig(CreateProblemRequest):
     format_version: Literal[1]
     visibility: Literal["private"] = "private"
-    input_spec_md: str = Field(min_length=1)
-    output_spec_md: str = Field(min_length=1)
+    input_spec_md: str = ""
+    output_spec_md: str = ""
     hint_md: str | None = None
     samples: list[SampleInput] = Field(min_length=1, max_length=20)
     limits: Limits = Field(default_factory=Limits)
@@ -207,7 +207,7 @@ class ProblemPackageConfig(CreateProblemRequest):
         default=["cpp17", "python3"], min_length=1, max_length=3
     )
 
-    @field_validator("title", "input_spec_md", "output_spec_md")
+    @field_validator("title")
     @classmethod
     def nonblank(cls, value: str) -> str:
         if not value.strip():

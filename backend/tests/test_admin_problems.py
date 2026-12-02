@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -84,6 +85,28 @@ async def test_problem_zip_import_creates_bound_private_draft(admin, client):
     ] == suite_id
     published = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
     assert published.status_code == 200, published.text
+
+
+async def test_problem_zip_accepts_full_markdown_statement(admin):
+    archive = io.BytesIO()
+    statement = "给定两个整数 $a$、$b$。\n\n[[samples]]\n\n## 提示\n\n输出它们的和。\n"
+    with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
+        config = json.loads(source.read("problem.json"))
+        for field in ("input_spec_md", "output_spec_md", "hint_md"):
+            config.pop(field, None)
+        target.writestr("problem.json", json.dumps(config))
+        target.writestr("statement.md", statement)
+        for name in source.namelist():
+            if name.startswith("tests/"):
+                target.writestr(name, source.read(name))
+
+    response = await write(admin, "POST", IMPORT_URL, files=_import_file(archive.getvalue()))
+    assert response.status_code == 201, response.text
+    version_id = response.json()["problem"]["draft_version"]["id"]
+    version = (await admin.get(f"/api/v1/admin/versions/{version_id}")).json()
+    assert version["statement_md"].strip() == statement.strip()
+    assert version["input_spec_md"] == version["output_spec_md"] == ""
+    assert version["hint_md"] is None and version["samples"][0]["output"] == "5\n"
 
 
 @pytest.mark.parametrize(

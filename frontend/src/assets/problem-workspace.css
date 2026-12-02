@@ -126,57 +126,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-.problem-workspace .block {
-  padding-top: 18px;
+.problem-workspace .problem-statement {
   margin-top: 18px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
-.problem-workspace .block h3,
 .problem-workspace .editor-head h2 {
   margin: 0;
   font-size: 1rem;
   font-weight: 700;
 }
 
-.problem-workspace .markdown {
-  max-width: 68ch;
-  overflow-wrap: anywhere;
-  line-height: 1.78;
-}
-
-.problem-workspace .markdown p {
-  margin: 8px 0;
-}
-
-.problem-workspace .markdown img {
-  max-width: 100%;
-  height: auto;
-}
-
-.problem-workspace .markdown pre,
-.problem-workspace .sample-body pre {
-  max-width: 100%;
-  margin: 0;
-  padding: 10px;
-  overflow: auto;
-  border-radius: 6px;
-  background: var(--subtle);
-}
-
-.problem-workspace pre,
-.problem-workspace code {
-  font-family: var(--mono);
-}
-
-.problem-workspace .sample {
-  margin-top: 10px;
-  --el-card-padding: 12px;
-  --el-card-border-color: var(--line);
-}
-
-.problem-workspace .sample-head,
-.problem-workspace .sample-actions,
 .problem-workspace .editor-head,
 .problem-workspace .editor-actions {
   display: flex;
@@ -185,33 +146,14 @@
   gap: 8px;
 }
 
-.problem-workspace .sample-head,
 .problem-workspace .editor-head {
   justify-content: space-between;
 }
 
-.problem-workspace .sample-head {
-  font-size: 0.875rem;
-}
-
-.problem-workspace .sample-actions .el-button + .el-button,
 .problem-workspace .editor-actions .el-button + .el-button {
   margin-left: 0;
 }
 
-.problem-workspace .sample-body {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.problem-workspace .sample-body pre {
-  min-height: 20px;
-}
-
-.problem-workspace .caption,
-.problem-workspace .explanation,
 .problem-workspace .draft-hint,
 .problem-workspace .env-hint,
 .problem-workspace .login-hint {

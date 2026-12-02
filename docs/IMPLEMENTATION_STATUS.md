@@ -2107,3 +2107,11 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 首次切换前的字节校验发现回退配置副本多了尾随换行，原配置和运行容器仍在。按原字节重存副本后切换于 13:20:19 开始、13:22:18 完成（北京时间）。旧 Dispatcher 的退出等待拉长了切换窗口，入口期间观察到 502，切换后就绪探针恢复 200。
 - 本机通过公网 HTTPS 核对 `/login`、前端 JS、就绪和 RC2 题目 ID 筛选。公网 HTML 与容器文件的 SHA256 一致。Celery 返回 `pong`，仅 1 个节点。管理员经 HTTPS 登录成功，Python 真实试运行自定义输入 `19 23` 输出 `42`，验证会话以 204 退出。
 - 服务器保留原镜像与 `/opt/fastapi-oj/releases/rc2-577cde3/compose.ecs.rollback.yml`。回退只需恢复该 Compose 覆盖并重新应用 OJ 的四个运行服务。备份用于数据恢复演练或应急，应用版本回退无需覆盖数据库。
+
+### 本机草稿和 Markdown 题面（2026-12-02）
+
+- 练习与比赛共用本机草稿生命周期。浏览器 `localStorage` 静默保存，页面隐藏、关闭或组件卸载时同步保存待写入的编辑。去掉自动保存、自动恢复成功文案及清空草稿操作。存储失败仍提示。仅有旧稿可恢复或登录前草稿冲突时显示小按钮，恢复可撤销。
+- 题管用一篇 Markdown 编辑和预览完整题面。练习、比赛与题管预览共用题面组件，`[[samples]]` 指定样例位置，省略时样例在文末。旧分栏内容兼容，保存旧格式草稿时合入 Markdown 正文。样例数据可独立复制和运行，正式评测仍用绑定测试集。
+- `markdown-it` 接入 KaTeX，支持行内与独立公式，沿用 DOMPurify 清洗。整题 ZIP V1 接受只在 `statement.md` 编排所有正文的包，兼容旧字段。无数据库迁移，OpenAPI 和生成类型无变化。
+- `pnpm test` 179 项通过。类型检查、冻结锁文件生产构建、Ruff、格式检查、mypy 通过。`pytest -q -x --tb=short tests/test_admin_problems.py tests/test_public_problems.py tests/test_contests.py tests/test_trial_runs.py` 62 项通过。
+- 隔离 WSL2 Compose 的 `frontend/e2e/rc2_smoke.py` 15 项通过，0 个未捕获页面异常。浏览器关页重开恢复最近源码，确认界面没有成功提示或清空草稿。完整 Markdown ZIP 真实导入，题管插入样例位置并预览、保存和发布，390 px 公开题面显示行内公式与样例后提示且无横向溢出。

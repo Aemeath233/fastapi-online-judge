@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
-import { renderMarkdown } from '@/api/markdown'
+import { hasSampleMarker, problemStatementSource, SAMPLE_MARKER } from '@/api/markdown'
 import {
   DIFFICULTY_LABELS,
   LANGUAGE_LABELS,
@@ -25,6 +25,7 @@ import {
   type ValidationReport,
   type Visibility,
 } from '@/api/problems'
+import ProblemStatement from '@/components/ProblemStatement.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -48,9 +49,6 @@ const problemForm = reactive<{
 
 const versionForm = reactive<{
   statement_md: string
-  input_spec_md: string
-  output_spec_md: string
-  hint_md: string
   samples: SampleInput[]
   cpu_ms: number
   wall_ms: number
@@ -61,9 +59,6 @@ const versionForm = reactive<{
   test_suite_id: string | null
 }>({
   statement_md: '',
-  input_spec_md: '',
-  output_spec_md: '',
-  hint_md: '',
   samples: [],
   cpu_ms: 1000,
   wall_ms: 3000,
@@ -134,6 +129,8 @@ const uploadError = ref('')
 const testDataInput = ref<HTMLInputElement | null>(null)
 const publishErrors = ref<{ code: string; message: string; path?: string | null }[]>([])
 const activeTab = ref<'content' | 'package'>('content')
+const showStatementPreview = ref(false)
+const statementInput = useTemplateRef<InputInstance>('statementInput')
 
 const isArchived = computed(() => problem.value?.status === 'archived')
 const canEditDraft = computed(() => version.value?.status === 'draft' && !isArchived.value)
@@ -141,7 +138,10 @@ const writing = computed(() =>
   savingProblem.value || savingVersion.value || publishing.value ||
   uploading.value || openingDraft.value || archiving.value,
 )
-const statementPreview = computed(() => renderMarkdown(versionForm.statement_md))
+const previewSamples = computed(() => versionForm.samples.map((sample, index) => ({
+  ...sample, ordinal: index + 1, explanation: sample.explanation ?? null,
+})))
+const sampleMarkerPlaced = computed(() => hasSampleMarker(versionForm.statement_md))
 
 function resetPageState(): void {
   problem.value = null
@@ -158,6 +158,7 @@ function resetPageState(): void {
   uploadError.value = ''
   publishErrors.value = []
   activeTab.value = 'content'
+  showStatementPreview.value = false
   problemForm.title = ''
   problemForm.slug = ''
   problemForm.difficulty = 'easy'
@@ -210,10 +211,7 @@ async function loadProblem(scope: OperationScope = captureScope(), preserveInfo 
 
 function fillVersion(detail: AdminVersionDetail) {
   version.value = detail
-  versionForm.statement_md = detail.statement_md
-  versionForm.input_spec_md = detail.input_spec_md
-  versionForm.output_spec_md = detail.output_spec_md
-  versionForm.hint_md = detail.hint_md ?? ''
+  versionForm.statement_md = problemStatementSource(detail)
   versionForm.samples = detail.samples.map((sample) => ({
     input: sample.input,
     output: sample.output,
@@ -279,15 +277,30 @@ function moveSample(index: number, offset: number) {
   versionForm.samples.splice(target, 0, item)
 }
 
+async function insertSampleMarker(): Promise<void> {
+  const field = statementInput.value?.textarea
+  if (!field || sampleMarkerPlaced.value) return
+  const source = field.value
+  const lineEnd = source.indexOf('\n', field.selectionStart)
+  const offset = lineEnd === -1 ? source.length : lineEnd
+  const before = source.slice(0, offset)
+  const after = source.slice(offset)
+  const prefix = before ? `${before}\n\n${SAMPLE_MARKER}` : SAMPLE_MARKER
+  versionForm.statement_md = `${prefix}\n\n${after}`
+  await nextTick()
+  field.focus()
+  field.setSelectionRange(prefix.length + 2, prefix.length + 2)
+}
+
 async function saveDraft(publishAfterSave: boolean) {
   const versionId = version.value?.id
   if (!versionId || !canEditDraft.value || loading.value || writing.value) return
   const scope = captureScope(versionId)
   const body = {
     statement_md: versionForm.statement_md,
-    input_spec_md: versionForm.input_spec_md,
-    output_spec_md: versionForm.output_spec_md,
-    hint_md: versionForm.hint_md || null,
+    input_spec_md: '',
+    output_spec_md: '',
+    hint_md: null,
     samples: versionForm.samples.map((sample) => ({ ...sample })),
     limits: {
       cpu_ms: versionForm.cpu_ms,
@@ -567,20 +580,22 @@ onBeforeUnmount(() => {
         <el-tabs v-model="activeTab">
           <el-tab-pane label="题面与设置" name="content">
             <el-form label-position="top" :disabled="!canEditDraft || loading || writing" @submit.prevent>
-              <el-form-item label="题目描述（Markdown）">
-                <el-input v-model="versionForm.statement_md" type="textarea" :rows="8" />
-              </el-form-item>
-              <el-form-item label="输入格式">
-                <el-input v-model="versionForm.input_spec_md" type="textarea" :rows="4" />
-              </el-form-item>
-              <el-form-item label="输出格式">
-                <el-input v-model="versionForm.output_spec_md" type="textarea" :rows="4" />
-              </el-form-item>
-              <el-form-item label="提示">
-                <el-input v-model="versionForm.hint_md" type="textarea" :rows="3" />
+              <el-form-item label="题面（Markdown）">
+                <div class="statement-field">
+                  <div v-if="canEditDraft" class="statement-toolbar">
+                    <el-button size="small" @click="showStatementPreview = !showStatementPreview">
+                      {{ showStatementPreview ? '编辑正文' : '预览题面' }}
+                    </el-button>
+                    <el-button v-if="!showStatementPreview && versionForm.samples.length && !sampleMarkerPlaced"
+                      size="small" @click="insertSampleMarker">插入样例位置</el-button>
+                  </div>
+                  <el-input v-if="canEditDraft && !showStatementPreview" ref="statementInput"
+                    v-model="versionForm.statement_md" type="textarea" :rows="14" />
+                  <ProblemStatement v-else class="preview" :markdown="versionForm.statement_md" :samples="previewSamples" />
+                </div>
               </el-form-item>
 
-              <el-form-item label="样例">
+              <el-form-item v-if="canEditDraft" label="样例">
                 <div class="samples">
                   <div v-for="(sample, index) in versionForm.samples" :key="index" class="sample-row">
                     <div class="sample-fields">
@@ -630,10 +645,6 @@ onBeforeUnmount(() => {
               </div>
             </el-form>
 
-            <div v-if="versionForm.statement_md" class="preview">
-              <p class="caption">题面预览</p>
-              <div class="markdown" v-html="statementPreview" />
-            </div>
           </el-tab-pane>
 
           <el-tab-pane label="测试数据" name="package">
@@ -776,17 +787,10 @@ onBeforeUnmount(() => {
   gap: 0 16px;
 }
 
-.preview {
-  border-top: 1px dashed #e5e6eb;
-  margin-top: 12px;
-  padding-top: 12px;
-}
-
-.caption {
-  margin: 0 0 6px;
-  font-size: 13px;
-  color: #4e5969;
-}
+.statement-field { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.statement-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.statement-toolbar .el-button + .el-button { margin-left: 0; }
+.preview { padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); }
 
 .markdown :deep(pre) {
   background: #f6f7f9;

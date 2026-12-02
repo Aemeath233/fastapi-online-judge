@@ -51,8 +51,6 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: mocks.confirm },
 }))
 
-vi.mock('@/api/markdown', () => ({ renderMarkdown: (value: string) => value }))
-
 vi.mock('@/api/problems', async () => {
   const actual = await vi.importActual<typeof import('@/api/problems')>('@/api/problems')
   return {

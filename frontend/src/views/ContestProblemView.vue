@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -12,10 +11,11 @@ import {
   type SubmissionAccepted,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
-import { renderMarkdown } from '@/api/markdown'
+import { problemStatementSource } from '@/api/markdown'
 import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
+import ProblemStatement from '@/components/ProblemStatement.vue'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
   consumeAnonymousDraft,
@@ -57,10 +57,7 @@ const label = computed(() => String(route.params.label ?? ''))
 // 旧草稿仍按旧比赛上下文保存，避免写进新比赛的草稿键
 const draftContext = computed(() => `contest:${problem.value?.contest_id ?? contestId.value}`)
 
-const statementHtml = computed(() => renderMarkdown(problem.value?.statement_md))
-const inputSpecHtml = computed(() => renderMarkdown(problem.value?.input_spec_md))
-const outputSpecHtml = computed(() => renderMarkdown(problem.value?.output_spec_md))
-const hintHtml = computed(() => renderMarkdown(problem.value?.hint_md))
+const statement = computed(() => problem.value ? problemStatementSource(problem.value) : '')
 
 const availableLanguages = computed(() => {
   const problemAllowed = problem.value?.allowed_languages ?? []
@@ -88,18 +85,8 @@ function limitRows(p: ContestProblemDetail) {
   ]
 }
 
-async function copy(text: string, labelText: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    ElMessage.success(`${labelText}已复制`)
-  } catch {
-    ElMessage.warning('复制失败，请手动选择文本')
-  }
-}
-
 const {
-  draftHint, confirmingClear, undoSource, recoverable, flushDraft, loadSource,
-  clearLocalDraft, undoClear, restoreCandidate,
+  draftError, undoSource, recoverable, flushDraft, loadSource, undoRestore, restoreCandidate,
 } = useProblemDraft(source, () => problem.value && language.value ? draftKey.value : null)
 
 function restoreDraft(): void {
@@ -265,13 +252,7 @@ watch(
   },
 )
 
-function saveOnPageHide(): void {
-  if (problem.value) flushDraft()
-}
-onMounted(() => window.addEventListener('pagehide', saveOnPageHide))
 onBeforeUnmount(() => {
-  window.removeEventListener('pagehide', saveOnPageHide)
-  if (problem.value) flushDraft()
   disposed = true
   loadGeneration += 1
   submitEpoch += 1
@@ -341,52 +322,7 @@ onBeforeUnmount(() => {
             </p>
           </header>
 
-          <section class="block">
-            <h3>题目描述</h3>
-            <div class="markdown" v-html="statementHtml" />
-          </section>
-          <section class="block">
-            <h3>输入格式</h3>
-            <div class="markdown" v-html="inputSpecHtml" />
-          </section>
-          <section class="block">
-            <h3>输出格式</h3>
-            <div class="markdown" v-html="outputSpecHtml" />
-          </section>
-
-          <section v-if="problem.samples.length" class="block">
-            <h3>样例</h3>
-            <el-card
-              v-for="sample in problem.samples"
-              :key="sample.ordinal"
-              class="sample"
-              shadow="never"
-            >
-              <div class="sample-head">
-                <strong>样例 {{ sample.ordinal }}</strong>
-                <div class="sample-actions">
-                  <el-button size="small" @click="copy(sample.input, '输入')">复制输入</el-button>
-                  <el-button size="small" @click="copy(sample.output, '输出')">复制输出</el-button>
-                </div>
-              </div>
-              <div class="sample-body">
-                <div>
-                  <p class="caption">输入</p>
-                  <pre>{{ sample.input }}</pre>
-                </div>
-                <div>
-                  <p class="caption">输出</p>
-                  <pre>{{ sample.output }}</pre>
-                </div>
-              </div>
-              <p v-if="sample.explanation" class="explanation">说明：{{ sample.explanation }}</p>
-            </el-card>
-          </section>
-
-          <section v-if="problem.hint_md" class="block">
-            <h3>提示</h3>
-            <div class="markdown" v-html="hintHtml" />
-          </section>
+          <ProblemStatement :markdown="statement" :samples="problem.samples" />
         </article>
       </template>
 
@@ -419,22 +355,12 @@ onBeforeUnmount(() => {
           title="当前比赛与题目没有共同允许的语言"
         />
         <CodeEditor v-model="source" :language="language" :height="392" />
-        <details v-if="recoverable" class="draft-recovery">
-          <summary>{{ recoverable.label }}</summary>
-          <pre>{{ recoverable.source }}</pre>
-          <el-button size="small" @click="restoreCandidate">用作当前草稿</el-button>
-        </details>
         <div class="editor-footer">
-          <p v-if="draftHint" class="draft-hint" role="status">{{ draftHint }}</p>
+          <p v-if="draftError" class="draft-hint" role="alert">{{ draftError }}</p>
           <div class="editor-actions">
-            <template v-if="confirmingClear">
-              <el-button size="small" @click="confirmingClear = false">取消清空</el-button>
-              <el-button size="small" :disabled="submitting" @click="clearLocalDraft">确认清空</el-button>
-            </template>
-            <el-button v-else size="small" :disabled="submitting || !language" @click="confirmingClear = true">
-              清空草稿
-            </el-button>
-            <el-button v-if="undoSource !== null" size="small" @click="undoClear">恢复原稿</el-button>
+            <el-button v-if="recoverable" size="small" text
+              :disabled="submitting" @click="restoreCandidate">恢复{{ recoverable.label }}</el-button>
+            <el-button v-if="undoSource !== null" size="small" text @click="undoRestore">撤销恢复</el-button>
             <el-button
               type="primary"
               :loading="submitting"
@@ -486,14 +412,5 @@ onBeforeUnmount(() => {
   margin-top: 8px;
 }
 
-.draft-recovery {
-  margin: 12px;
-}
 
-.draft-recovery pre {
-  max-height: 12rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 </style>

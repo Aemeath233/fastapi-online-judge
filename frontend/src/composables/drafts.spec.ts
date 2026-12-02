@@ -4,7 +4,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  clearDraft,
   draftStorageKey,
   LANGUAGE_TEMPLATES,
   legacyPracticeDrafts,
@@ -31,13 +30,13 @@ describe('本地草稿隔离', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
-  it('保存、读取与清理只影响对应键', () => {
+  it('保存与读取按语言隔离', () => {
     const other = { ...base, language: 'python3' }
     saveDraft(base, 'cpp code')
     saveDraft(other, 'python code')
     expect(loadDraft(base)).toBe('cpp code')
     expect(loadDraft(other)).toBe('python code')
-    clearDraft(base)
+    localStorage.removeItem(draftStorageKey(base))
     expect(loadDraft(base)).toBeNull()
     expect(loadDraft(other)).toBe('python code')
   })
@@ -70,7 +69,7 @@ describe('本地草稿隔离', () => {
       ['2', 'cpp17'],
     ])
     expect(legacyPracticeDrafts('1')).toEqual([{ slug: 'legacy', language: 'python3', source: 'print(42)' }])
-    clearDraft(current)
+    localStorage.removeItem(draftStorageKey(current))
     expect(recentPracticeDrafts('1').find(({ problemId }) => problemId === base.problemId)?.language).toBe('cpp17')
   })
 
@@ -85,7 +84,7 @@ describe('本地草稿隔离', () => {
       saveDraft(base, sample)
       expect(loadDraft(base)).toBe(sample)
     }
-    clearDraft(base)
+    localStorage.removeItem(draftStorageKey(base))
     expect(loadDraft(base)).toBeNull()
   })
 
