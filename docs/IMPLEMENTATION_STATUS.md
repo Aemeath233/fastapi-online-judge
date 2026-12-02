@@ -2066,3 +2066,8 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 
 - 练习榜、比赛榜和比赛列表去掉规则版本、缓存及服务器时间等内部信息。比赛详情在开赛前提示题目何时可查看，待评测或待复核的比赛榜仍会提示排名可能更新。个人页和评测结果使用「通过次数」「最近通过」「评测轮次」等直白标签。
 - `pnpm test` 164 项、`pnpm type-check`、生产镜像构建通过。ECS 前端切换至 `ecs-public-copy`，API 和 Worker 容器 ID 未变。在线上 Chrome 核对练习排行榜、比赛列表，HTTPS 就绪探针通过。
+
+### GitHub 源码归档
+
+- 源码仓库为 [Aemeath233/fastapi-online-judge](https://github.com/Aemeath233/fastapi-online-judge)，可见性为私有。保留项目提交历史。
+- `.gitignore` 覆盖本机 AI 助手目录、真实环境配置和本地备份。环境配置示例与隔离测试配置继续随源码维护。

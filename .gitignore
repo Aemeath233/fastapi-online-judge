@@ -15,9 +15,15 @@ frontend/dist/
 
 # 环境与秘密
 .env
-.env.local
-deploy/.env.prod
+.env.*
+!.env.example
+!.env.*.example
+!/backend/.env.test
 *.local
+
+# 本机 AI 助手配置与技能
+.agents/
+.codex/
 
 # 编辑器 / 系统
 .idea/
@@ -29,3 +35,5 @@ Thumbs.db
 .screenshots/
 *.log
 data/
+/backups/
+/backend/backups/
