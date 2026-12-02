@@ -2115,3 +2115,10 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - `markdown-it` 接入 KaTeX，支持行内与独立公式，沿用 DOMPurify 清洗。整题 ZIP V1 接受只在 `statement.md` 编排所有正文的包，兼容旧字段。无数据库迁移，OpenAPI 和生成类型无变化。
 - `pnpm test` 179 项通过。类型检查、冻结锁文件生产构建、Ruff、格式检查、mypy 通过。`pytest -q -x --tb=short tests/test_admin_problems.py tests/test_public_problems.py tests/test_contests.py tests/test_trial_runs.py` 62 项通过。
 - 隔离 WSL2 Compose 的 `frontend/e2e/rc2_smoke.py` 15 项通过，0 个未捕获页面异常。浏览器关页重开恢复最近源码，确认界面没有成功提示或清空草稿。完整 Markdown ZIP 真实导入，题管插入样例位置并预览、保存和发布，390 px 公开题面显示行内公式与样例后提示且无横向溢出。
+
+### 一键部署与题面版本上线（2026-12-02）
+
+- 新增 `deploy/ecs-update.ps1` 和服务器侧 `deploy/ecs-switch.sh`。PowerShell 从指定 Git 提交构建 Linux amd64 镜像，经 Workbench 上传。服务器检查 SHA256、镜像源码、Alembic 版本和 Compose 差异，备份后先更新 Dispatcher、Worker，再更新 API 和 Nginx。就绪、Worker 和公网校验失败时触发版本回退。
+- PowerShell 解析与 `bash -n` 通过。独立故障注入使新版网页切换失败，验证脚本逐字节恢复旧 Compose 覆盖并重新校验旧服务。
+- 以脚本发布 `04f799e` 至 ECS，镜像标签 `ecs-04f799e`，备份 `20261202T062028Z`，14:21:27 完成。容器和公网就绪通过，Worker 回应 `pong`，数据库、Redis、go-judge 及判题代理实例保留。
+- 公网 Chromium 实测「牛吃牧草」的公式显示和代码关页重开后的静默恢复。HTTPS 管理员登录通过，真实 Python 试运行输入 `19 23` 输出 `42`，验收会话已退出。

@@ -120,6 +120,20 @@ pnpm exec vite preview --host 127.0.0.1 --port 8080   # /api 代理到 :8000
 
 ## 3. 生产部署（Linux + Docker Engine）
 
+### 已安装的阿里云 ECS 更新（Windows）
+
+在已配置 Workbench 登录和 WSL Docker 的机器上，提交源码后用 PowerShell 7 执行。
+
+```powershell
+.\deploy\ecs-update.ps1 -InstanceId i-你的实例ID -Region cn-beijing -PublicOrigin https://oj.example.com
+```
+
+可通过 `OJ_ECS_INSTANCE_ID` 环境变量提供实例 ID，省略 `-PublicOrigin` 时使用 ECS 内部就绪检查。默认发布当前 Git 提交，也可用 `-Revision` 指定提交。脚本适用于已有 `/opt/fastapi-oj` 布局且数据库版本相同的镜像更新。遇到新迁移时，按下文生产部署步骤安排迁移。
+
+脚本构建并上传镜像，验证 SHA256、备份数据、更新现有 Compose 上的 OJ 镜像并验收。队列服务先更新，随后切换 API 与网页入口。切换后的验收失败会恢复上版镜像配置。终端会打印该次发布目录，里面保留 `deploy.log`、`backup.log` 与 `compose.ecs.rollback.yml`。数据库与沙箱沿用启动时的配置。
+
+### 首次部署
+
 ```bash
 cp deploy/.env.prod.example deploy/.env.prod   # 修改密码、JUDGE_AUTH_TOKEN、ALLOWED_ORIGINS
 docker compose -f deploy/compose.prod.yml --env-file deploy/.env.prod config --quiet
