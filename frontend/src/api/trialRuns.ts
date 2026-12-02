@@ -13,6 +13,6 @@ export function startTrialRun(
   })
 }
 
-export function getTrialRun(id: string): Promise<TrialRunResult> {
-  return apiFetch(`/trial-runs/${encodeURIComponent(id)}`, { notifyUnauthorized: false })
+export function getTrialRun(id: string, signal?: AbortSignal): Promise<TrialRunResult> {
+  return apiFetch(`/trial-runs/${encodeURIComponent(id)}`, { notifyUnauthorized: false, signal })
 }

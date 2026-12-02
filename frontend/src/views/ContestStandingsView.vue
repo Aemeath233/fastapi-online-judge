@@ -12,16 +12,17 @@ import {
   type ContestStandingsResponse,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
+import { useRunPolling } from '@/composables/runPolling'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const auth = useAuthStore()
 
 const loading = ref(false)
 const errorMessage = ref('')
 const data = ref<ContestStandingsResponse | null>(null)
 const page = ref(1)
 const pageSize = ref(20)
-let loadGeneration = 0
-let disposed = false
 
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
@@ -29,41 +30,50 @@ function formatTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-async function load(id: string): Promise<void> {
-  const generation = ++loadGeneration
+const { start, stop, dispose } = useRunPolling<ContestStandingsResponse>({
+  fetcher: (signal) => getContestStandings(String(route.params.id), page.value, pageSize.value, { signal }),
+  fastMs: 10000,
+  slowMs: 30000,
+  slowAfterMs: 180000,
+  isTerminal: (result) => result.phase === 'ended' && !result.provisional,
+  onData: (result) => {
+    data.value = result
+    errorMessage.value = ''
+    loading.value = false
+  },
+  onError: (error) => {
+    errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
+    loading.value = false
+    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+      data.value = null
+      stop()
+    }
+  },
+})
+
+function load(): void {
   loading.value = true
   errorMessage.value = ''
-  try {
-    const result = await getContestStandings(id, page.value, pageSize.value)
-    if (disposed || generation !== loadGeneration || String(route.params.id) !== id) return
-    data.value = result
-  } catch (error) {
-    if (disposed || generation !== loadGeneration) return
-    errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
-  } finally {
-    if (!disposed && generation === loadGeneration) loading.value = false
-  }
+  start()
 }
 
 function onPageChange(value: number): void {
   page.value = value
-  void load(String(route.params.id))
+  load()
 }
 
 watch(
-  () => route.params.id,
-  (id) => {
+  [() => route.params.id, () => auth.sessionGeneration, () => auth.user?.id],
+  ([id]) => {
     if (typeof id !== 'string' || !id) return
     page.value = 1
-    void load(id)
+    data.value = null
+    load()
   },
   { immediate: true },
 )
 
-onBeforeUnmount(() => {
-  disposed = true
-  loadGeneration += 1
-})
+onBeforeUnmount(dispose)
 </script>
 
 <template>
@@ -80,7 +90,7 @@ onBeforeUnmount(() => {
         <el-tag v-if="data.unresolved_system_errors > 0" type="danger" effect="plain">
           {{ data.unresolved_system_errors }} 条提交待复核
         </el-tag>
-        <el-button size="small" @click="load(String(route.params.id))">刷新</el-button>
+        <el-button size="small" @click="load">刷新</el-button>
       </div>
     </header>
 
@@ -92,14 +102,14 @@ onBeforeUnmount(() => {
       class="state"
     >
       <div class="alert-actions">
-        <el-button size="small" @click="load(String(route.params.id))">重试</el-button>
+        <el-button size="small" @click="load">重试</el-button>
         <el-button size="small" @click="$router.push(`/contests/${route.params.id}`)">
           返回比赛
         </el-button>
       </div>
     </el-alert>
 
-    <template v-else-if="data">
+    <template v-if="data">
       <el-alert
         v-if="data.provisional"
         type="warning"
@@ -162,7 +172,7 @@ onBeforeUnmount(() => {
             (size: number) => {
               pageSize = size
               page = 1
-              void load(String(route.params.id))
+              load()
             }
           "
         />

@@ -22,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setUnauthorizedHandler(null)
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -57,5 +58,53 @@ describe('题库列表 401 处理（A11R）', () => {
 
     await expect(apiFetch('/users/me')).rejects.toBeInstanceOf(ApiError)
     expect(unauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('旧会话的全局 401 不影响新会话', async () => {
+    let session = 1
+    let respond!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => { respond = resolve })
+    setUnauthorizedHandler(unauthorized, () => session)
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(pending))
+    const request = apiFetch('/users/me')
+    session += 1
+    respond(errorResponse(401, 'SESSION_EXPIRED', '会话已过期'))
+    await expect(request).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+    expect(unauthorized).not.toHaveBeenCalled()
+  })
+})
+
+describe('共享 HTTP 协议和请求截止（RC2）', () => {
+  it.each(['<html></html>', '{broken', '', 'null'])('拒绝非可用 JSON 响应 %j', async (body) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      status: 200, headers: { 'X-Request-ID': 'fixture-42' },
+    })))
+    await expect(apiFetch('/problems')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE', requestId: 'fixture-42',
+    })
+  })
+
+  it('204 保持空响应，合法 JSON 正常返回', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response('{"items":[]}')))
+    await expect(apiFetch('/auth/logout', { method: 'POST' })).resolves.toBeUndefined()
+    await expect(apiFetch('/problems')).resolves.toEqual({ items: [] })
+  })
+
+  it('区分超时和页面主动取消', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit) => new Promise((_, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })))
+    const timeout = expect(apiFetch('/problems')).rejects.toMatchObject({ code: 'REQUEST_TIMEOUT' })
+    await vi.advanceTimersByTimeAsync(15000)
+    await timeout
+    const controller = new AbortController()
+    const abort = expect(apiFetch('/problems', { signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    controller.abort()
+    await abort
   })
 })

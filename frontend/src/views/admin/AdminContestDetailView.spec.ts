@@ -61,6 +61,12 @@ const SlotStub = defineComponent({
   template: '<div><slot /></div>',
 })
 
+const InputStub = defineComponent({
+  props: { modelValue: String },
+  emits: ['update:modelValue'],
+  template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">',
+})
+
 const BindingsStub = defineComponent({
   props: { modelValue: { type: Array, default: () => [] } },
   template: '<div class="bindings-stub">{{ JSON.stringify(modelValue) }}</div>',
@@ -138,7 +144,7 @@ function mountView() {
         'el-card': SlotStub,
         'el-form': SlotStub,
         'el-form-item': SlotStub,
-        'el-input': SlotStub,
+        'el-input': InputStub,
         'el-input-number': SlotStub,
         'el-checkbox-group': SlotStub,
         'el-checkbox': SlotStub,
@@ -190,6 +196,33 @@ afterEach(() => {
 })
 
 describe('AdminContestDetailView（A12R）', () => {
+  it('阻止发布未保存配置，保存完成前阻止发布和取消', async () => {
+    mocks.getContest.mockResolvedValue(detail('1', '比赛 A'))
+    const saving = deferred<ReturnType<typeof detail>>()
+    mocks.updateContest.mockReturnValue(saving.promise)
+    mocks.publishContest.mockResolvedValue({ ...detail('1', '新标题'), status: 'published' })
+    const { view } = mountView()
+    await flushPromises()
+    await view.get('input').setValue('新标题')
+    await buttonWithText('发布').trigger('click')
+    expect(view.text()).toContain('请先保存配置')
+    expect(mocks.publishContest).not.toHaveBeenCalled()
+
+    await buttonWithText('保存配置').trigger('click')
+    await flushPromises()
+    expect(mocks.updateContest).toHaveBeenCalledWith('1', expect.objectContaining({ title: '新标题' }), 'csrf-1')
+    await buttonWithText('发布').trigger('click')
+    await buttonWithText('取消比赛').trigger('click')
+    expect(mocks.publishContest).not.toHaveBeenCalled()
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    saving.resolve(detail('1', '新标题'))
+    await flushPromises()
+    await buttonWithText('发布').trigger('click')
+    await flushPromises()
+    expect(mocks.publishContest).toHaveBeenCalledExactlyOnceWith('1', 'csrf-1')
+    expect(view.text()).toContain('新标题')
+  })
+
   it('切换比赛后旧详情迟到响应不覆盖新页，详情返回前不可提交', async () => {
     const first = deferred<ReturnType<typeof detail>>()
     const second = deferred<ReturnType<typeof detail>>()

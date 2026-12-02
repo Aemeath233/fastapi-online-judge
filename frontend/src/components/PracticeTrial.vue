@@ -11,6 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 type TrialSample = Pick<ProblemDetail['samples'][number], 'ordinal' | 'input'>
 
 const props = defineProps<{ slug: string; language: string; source: string; samples: TrialSample[] }>()
+const emit = defineEmits<{ login: [] }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
@@ -24,6 +25,21 @@ const submitting = ref(false)
 const result = shallowRef<TrialRunResult | null>(null)
 const error = ref('')
 const pollFailed = ref(false)
+const snapshot = shallowRef<TrialRunRequest | null>(null)
+const runInput = computed<TrialRunRequest>(() => ({
+  language_key: props.language,
+  source_code: props.source,
+  ...(sampleToRun.value
+    ? { mode: 'samples', sample_ordinal: sampleToRun.value.ordinal, custom_input: '' }
+    : { mode: 'custom', custom_input: input.value }),
+}))
+const stale = computed(() => {
+  const previous = snapshot.value
+  const current = runInput.value
+  return previous !== null && (previous.language_key !== current.language_key ||
+    previous.source_code !== current.source_code || previous.mode !== current.mode ||
+    previous.sample_ordinal !== current.sample_ordinal || previous.custom_input !== current.custom_input)
+})
 let generation = 0
 
 const labels = {
@@ -37,7 +53,7 @@ function finished(value: TrialRunResult): boolean {
 }
 
 const { start, stop, dispose, polling } = useRunPolling<TrialRunResult>({
-  fetcher: () => getTrialRun(activeId.value),
+  fetcher: (signal) => getTrialRun(activeId.value, signal),
   isTerminal: finished,
   fastMs: 900,
   onData: (value) => {
@@ -48,7 +64,11 @@ const { start, stop, dispose, polling } = useRunPolling<TrialRunResult>({
   },
   onError: (cause) => {
     stop()
-    if (cause instanceof ApiError && (cause.status === 401 || cause.status === 404)) {
+    if (cause instanceof ApiError && cause.status === 401) {
+      auth.expireSession()
+      return
+    }
+    if (cause instanceof ApiError && [403, 404].includes(cause.status)) {
       activeId.value = ''
     } else {
       pollFailed.value = true
@@ -73,8 +93,9 @@ function selectSample(event: Event) {
 }
 
 async function run() {
-  if (working.value || inputTooLarge.value) return
+  if (working.value || inputTooLarge.value || !props.language) return
   if (!auth.isAuthenticated) {
+    emit('login')
     void router.push({ name: 'login', query: { next: route.fullPath } })
     return
   }
@@ -88,14 +109,9 @@ async function run() {
   const slug = props.slug
   const current = () => ticket === generation && user === auth.user?.id &&
     session === auth.sessionGeneration && slug === props.slug
-  const body: TrialRunRequest = {
-    language_key: props.language,
-    source_code: props.source,
-    ...(sampleToRun.value
-      ? { mode: 'samples', sample_ordinal: sampleToRun.value.ordinal, custom_input: '' }
-      : { mode: 'custom', custom_input: input.value }),
-  }
+  const body = runInput.value
   submitting.value = true
+  snapshot.value = body
   activeId.value = ''
   result.value = null
   error.value = ''
@@ -124,7 +140,8 @@ watch([() => props.slug, () => props.samples, () => auth.user?.id, () => auth.se
   result.value = null
   error.value = ''
   pollFailed.value = false
-})
+  snapshot.value = null
+}, { flush: 'sync' })
 
 onBeforeUnmount(() => { generation += 1; dispose() })
 </script>
@@ -150,12 +167,14 @@ onBeforeUnmount(() => { generation += 1; dispose() })
           type="button"
           @click="restoreSample"
         >恢复样例</button>
-        <button class="oj-button run-button" type="submit" :disabled="working || inputTooLarge">运行</button>
+        <button class="oj-button run-button" type="submit" :disabled="working || inputTooLarge || !language">运行</button>
       </div>
       <textarea :id="`${id}-input`" v-model="input" rows="2" spellcheck="false" />
+      <p class="hint">单个输入最多运行 3 秒，最多输出 64 KiB，也受题目本身的限制。</p>
       <p v-if="inputTooLarge" class="error" role="alert">输入最多 16 KiB。</p>
     </form>
     <p v-if="working" role="status">{{ result?.state === 'RUNNING' ? '代码运行中…' : '等待运行…' }}</p>
+    <p v-if="stale && (working || result)" class="hint" role="status">此结果对应上次运行时的代码、语言和输入。重新运行可更新结果。</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <button v-if="pollFailed && activeId && !working" class="oj-button" type="button" @click="retryResult">重试获取结果</button>
     <template v-if="result">

@@ -104,7 +104,7 @@ const problem = {
 }
 
 function key(userId: string | null, language: string) {
-  return draftStorageKey({ userId, problemId: 'a-plus-b', language, context: 'practice' })
+  return draftStorageKey({ userId, problemId: '1', language, context: 'practice' })
 }
 
 let routeRef: { params: { slug: string }; fullPath: string }
@@ -245,7 +245,7 @@ describe('ProblemDetailView 草稿切换', () => {
     expect(localStorage.getItem(key('1', 'cpp17'))).toBe('old-problem-code')
   })
 
-  it('卸载后旧定时器不再写入，已有草稿兼容且清空不影响其他键', async () => {
+  it('清空不重建草稿，撤销可恢复，卸载时保留最后一次编辑', async () => {
     localStorage.setItem(key('1', 'cpp17'), 'legacy-code')
     localStorage.setItem(key('1', 'python3'), 'python-keep')
     const current = await mountView()
@@ -254,8 +254,14 @@ describe('ProblemDetailView 草稿切换', () => {
     const clear = current.findAll('button').find((button) => button.text().includes('清空草稿'))
     expect(clear).toBeTruthy()
     await clear!.trigger('click')
+    expect(editorValue(current)).toBe('legacy-code')
+    await current.findAll('button').find((button) => button.text() === '确认清空')!.trigger('click')
     expect(localStorage.getItem(key('1', 'cpp17'))).toBeNull()
     expect(localStorage.getItem(key('1', 'python3'))).toBe('python-keep')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(localStorage.getItem(key('1', 'cpp17'))).toBeNull()
+    await current.findAll('button').find((button) => button.text() === '恢复原稿')!.trigger('click')
+    expect(editorValue(current)).toBe('legacy-code')
 
     await typeSource(current, 'before-unmount')
     current.unmount()
@@ -263,6 +269,22 @@ describe('ProblemDetailView 草稿切换', () => {
     expect(localStorage.getItem(key('1', 'cpp17'))).toBe('before-unmount')
     await vi.advanceTimersByTimeAsync(1000)
     expect(localStorage.getItem(key('1', 'cpp17'))).toBe('before-unmount')
+  })
+
+  it('存储拒绝写入时保留编辑内容并提示保存失败', async () => {
+    const current = await mountView()
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    try {
+      await typeSource(current, 'still here')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(current.text()).toContain('草稿保存失败')
+      expect(editorValue(current)).toBe('still here')
+      expect(localStorage.getItem(key('1', 'cpp17'))).toBeNull()
+    } finally {
+      write.mockRestore()
+    }
   })
 
   it('旧题面迟到返回不覆盖已切换的题目上下文', async () => {

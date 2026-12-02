@@ -2,17 +2,19 @@
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { LANGUAGE_LABELS, listProblems } from '@/api/problems'
-import { recentPracticeDrafts, type RecentDraft } from '@/composables/drafts'
+import { legacyPracticeDrafts, recentPracticeDrafts, type RecentDraft } from '@/composables/drafts'
 import { useAuthStore } from '@/stores/auth'
 
 interface Row extends RecentDraft {
   title: string
+  slug: string
 }
 
 const auth = useAuthStore()
 const rows = shallowRef<Row[]>([])
 const loading = ref(false)
 const failed = ref(false)
+const legacy = shallowRef<ReturnType<typeof legacyPracticeDrafts>>([])
 let sequence = 0
 
 async function load() {
@@ -25,17 +27,18 @@ async function load() {
   failed.value = false
   loading.value = false
   const recent = id ? recentPracticeDrafts(id) : []
+  legacy.value = id ? legacyPracticeDrafts(id) : []
   if (!recent.length) return
   loading.value = true
   try {
     const result = await listProblems({
-      slugs: recent.map((item) => item.slug), page_size: recent.length,
+      ids: recent.map((item) => item.problemId), page_size: recent.length,
     }, { notifyUnauthorized: false })
     if (!current()) return
-    const titleBySlug = new Map(result.items.map((item) => [item.slug, item.title]))
+    const problems = new Map(result.items.map((item) => [String(item.id), item]))
     rows.value = recent.flatMap((draft) => {
-      const title = titleBySlug.get(draft.slug)
-      return title ? [{ ...draft, title }] : []
+      const problem = problems.get(draft.problemId)
+      return problem ? [{ ...draft, title: problem.title, slug: problem.slug }] : []
     }).slice(0, 5)
   } catch {
     if (current()) failed.value = true
@@ -58,7 +61,7 @@ onBeforeUnmount(() => { sequence += 1 })
     </p>
     <p v-else-if="!rows.length">在题目页编辑代码后，本机草稿会出现在这里。</p>
     <ul v-else>
-      <li v-for="row in rows" :key="row.slug">
+      <li v-for="row in rows" :key="row.problemId">
         <router-link :to="{ path: `/problems/${row.slug}`, query: { lang: row.language } }">
           {{ row.title }}
         </router-link>
@@ -68,6 +71,13 @@ onBeforeUnmount(() => { sequence += 1 })
         </span>
       </li>
     </ul>
+    <details v-if="legacy.length" class="legacy-drafts">
+      <summary>旧版草稿（{{ legacy.length }}）</summary>
+      <details v-for="item in legacy" :key="`${item.slug}:${item.language}`">
+        <summary>{{ item.slug }} · {{ LANGUAGE_LABELS[item.language] ?? item.language }}</summary>
+        <pre>{{ item.source }}</pre>
+      </details>
+    </details>
   </section>
 </template>
 
@@ -93,4 +103,7 @@ onBeforeUnmount(() => { sequence += 1 })
 }
 .recent li a { color: var(--ink); overflow-wrap: anywhere; text-underline-offset: 3px; }
 .recent li a:hover { color: var(--accent); }
+.legacy-drafts { margin-top: 12px; }
+.legacy-drafts details { margin: 8px 0 0 12px; }
+.legacy-drafts pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; }
 </style>

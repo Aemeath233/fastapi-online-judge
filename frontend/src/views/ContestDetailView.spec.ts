@@ -193,7 +193,7 @@ describe('ContestDetailView 赛中报名', () => {
       await flushPromises()
       resolveRegister(detail('7', true))
       await flushPromises()
-      expect(mocks.getContest).toHaveBeenCalledWith('8')
+      expect(mocks.getContest).toHaveBeenCalledWith('8', expect.objectContaining({ signal: expect.any(AbortSignal) }))
       expect(wrapper.text()).toContain('Contest 8')
       expect(wrapper.text()).not.toContain('已报名')
     } finally {

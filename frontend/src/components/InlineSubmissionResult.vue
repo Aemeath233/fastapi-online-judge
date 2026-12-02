@@ -59,14 +59,15 @@ function ownsResult(): boolean {
   )
 }
 
-async function fetchResult(): Promise<View> {
+async function fetchResult(signal: AbortSignal): Promise<View> {
   if (!ownsResult()) throw new StaleResultError()
   const value =
     props.context === 'contest'
       ? await getContestSubmission(contestId.value, props.submissionId, {
           notifyUnauthorized: false,
+          signal,
         })
-      : await getSubmission(props.submissionId, { notifyUnauthorized: false })
+      : await getSubmission(props.submissionId, { notifyUnauthorized: false, signal })
   if (!ownsResult() || String(value.id) !== props.submissionId) throw new StaleResultError()
   if (isDetail(value)) {
     const actualContest = value.contest_id === null ? '' : String(value.contest_id)

@@ -218,6 +218,18 @@ async def recover_once() -> dict[str, int]:
     # 长期 QUEUED 且没有待投递事件（模拟消息丢失/Redis 丢失）→ 低频追加事件
     async with session_scope() as db:
         initial_now = await db_now(db)
+        redelivery_delay = timedelta(seconds=settings.outbox_redeliver_seconds)
+        blocking_event = (
+            select(OutboxEvent.id)
+            .where(
+                OutboxEvent.run_id == JudgeRun.id,
+                or_(
+                    OutboxEvent.published_at.is_(None),
+                    OutboxEvent.created_at > initial_now - redelivery_delay,
+                ),
+            )
+            .exists()
+        )
         candidates = (
             await db.execute(
                 select(JudgeRun.id, JudgeRun.submission_id)
@@ -226,6 +238,7 @@ async def recover_once() -> dict[str, int]:
                     JudgeRun.state == "QUEUED",
                     JudgeRun.attempt_count < settings.judge_max_attempts,
                     Submission.current_run_id == JudgeRun.id,
+                    ~blocking_event,
                     or_(
                         JudgeRun.next_attempt_at.is_(None),
                         JudgeRun.next_attempt_at <= initial_now,
@@ -263,8 +276,7 @@ async def recover_once() -> dict[str, int]:
                 )
             ).scalar_one()
             if last is not None:
-                age = (now - last).total_seconds()
-                if age < settings.outbox_redeliver_seconds:
+                if now - last < redelivery_delay:
                     continue
             seq = (
                 await db.execute(

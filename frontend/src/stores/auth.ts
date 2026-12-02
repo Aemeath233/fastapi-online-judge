@@ -9,6 +9,7 @@ import { ApiError, apiFetch } from '@/api/http'
 
 /** 会话状态机（R6）：uninitialized -> loading -> authenticated | anonymous */
 export type SessionStatus = 'uninitialized' | 'loading' | 'authenticated' | 'anonymous'
+export class SessionStaleError extends Error {}
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
@@ -32,9 +33,6 @@ export const useAuthStore = defineStore('auth', () => {
     version: number
     userId: string | null
   }
-
-  /** 旧会话操作：安静结束，不提示、不导航、不写当前账号。 */
-  class SessionStaleError extends Error {}
 
   function currentTicket(): SessionTicket {
     return { version: sessionSeq, userId: user.value?.id ?? null }
@@ -74,25 +72,29 @@ export const useAuthStore = defineStore('auth', () => {
 
   /**
    * 携带 CSRF 的写请求；令牌失效时自动重取并重试一次。
-   * 传入 ticket 时，在首次取 CSRF 后、刷新令牌前后、真正发送前都复核会话归属。
+   * 首次取 CSRF 后与刷新令牌重试前后都复核会话归属。
    */
   async function write<T>(
     fn: (csrf: string) => Promise<T>,
     options: { ticket?: SessionTicket } = {},
   ): Promise<T> {
-    const ticket = options.ticket
-    if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
+    const ticket = options.ticket ?? currentTicket()
+    if (!ticketValid(ticket)) throw new SessionStaleError()
     const csrf = await ensureCsrf()
-    if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
+    if (!ticketValid(ticket)) throw new SessionStaleError()
     try {
-      return await fn(csrf)
+      const result = await fn(csrf)
+      if (!ticketValid(ticket)) throw new SessionStaleError()
+      return result
     } catch (error) {
       if (error instanceof ApiError && error.code === 'CSRF_TOKEN_INVALID') {
         // 旧会话失效后不得刷新新会话令牌再重发旧请求
-        if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
+        if (!ticketValid(ticket)) throw new SessionStaleError()
         const refreshed = await ensureCsrf(true)
-        if (ticket && !ticketValid(ticket)) throw new SessionStaleError()
-        return await fn(refreshed)
+        if (!ticketValid(ticket)) throw new SessionStaleError()
+        const result = await fn(refreshed)
+        if (!ticketValid(ticket)) throw new SessionStaleError()
+        return result
       }
       throw error
     }

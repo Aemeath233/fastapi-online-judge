@@ -3,7 +3,7 @@
 import { ref } from 'vue'
 
 export interface PollingOptions<T> {
-  fetcher: () => Promise<T>
+  fetcher: (signal: AbortSignal) => Promise<T>
   isTerminal: (value: T) => boolean
   onData?: (value: T) => void
   onError?: (error: unknown) => void
@@ -20,6 +20,7 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
   let generation = 0
   // 当前代最多一个在途请求；旧代的在途请求不阻塞新代，但其结果会被代号检查丢弃
   let inFlightGeneration: number | null = null
+  let controller: AbortController | null = null
 
   const fastMs = options.fastMs ?? 2000
   const slowMs = options.slowMs ?? 5000
@@ -47,8 +48,10 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
     const myGeneration = generation
     if (inFlightGeneration === myGeneration) return
     inFlightGeneration = myGeneration
+    const request = new AbortController()
+    controller = request
     try {
-      const value = await options.fetcher()
+      const value = await options.fetcher(request.signal)
       // 旧代/已停止/已卸载：成功响应也失去写入资格
       if (disposed || !polling.value || myGeneration !== generation) return
       options.onData?.(value)
@@ -60,6 +63,7 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
       if (disposed || !polling.value || myGeneration !== generation) return
       options.onError?.(error)
     } finally {
+      if (controller === request) controller = null
       if (inFlightGeneration === myGeneration) inFlightGeneration = null
       if (!disposed && polling.value && myGeneration === generation) {
         schedule(myGeneration)
@@ -81,6 +85,8 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
     generation += 1
     polling.value = false
     clearTimer()
+    controller?.abort()
+    controller = null
   }
 
   function onVisibility(): void {

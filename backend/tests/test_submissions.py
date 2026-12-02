@@ -882,6 +882,34 @@ async def test_message_loss_redelivery_for_long_queued(admin, alice):
     assert (await fetch_run(run_id)).state == "QUEUED"
 
 
+async def test_pending_outbox_prefix_cannot_starve_a_lost_message(admin, alice, monkeypatch):
+    monkeypatch.setattr(submission_service.settings, "submit_pending_limit", 60)
+    problem_id, _, _ = await publish_flow(admin, slug="p3-recovery-fairness")
+    run_ids = []
+    for _ in range(51):
+        response = await submit(alice, problem_id)
+        assert response.status_code == 202, response.text
+        run_ids.append(int(response.json()["current_run_id"]))
+    async with session_scope() as db:
+        await db.execute(
+            text(
+                "UPDATE outbox_events SET created_at = clock_timestamp() - interval '10 minutes', "
+                "published_at = clock_timestamp() - interval '10 minutes' WHERE run_id = :id"
+            ),
+            {"id": run_ids[-1]},
+        )
+
+    assert (await dispatcher.recover_once())["redelivered"] == 1
+    assert (await dispatcher.recover_once())["redelivered"] == 0
+    async with session_scope() as db:
+        events = (
+            (await db.execute(select(OutboxEvent).where(OutboxEvent.dispatch_seq == 2)))
+            .scalars()
+            .all()
+        )
+        assert [event.run_id for event in events] == [run_ids[-1]]
+
+
 async def test_submission_survives_redis_outage(admin, alice, monkeypatch):
     import app.core.ratelimit as ratelimit
 

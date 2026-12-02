@@ -16,6 +16,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const container = ref<HTMLElement | null>(null)
 let editor: monaco.editor.IStandaloneCodeEditor | null = null
+let applyingModelValue = false
 
 onMounted(() => {
   if (!container.value) return
@@ -37,7 +38,7 @@ onMounted(() => {
     wordWrap: 'on',
   })
   editor.onDidChangeModelContent(() => {
-    if (editor) emit('update:modelValue', editor.getValue())
+    if (editor && !applyingModelValue) emit('update:modelValue', editor.getValue())
   })
 })
 
@@ -46,7 +47,12 @@ watch(
   (value) => {
     if (editor && editor.getValue() !== value) {
       const position = editor.getPosition()
-      editor.setValue(value)
+      applyingModelValue = true
+      try {
+        editor.setValue(value)
+      } finally {
+        applyingModelValue = false
+      }
       if (position) editor.setPosition(position)
     }
   },

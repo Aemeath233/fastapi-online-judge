@@ -1,6 +1,6 @@
 /** 比赛接口封装（公开 + 管理；类型来自后端 OpenAPI：pnpm gen:api）。 */
 
-import { apiFetch } from './http'
+import { apiFetch, type UnauthorizedOptions } from './http'
 import type { components } from './schema'
 
 type S = components['schemas']
@@ -112,26 +112,28 @@ export function listContests(params: ContestListParams = {}): Promise<ContestPag
   })
 }
 
-export function getContest(id: string): Promise<ContestDetail> {
-  return apiFetch(`/contests/${encodeURIComponent(id)}`)
+export function getContest(id: string, options: UnauthorizedOptions = {}): Promise<ContestDetail> {
+  return apiFetch(`/contests/${encodeURIComponent(id)}`, options)
 }
 
-export function registerContest(id: string, csrf: string | null): Promise<ContestDetail> {
+export function registerContest(id: string, csrf: string | null, options: UnauthorizedOptions = {}): Promise<ContestDetail> {
   return apiFetch(`/contests/${encodeURIComponent(id)}/registration`, {
     method: 'POST',
     csrf,
+    ...options,
   })
 }
 
-export function unregisterContest(id: string, csrf: string | null): Promise<void> {
+export function unregisterContest(id: string, csrf: string | null, options: UnauthorizedOptions = {}): Promise<void> {
   return apiFetch(`/contests/${encodeURIComponent(id)}/registration`, {
     method: 'DELETE',
     csrf,
+    ...options,
   })
 }
 
-export function listContestProblems(id: string): Promise<ContestProblemListResponse> {
-  return apiFetch(`/contests/${encodeURIComponent(id)}/problems`)
+export function listContestProblems(id: string, options: UnauthorizedOptions = {}): Promise<ContestProblemListResponse> {
+  return apiFetch(`/contests/${encodeURIComponent(id)}/problems`, options)
 }
 
 export function getContestProblem(id: string, label: string): Promise<ContestProblemDetail> {
@@ -179,20 +181,22 @@ export function listContestSubmissions(
 export function getContestSubmission(
   id: string,
   submissionId: string,
-  options: { notifyUnauthorized?: boolean } = {},
+  options: UnauthorizedOptions = {},
 ): Promise<ContestSubmissionDetail | ContestSubmissionSummary> {
   return apiFetch(
     `/contests/${encodeURIComponent(id)}/submissions/${encodeURIComponent(submissionId)}`,
-    { notifyUnauthorized: options.notifyUnauthorized },
+    options,
   )
 }
 
 export function getContestSubmissionSource(
   id: string,
   submissionId: string,
+  options: UnauthorizedOptions = {},
 ): Promise<S['SubmissionSource']> {
   return apiFetch(
     `/contests/${encodeURIComponent(id)}/submissions/${encodeURIComponent(submissionId)}/source`,
+    options,
   )
 }
 
@@ -200,9 +204,11 @@ export function getContestStandings(
   id: string,
   page = 1,
   pageSize = 20,
+  options: UnauthorizedOptions = {},
 ): Promise<ContestStandingsResponse> {
   return apiFetch(`/contests/${encodeURIComponent(id)}/standings`, {
     query: { page, page_size: pageSize },
+    ...options,
   })
 }
 

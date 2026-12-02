@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 
 import {
   DIFFICULTY_LABELS,
@@ -26,6 +27,8 @@ const PRACTICE_STATUS_TYPES: Record<PracticeStatus, 'success' | 'warning' | 'inf
 }
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const isAuthenticated = computed(() => auth.isAuthenticated)
 
 const loading = ref(false)
@@ -54,6 +57,7 @@ let applied: {
 
 // 请求序号 + 身份绑定：只有最新一次、且账号未变化的响应可以写回列表状态。
 let requestSeq = 0
+let listRequest: AbortController | null = null
 
 function currentIdentity(): string | null {
   return auth.user?.id ?? null
@@ -70,6 +74,12 @@ async function loadTags() {
 async function loadProblems() {
   const seq = ++requestSeq
   const identity = currentIdentity()
+  const generation = auth.sessionGeneration
+  listRequest?.abort()
+  const request = new AbortController()
+  listRequest = request
+  const current = () =>
+    seq === requestSeq && identity === currentIdentity() && generation === auth.sessionGeneration
   loading.value = true
   errorMessage.value = ''
   try {
@@ -83,13 +93,13 @@ async function loadProblems() {
         page_size: filters.pageSize,
       },
       // 401 交本页按请求有效性判断，避免旧请求提前清空当前账号
-      { notifyUnauthorized: false },
+      { notifyUnauthorized: false, signal: request.signal },
     )
-    if (seq !== requestSeq || identity !== currentIdentity()) return
+    if (!current()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
-    if (seq !== requestSeq || identity !== currentIdentity()) return
+    if (!current()) return
     if (
       error instanceof ApiError &&
       error.status === 401 &&
@@ -98,9 +108,7 @@ async function loadProblems() {
       if (isAuthenticated.value) {
         // 当前有效请求确认会话失效：与全局 401 处理器一致清空登录态，
         // 身份监听会清除个人筛选并回到公开列表。
-        auth.user = null
-        auth.csrfToken = null
-        auth.sessionStatus = 'anonymous'
+        auth.expireSession()
       } else {
         errorMessage.value = error.message
       }
@@ -108,8 +116,48 @@ async function loadProblems() {
     }
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    if (seq === requestSeq && identity === currentIdentity()) loading.value = false
+    if (current()) {
+      listRequest = null
+      loading.value = false
+    }
   }
+}
+
+function persistQuery(replace = false) {
+  const query = {
+    ...route.query,
+    q: applied.q || undefined,
+    difficulty: applied.difficulty ?? undefined,
+    tag: applied.tag ?? undefined,
+    progress: applied.practiceStatus ?? undefined,
+    page: filters.page > 1 ? String(filters.page) : undefined,
+    size: filters.pageSize !== 20 ? String(filters.pageSize) : undefined,
+  }
+  void (replace ? router.replace({ query }) : router.push({ query }))
+}
+
+function restoreQuery(query: LocationQuery): boolean {
+  const tag = typeof query.tag === 'string' && /^[1-9]\d{0,18}$/.test(query.tag) &&
+    BigInt(query.tag) <= 9223372036854775807n ? query.tag : null
+  const progress = query.progress
+  const pageNumber = typeof query.page === 'string' ? Number(query.page) : 1
+  const next: typeof applied = {
+    q: typeof query.q === 'string' ? query.q.trim().slice(0, 100) : '',
+    difficulty: query.difficulty === 'easy' || query.difficulty === 'medium' ||
+      query.difficulty === 'hard' ? query.difficulty : null,
+    tag,
+    practiceStatus: isAuthenticated.value &&
+      (progress === 'solved' || progress === 'attempted' || progress === 'unattempted')
+      ? progress : null,
+  }
+  const page = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1
+  const requestedSize = Number(query.size)
+  const pageSize = [20, 50, 100].includes(requestedSize) ? requestedSize : 20
+  if (JSON.stringify(next) === JSON.stringify(applied) &&
+    page === filters.page && pageSize === filters.pageSize) return false
+  applied = next
+  Object.assign(filters, next, { page, pageSize })
+  return true
 }
 
 function search() {
@@ -121,6 +169,7 @@ function search() {
     practiceStatus: isAuthenticated.value ? filters.practiceStatus : null,
   }
   filters.page = 1
+  persistQuery()
   void loadProblems()
 }
 
@@ -133,13 +182,16 @@ function reset() {
 }
 
 function onPageChange(page: number) {
+  if (page === filters.page) return
   filters.page = page
+  persistQuery()
   void loadProblems()
 }
 
 function onSizeChange(size: number) {
   filters.pageSize = size
   filters.page = 1
+  persistQuery()
   void loadProblems()
 }
 
@@ -149,12 +201,12 @@ function acceptance(row: ProblemListItem): string {
 }
 
 // 身份变化（登录/退出/换号/会话失效）：旧账号的列表与个人筛选立即作废，再按新身份重载。
-watch(currentIdentity, (next, previous) => {
-  if (next === previous) return
+watch([currentIdentity, () => auth.sessionGeneration], () => {
   requestSeq += 1 // 丢弃在途响应（成功、失败与 finally 均不得回填）
   applied = { ...applied, practiceStatus: null }
   filters.practiceStatus = null
   filters.page = 1
+  persistQuery(true)
   items.value = []
   total.value = 0
   errorMessage.value = ''
@@ -162,13 +214,20 @@ watch(currentIdentity, (next, previous) => {
   void loadProblems()
 })
 
+watch(() => route.query, (query) => {
+  if (restoreQuery(query)) void loadProblems()
+})
+
 onMounted(() => {
+  restoreQuery(route.query)
+  if (!isAuthenticated.value && route.query.progress) persistQuery(true)
   void loadTags()
   void loadProblems()
 })
 
 onBeforeUnmount(() => {
   requestSeq += 1 // 离页作废在途响应
+  listRequest?.abort()
 })
 </script>
 

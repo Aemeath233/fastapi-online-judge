@@ -2,6 +2,7 @@
 /** P5：比赛榜单结算状态与待判/系统错误提示的渲染。 */
 
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 
@@ -84,6 +85,7 @@ function standings(provisional: boolean) {
 function mountView() {
   const wrapper = mount(ContestStandingsView, {
     global: {
+      plugins: [createPinia()],
       stubs: {
         'el-alert': ElAlertStub,
         'el-button': ElButtonStub,
@@ -104,10 +106,30 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
 describe('ContestStandingsView 榜单状态', () => {
+  it('进行中自动刷新，结束且结算后停止轮询', async () => {
+    vi.useFakeTimers()
+    mocks.getContestStandings
+      .mockResolvedValueOnce({ ...standings(true), phase: 'running' })
+      .mockResolvedValueOnce({ ...standings(false), phase: 'ended' })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      expect(mocks.getContestStandings).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(mocks.getContestStandings).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(mocks.getContestStandings).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).toContain('当前排名')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('存在待判提交时显示临时榜、待判与系统错误计数', async () => {
     mocks.getContestStandings.mockResolvedValue(standings(true))
 

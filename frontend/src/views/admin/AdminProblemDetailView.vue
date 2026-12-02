@@ -231,6 +231,10 @@ function fillVersion(detail: AdminVersionDetail) {
   publishErrors.value = []
 }
 
+function writeInScope<T>(scope: OperationScope, send: (csrf: string) => Promise<T>) {
+  return store.write((csrf) => scopeValid(scope) ? send(csrf) : Promise.resolve(null))
+}
+
 async function saveProblem() {
   if (loading.value || writing.value || isArchived.value) return
   const scope = captureScope()
@@ -246,12 +250,10 @@ async function saveProblem() {
   }
   savingProblem.value = true
   try {
-    const csrf = await store.ensureCsrf()
-    if (!scopeValid(scope)) return
-    const updated = await updateProblem(scope.problemId, body, csrf, {
+    const updated = await writeInScope(scope, (csrf) => updateProblem(scope.problemId, body, csrf, {
       notifyUnauthorized: () => scopeValid(scope),
-    })
-    if (!scopeValid(scope)) return
+    }))
+    if (!updated || !scopeValid(scope)) return
     problem.value = updated
     ElMessage.success('题目信息已保存')
   } catch (error) {
@@ -300,17 +302,15 @@ async function saveDraft(publishAfterSave: boolean) {
   publishing.value = publishAfterSave
   publishErrors.value = []
   try {
-    const csrf = await store.ensureCsrf()
-    if (!scopeValid(scope)) return
     const options = { notifyUnauthorized: () => scopeValid(scope) }
-    const detail = await updateVersion(versionId, body, csrf, options)
-    if (!scopeValid(scope)) return
+    const detail = await writeInScope(scope, (csrf) => updateVersion(versionId, body, csrf, options))
+    if (!detail || !scopeValid(scope)) return
     fillVersion(detail)
     if (!publishAfterSave) {
       ElMessage.success('草稿已保存')
       return
     }
-    await publishVersion(versionId, csrf, options)
+    await writeInScope(scope, (csrf) => publishVersion(versionId, csrf, options))
     if (!scopeValid(scope)) return
     ElMessage.success(problem.value?.published_version ? '更新已发布' : '题目已发布')
     await loadProblem(scope, true)
@@ -336,11 +336,9 @@ async function editProblem() {
   const scope = captureScope()
   openingDraft.value = true
   try {
-    const csrf = await store.ensureCsrf()
-    if (!scopeValid(scope)) return
-    await createVersion(scope.problemId, null, csrf, {
+    await writeInScope(scope, (csrf) => createVersion(scope.problemId, null, csrf, {
       notifyUnauthorized: () => scopeValid(scope),
-    })
+    }))
     if (!scopeValid(scope)) return
     await loadProblem(scope, true)
   } catch (error) {
@@ -368,18 +366,13 @@ async function onFileChange(event: Event) {
   uploadReport.value = null
   uploadError.value = ''
   try {
-    const csrf = await store.ensureCsrf()
-    if (!scopeValid(scope)) return
-    const result = await uploadTestSuite(scope.problemId, file, csrf, options)
-    if (!scopeValid(scope)) return
+    const result = await writeInScope(scope, (csrf) => uploadTestSuite(scope.problemId, file, csrf, options))
+    if (!result || !scopeValid(scope)) return
     uploadReport.value = result.report
-    const bound = await updateVersion(
-      versionId,
-      { test_suite_id: Number(result.test_suite_id) },
-      csrf,
-      options,
+    const bound = await writeInScope(scope, (csrf) =>
+      updateVersion(versionId, { test_suite_id: result.test_suite_id }, csrf, options),
     )
-    if (!scopeValid(scope)) return
+    if (!bound || !scopeValid(scope)) return
     version.value = bound
     versionForm.test_suite_id = bound.test_suite_id ?? null
     ElMessage.success(`数据包已上传（${result.report.case_count} 个测试点）`)
@@ -428,11 +421,9 @@ async function onArchive() {
     return
   }
   try {
-    const csrf = await store.ensureCsrf()
-    if (!scopeValid(scope)) return
-    await archiveProblem(scope.problemId, csrf, {
+    await writeInScope(scope, (csrf) => archiveProblem(scope.problemId, csrf, {
       notifyUnauthorized: () => scopeValid(scope),
-    })
+    }))
     if (!scopeValid(scope)) return
     ElMessage.success('题目已归档')
     await loadProblem(scope)

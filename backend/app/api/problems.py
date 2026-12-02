@@ -22,7 +22,7 @@ from app.models import (
     Tag,
     User,
 )
-from app.schemas.common import Page
+from app.schemas.common import Page, PositiveBigId
 from app.schemas.problem import (
     ContextInfo,
     Difficulty,
@@ -212,6 +212,7 @@ async def list_problems(
     slugs: Annotated[
         list[Annotated[str, Field(min_length=1, max_length=64)]] | None, Query(max_length=20)
     ] = None,
+    ids: Annotated[list[PositiveBigId] | None, Query(max_length=20)] = None,
     practice_status: Annotated[PracticeStatus | None, Query()] = None,
 ) -> Page[ProblemListItem]:
     response.headers["Cache-Control"] = "private, no-store"
@@ -230,6 +231,8 @@ async def list_problems(
     stmt = select(Problem).where(_public_filter())
     if slugs:
         stmt = stmt.where(Problem.slug.in_(slugs))
+    if ids:
+        stmt = stmt.where(Problem.id.in_(ids))
     if q:
         pattern = f"%{_escape_like(q)}%"
         stmt = stmt.where(

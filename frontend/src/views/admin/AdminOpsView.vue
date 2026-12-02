@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 import {
   createRejudgeBatch,
@@ -13,6 +13,7 @@ import {
   type BatchRejudgeResponse,
 } from '@/api/adminOps'
 import { ApiError } from '@/api/http'
+import { IdempotentSubmitter } from '@/composables/submission'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -31,6 +32,14 @@ const batchReason = ref('')
 const batchSubmitting = ref(false)
 const batchError = ref('')
 const batchResult = ref<BatchRejudgeResponse | null>(null)
+const batchSubmitter = new IdempotentSubmitter()
+let pageActive = true
+watch(() => store.sessionGeneration, () => {
+  batchSubmitter.reset()
+  batchSubmitting.value = false
+  batchResult.value = null
+})
+onBeforeUnmount(() => { pageActive = false })
 
 const contestId = ref('')
 const rebuildLoading = ref(false)
@@ -93,18 +102,27 @@ async function submitBatch(): Promise<void> {
     batchError.value = '请输入至少一个提交编号'
     return
   }
+  const reason = batchReason.value.trim() || null
+  const session = store.sessionGeneration
+  const actor = store.user?.id
+  const current = () => pageActive && store.sessionGeneration === session && store.user?.id === actor
+  const key = batchSubmitter.keyFor({ ids, reason })
   batchSubmitting.value = true
   try {
-    const key = crypto.randomUUID()
-    batchResult.value = await store.write((csrf) =>
-      createRejudgeBatch(ids, batchReason.value.trim() || null, csrf, key),
+    const result = await store.write((csrf) => current()
+      ? createRejudgeBatch(ids, reason, csrf, key) : Promise.resolve(null),
     )
+    if (!result || !current()) return
+    batchResult.value = result
+    batchSubmitter.reset()
     ElMessage.success(`批量重判完成：成功 ${batchResult.value.succeeded}，失败 ${batchResult.value.failed}`)
     await loadOverview()
   } catch (error) {
-    batchError.value = error instanceof ApiError ? error.message : '批量重判失败'
+    if (!current()) return
+    batchError.value = error instanceof ApiError && error.status >= 400 && error.status < 500
+      ? error.message : '未收到批次结果。可以用相同内容重试，系统会核对原批次。'
   } finally {
-    batchSubmitting.value = false
+    if (current()) batchSubmitting.value = false
   }
 }
 

@@ -47,7 +47,7 @@ export function listSubmissions(
   options: UnauthorizedOptions = {},
 ): Promise<SubmissionPage> {
   return apiFetch('/submissions', {
-    notifyUnauthorized: options.notifyUnauthorized,
+    ...options,
     query: {
       problem_id: params.problem_id || undefined,
       user_id: params.user_id || undefined,
@@ -62,22 +62,17 @@ export function listSubmissions(
 }
 
 /** 详情可能是 Detail（本人/管理员）或 Summary（其他人/匿名）。 */
-export interface ReadOptions {
-  /** false：401 交调用方按归属处理，不触发全局会话处理器（A11R） */
-  notifyUnauthorized?: boolean
-}
+export type ReadOptions = UnauthorizedOptions
 
 export function getSubmission(
   id: string,
   options: ReadOptions = {},
 ): Promise<SubmissionDetail | SubmissionSummary> {
-  return apiFetch(`/submissions/${encodeURIComponent(id)}`, {
-    notifyUnauthorized: options.notifyUnauthorized,
-  })
+  return apiFetch(`/submissions/${encodeURIComponent(id)}`, options)
 }
 
-export function getSubmissionSource(id: string): Promise<SubmissionSource> {
-  return apiFetch(`/submissions/${encodeURIComponent(id)}/source`)
+export function getSubmissionSource(id: string, options: ReadOptions = {}): Promise<SubmissionSource> {
+  return apiFetch(`/submissions/${encodeURIComponent(id)}/source`, options)
 }
 
 export function getSubmissionRuns(

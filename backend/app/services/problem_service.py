@@ -541,6 +541,16 @@ async def _publish_version_locked(
         .scalars()
         .all()
     )
+    if set(version.allowed_languages or []) - {profile.language_key for profile in profiles}:
+        _raise_publish(
+            [
+                {
+                    "code": "LANGUAGE_UNAVAILABLE",
+                    "message": "允许语言中有未启用的评测环境",
+                    "path": "allowed_languages",
+                }
+            ]
+        )
     if version.test_suite_id is not None and suite is not None:
         estimate = estimate_worst_case(
             version_limits=version.limits,

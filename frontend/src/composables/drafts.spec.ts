@@ -7,6 +7,7 @@ import {
   clearDraft,
   draftStorageKey,
   LANGUAGE_TEMPLATES,
+  legacyPracticeDrafts,
   loadDraft,
   loadPreferredLanguage,
   recentPracticeDrafts,
@@ -14,7 +15,7 @@ import {
   savePreferredLanguage,
 } from '@/composables/drafts'
 
-const base = { userId: '1', problemId: 'a-plus-b', language: 'cpp17', context: 'practice' }
+const base = { userId: '1', problemId: '1', language: 'cpp17', context: 'practice' }
 
 describe('本地草稿隔离', () => {
   beforeEach(() => localStorage.clear())
@@ -54,22 +55,23 @@ describe('本地草稿隔离', () => {
     expect(loadPreferredLanguage('2')).toBeNull()
   })
 
-  it('继续做题读取旧草稿并优先恢复最近编辑的语言，排除其他账号、比赛和模板', () => {
-    const legacy = { ...base, problemId: 'legacy', language: 'python3' }
-    localStorage.setItem(draftStorageKey(legacy), 'print(42)')
+  it('继续做题按稳定 ID 恢复最近语言，旧版 Slug 草稿可单独查看', () => {
+    localStorage.setItem('oj:draft:v1:1:legacy:python3:practice', 'print(42)')
+    localStorage.setItem(draftStorageKey({ ...base, problemId: '2' }), 'another draft')
     localStorage.setItem(draftStorageKey(base), 'int main() {}')
     const current = { ...base, language: 'python3' }
     saveDraft(current, 'print(123)')
-    saveDraft({ ...base, problemId: 'other', userId: '2' }, 'private code')
-    saveDraft({ ...base, problemId: 'contest', context: 'contest:1' }, 'contest code')
-    saveDraft({ ...base, problemId: 'template' }, LANGUAGE_TEMPLATES.cpp17!)
+    saveDraft({ ...base, problemId: '3', userId: '2' }, 'private code')
+    saveDraft({ ...base, problemId: '4', context: 'contest:1:A' }, 'contest code')
+    saveDraft({ ...base, problemId: '5' }, LANGUAGE_TEMPLATES.cpp17!)
 
-    expect(recentPracticeDrafts('1').map(({ slug, language }) => [slug, language])).toEqual([
-      ['a-plus-b', 'python3'],
-      ['legacy', 'python3'],
+    expect(recentPracticeDrafts('1').map(({ problemId, language }) => [problemId, language])).toEqual([
+      ['1', 'python3'],
+      ['2', 'cpp17'],
     ])
+    expect(legacyPracticeDrafts('1')).toEqual([{ slug: 'legacy', language: 'python3', source: 'print(42)' }])
     clearDraft(current)
-    expect(recentPracticeDrafts('1').find(({ slug }) => slug === base.problemId)?.language).toBe('cpp17')
+    expect(recentPracticeDrafts('1').find(({ problemId }) => problemId === base.problemId)?.language).toBe('cpp17')
   })
 
   it('保存与恢复逐字符一致（空串、中文、换行、C++ 模板与尖括号）', () => {
@@ -91,7 +93,7 @@ describe('本地草稿隔离', () => {
     const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError')
     })
-    expect(() => saveDraft(base, 'still-editable')).not.toThrow()
+    expect(saveDraft(base, 'still-editable')).toBe(false)
     spy.mockRestore()
   })
 })

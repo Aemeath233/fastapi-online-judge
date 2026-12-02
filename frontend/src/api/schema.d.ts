@@ -1919,6 +1919,8 @@ export interface components {
             pending_count: number;
             /** Unresolved System Errors */
             unresolved_system_errors: number;
+            /** Phase */
+            phase?: ("upcoming" | "running" | "ended") | null;
         };
         /** ContestSubmissionCreate */
         ContestSubmissionCreate: {
@@ -3156,7 +3158,7 @@ export interface components {
             /** Allowed Languages */
             allowed_languages?: string[] | null;
             /** Test Suite Id */
-            test_suite_id?: number | null;
+            test_suite_id?: string | null;
             /** Change Note */
             change_note?: string | null;
         };
@@ -4076,6 +4078,7 @@ export interface operations {
                 difficulty?: ("easy" | "medium" | "hard")[] | null;
                 tag?: number[] | null;
                 slugs?: string[] | null;
+                ids?: string[] | null;
                 practice_status?: ("solved" | "attempted" | "unattempted") | null;
             };
             header?: never;

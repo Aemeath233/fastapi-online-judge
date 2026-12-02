@@ -40,13 +40,18 @@ export interface RequestOptions {
   notifyUnauthorized?: boolean | (() => boolean)
 }
 
-export type UnauthorizedOptions = Pick<RequestOptions, 'notifyUnauthorized'>
+export type UnauthorizedOptions = Pick<RequestOptions, 'notifyUnauthorized' | 'signal'>
 
 type UnauthorizedHandler = (error: ApiError) => void
 let unauthorizedHandler: UnauthorizedHandler | null = null
+let sessionGeneration: (() => number) | undefined
 
-export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+export function setUnauthorizedHandler(
+  handler: UnauthorizedHandler | null,
+  generation?: () => number,
+): void {
   unauthorizedHandler = handler
+  sessionGeneration = generation
 }
 
 const API_BASE = '/api/v1'
@@ -82,7 +87,54 @@ async function parseResponse<T>(
     throw error
   }
 
+  if (data === null) {
+    throw new ApiError({
+      code: 'INVALID_RESPONSE',
+      message: '服务器返回的数据格式有误，请稍后重试',
+      request_id: response.headers.get('X-Request-Id'),
+    }, response.status)
+  }
   return data as T
+}
+
+async function request<T>(
+  url: URL,
+  init: RequestInit,
+  options: UnauthorizedOptions,
+  timeoutMs: number,
+): Promise<T> {
+  const generation = sessionGeneration?.()
+  const controller = new AbortController()
+  const abort = () => controller.abort(options.signal?.reason)
+  if (options.signal?.aborted) abort()
+  else options.signal?.addEventListener('abort', abort, { once: true })
+  const timeout = new ApiError({
+    code: 'REQUEST_TIMEOUT',
+    message: init.method === 'GET'
+      ? '读取超时，请稍后重试'
+      : '暂未收到操作结果，请先核对操作状态。',
+  }, 0)
+  const timer = setTimeout(() => controller.abort(timeout), timeoutMs)
+  try {
+    const response = await fetch(url.toString(), {
+      ...init,
+      credentials: 'include',
+      signal: controller.signal,
+    })
+    return await parseResponse<T>(response, () =>
+      !controller.signal.aborted &&
+      generation === sessionGeneration?.() &&
+      (typeof options.notifyUnauthorized === 'function'
+        ? options.notifyUnauthorized()
+        : options.notifyUnauthorized !== false),
+    )
+  } catch (error) {
+    if (controller.signal.reason === timeout) throw timeout
+    throw error
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', abort)
+  }
 }
 
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -103,16 +155,12 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET' && options.csrf) headers['X-CSRF-Token'] = options.csrf
 
-  const response = await fetch(url.toString(), {
+  return request<T>(url, {
     method,
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    credentials: 'include',
-    signal: options.signal,
     cache: options.cache,
-  })
-
-  return parseResponse<T>(response, options.notifyUnauthorized)
+  }, options, method === 'GET' ? 15000 : 65000)
 }
 
 /**
@@ -129,12 +177,9 @@ export async function apiUpload<T>(
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (csrf) headers['X-CSRF-Token'] = csrf
 
-  const response = await fetch(url.toString(), {
+  return request<T>(url, {
     method: 'POST',
     headers,
     body: formData,
-    credentials: 'include',
-  })
-
-  return parseResponse<T>(response, options.notifyUnauthorized)
+  }, options, 180000)
 }

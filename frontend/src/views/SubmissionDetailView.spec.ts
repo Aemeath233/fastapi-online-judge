@@ -2,6 +2,7 @@
 /** P4-R2：提交详情切换路由后，旧详情的迟到成功/失败与源码响应不得覆盖新提交。 */
 
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 
@@ -91,6 +92,7 @@ function deferred<T>() {
 function mountView() {
   wrapper = mount(SubmissionDetailView, {
     global: {
+      plugins: [createPinia()],
       stubs: {
         'el-alert': ElAlertStub,
         'el-button': ElButtonStub,

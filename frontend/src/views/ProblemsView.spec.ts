@@ -5,6 +5,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
 import ProblemsView from '@/views/ProblemsView.vue'
 import { ApiError } from '@/api/http'
@@ -101,15 +102,20 @@ function columnLabels(): string[] {
 
 let wrapper: ReturnType<typeof mount> | null = null
 
-function mountView(user: typeof userAlice | null = null, pinia = createPinia()) {
+async function mountView(user: typeof userAlice | null = null, path = '/') {
+  const pinia = createPinia()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: ProblemsView }],
+  })
+  await router.push(path)
   setActivePinia(pinia)
   const store = useAuthStore()
   store.user = user
   store.sessionStatus = user ? 'authenticated' : 'anonymous'
   wrapper = mount(ProblemsView, {
     global: {
-      plugins: [pinia],
-      mocks: { $router: { push: vi.fn() } },
+      plugins: [pinia, router],
       stubs: {
         'el-select': ElSelectStub,
         'el-option': ElOptionStub,
@@ -122,7 +128,7 @@ function mountView(user: typeof userAlice | null = null, pinia = createPinia()) 
       directives: { loading: {} },
     },
   })
-  return { view: wrapper, store }
+  return { view: wrapper, store, router }
 }
 
 function deferred<T>() {
@@ -157,7 +163,7 @@ afterEach(() => {
 
 describe('ProblemsView 练习进度（A11）', () => {
   it('登录用户展示练习状态列与筛选，标签 ID 按字符串透传', async () => {
-    mountView(userAlice)
+    await mountView(userAlice)
     await flushPromises()
 
     expect(lastParams().practice_status ?? undefined).toBeUndefined()
@@ -175,11 +181,14 @@ describe('ProblemsView 练习进度（A11）', () => {
 
     expect(lastParams()).toMatchObject({ tag: '12', practice_status: 'solved', page: 1 })
     // 401 由页面按请求有效性处理，不提前触发全局会话清理（A11R）
-    expect(mocks.listProblems.mock.calls.at(-1)?.[1]).toEqual({ notifyUnauthorized: false })
+    expect(mocks.listProblems.mock.calls.at(-1)?.[1]).toEqual({
+      notifyUnauthorized: false,
+      signal: expect.any(AbortSignal),
+    })
   })
 
   it('提交筛选后回到第 1 页；翻页与失败重试沿用已提交筛选', async () => {
-    mountView(userAlice)
+    await mountView(userAlice)
     await flushPromises()
 
     const pagination = wrapper!.findComponent(ElPaginationStub)
@@ -216,7 +225,7 @@ describe('ProblemsView 练习进度（A11）', () => {
       .mockReturnValueOnce(alicePage.promise)
       .mockReturnValueOnce(bobPage.promise)
 
-    const { store } = mountView(userAlice)
+    const { store } = await mountView(userAlice)
     await flushPromises()
     expect(lastParams().practice_status ?? undefined).toBeUndefined()
 
@@ -236,7 +245,7 @@ describe('ProblemsView 练习进度（A11）', () => {
   })
 
   it('匿名访客不显示练习状态列与筛选，请求不携带 practice_status', async () => {
-    mountView(null)
+    await mountView(null)
     await flushPromises()
 
     expect(lastParams().practice_status ?? undefined).toBeUndefined()
@@ -246,7 +255,7 @@ describe('ProblemsView 练习进度（A11）', () => {
   })
 
   it('退出登录后清除本人筛选并按公开列表重载', async () => {
-    const { store } = mountView(userAlice)
+    const { store } = await mountView(userAlice)
     await flushPromises()
 
     const selects = wrapper!.findAllComponents(ElSelectStub)
@@ -263,7 +272,7 @@ describe('ProblemsView 练习进度（A11）', () => {
   })
 
   it('当前有效列表请求收到会话失效后清空登录态并回到公开列表', async () => {
-    const { store } = mountView(userAlice)
+    const { store } = await mountView(userAlice)
     await flushPromises()
 
     const selects = wrapper!.findAllComponents(ElSelectStub)
@@ -295,7 +304,7 @@ describe('ProblemsView 练习进度（A11）', () => {
       .mockReturnValueOnce(alicePage.promise)
       .mockReturnValueOnce(bobPage.promise)
 
-    const { store } = mountView(userAlice)
+    const { store } = await mountView(userAlice)
     await flushPromises()
 
     store.user = userBob

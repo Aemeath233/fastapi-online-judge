@@ -20,6 +20,6 @@ setUnauthorizedHandler((error) => {
   if (error.code === 'AUTH_REQUIRED' || error.code === 'SESSION_EXPIRED') {
     useAuthStore(pinia).expireSession()
   }
-})
+}, () => useAuthStore(pinia).sessionGeneration)
 
 app.mount('#app')

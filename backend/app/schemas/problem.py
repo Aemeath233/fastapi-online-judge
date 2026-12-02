@@ -243,7 +243,7 @@ class UpdateVersionRequest(BaseModel):
     limits: Limits | None = None
     checker: Checker | None = None
     allowed_languages: list[str] | None = None
-    test_suite_id: int | None = None
+    test_suite_id: PositiveBigId | None = None
     change_note: str | None = Field(default=None, max_length=200)
 
 

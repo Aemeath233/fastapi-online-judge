@@ -526,6 +526,8 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 
 **ContestStandingsResponse**：`{items, page, page_size, total, generated_at, rule_version, provisional, pending_count, unresolved_system_errors}`。
 
+- `phase` 为按本次请求数据库时间计算的比赛阶段。旧服务可省略。客户端在比赛结束且 `provisional=false` 时可以停止自动刷新。
+
 - `rule_version`：V1 = `"acm-v1"`。
 - `provisional=true`：存在 current run 未终态或存在未确认 SE。
 - `unresolved_system_errors`：未被管理员确认的 SE 计数。
@@ -802,7 +804,8 @@ worst_case_seconds =
 - 失败 422 `TEST_SUITE_INVALID`：`details.errors = [{code, message, path?}]`，错误码见 13.4。
 - 大小超限 413 `UPLOAD_TOO_LARGE`（ZIP 100 MiB、解压总量 512 MiB、单文件 16 MiB；文件数 2000、测试点 500 超限用 422 `TEST_SUITE_INVALID` 的 `TOO_MANY_*`）。
 - `GET /admin/test-suites/{id}` → 200 同结构报告。
-- 版本通过 `PATCH /admin/versions/{id}` 的 `test_suite_id` 字段引用数据包；上传成功但未引用且超宽限期 → 孤立内容回收（P2）。
+- 版本通过 `PATCH /admin/versions/{id}` 的 `test_suite_id` 字段引用数据包。发送范围 `1..9223372036854775807` 的十进制字符串，兼容既有 JSON 整数，`null` 可解除草稿绑定。上传成功但未引用且超宽限期后按孤立内容回收（P2）。
+- 发布时 `allowed_languages` 中的每种语言须受当前判题平台支持，并至少有一份启用的环境配置。失败沿用版本校验错误中的 `LANGUAGE_UNAVAILABLE`。已有提交和重判继续使用原绑定的语言环境。
 - Worker 只读访问私有测试数据卷，读取接口按 `storage_key` 受控提供。
 
 ### 10.2.1 整题 ZIP 导入
@@ -987,12 +990,15 @@ worst_case_seconds =
 
 ### 11.5 继续做题
 
+题库 `GET /problems` 支持重复参数 `ids`，最多 20 个正十进制 bigint ID，与原有公开资格和筛选取交集。用于按稳定题目身份批量查回当前 Slug。
+
 `GET /problems` 支持重复查询参数 `slugs`，最多 20 个题目编号。该条件与现有条件取交集，仍仅返回公开、已发布题目。个人中心用它恢复当前浏览器已有练习草稿的题名和链接。源码和最近编辑时间留在本机，按账号隔离；此前保存的非模板草稿也可读取。
 
 ### 11.6 练习题试运行
 
 - `POST /problems/{slug}/trial-runs` 仅本人登录后可调用，写入核验 CSRF。请求为 `{language_key,source_code,mode,custom_input?,sample_ordinal?}`，其中 `mode` 为 `samples` 或 `custom`。样例从当前公开题的发布版本读取。样例模式指定正整数 `sample_ordinal` 时只运行该公开样例并返回其原编号，省略时运行全部公开样例。指定不存在的编号或在自定义模式传入样例编号时返回 422 `VALIDATION_ERROR`。自定义输入允许为空，最多 16 KiB UTF-8。语言、源码和题目公开资格与练习提交一致。每账号每分钟最多 6 次。受理返回 202 `{id}`。
 - `GET /trial-runs/{id}` 返回本人的试运行状态，`id` 为 UUID；其他用户、过期或不存在返回 404。成功响应带 `Cache-Control: private, no-store`。状态包括 `QUEUED`、`RUNNING`、`FINISHED`、`COMPILE_ERROR`、`FAILED`。结果保留约 10 分钟。
+- 排队最迟在受理后 85 秒开始，开始执行后总预算为 90 秒。过期状态按 `FAILED` 返回，迟到的 Worker 结果不可覆盖终态。结果保留期独立于等待与执行预算。
 - 返回输入、实际输出、标准错误、耗时与状态。样例额外返回预期输出并沿用题目比较器，预览读取各字段的前 8 KiB 原始字节并标记截断。判题 Worker 以低于正式评测的队列优先级处理试运行，单点墙钟最高 3 秒、输出最高 64 KiB。试运行不写正式提交或榜单。
 
 ---

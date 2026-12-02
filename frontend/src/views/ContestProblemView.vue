@@ -13,18 +13,16 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { renderMarkdown } from '@/api/markdown'
-import { LANGUAGE_LABELS } from '@/api/problems'
 import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
-  LANGUAGE_TEMPLATES,
-  clearDraft,
-  loadDraft,
+  consumeAnonymousDraft,
   loadPreferredLanguage,
-  saveDraft,
   savePreferredLanguage,
+  stageAnonymousDraft,
+  useProblemDraft,
   type DraftKey,
 } from '@/composables/drafts'
 import { IdempotentSubmitter, submitWithRetry } from '@/composables/submission'
@@ -44,15 +42,12 @@ const language = ref('')
 const source = ref('')
 const submitting = ref(false)
 const submitError = ref('')
-const draftHint = ref('')
 const activeSubmission = ref<SubmissionAccepted | null>(null)
 
 class StaleSubmissionError extends Error {}
 
 const submitter = new IdempotentSubmitter()
 let submitEpoch = 0
-let saveTimer: ReturnType<typeof setTimeout> | null = null
-let pendingSave: { key: DraftKey; source: string } | null = null
 let disposed = false
 let loadGeneration = 0
 
@@ -71,19 +66,15 @@ const availableLanguages = computed(() => {
   const problemAllowed = problem.value?.allowed_languages ?? []
   const contestAllowed = contest.value?.allowed_languages ?? []
   const allowed = problemAllowed.filter((key) => contestAllowed.includes(key))
-  return allowed.map((key) => {
-    const found = languages.value.find((item) => item.language_key === key)
-    return {
-      key,
-      label: found?.display_name ?? LANGUAGE_LABELS[key] ?? key,
-      environment: found?.environment_version ?? '',
-    }
+  return allowed.flatMap((key) => {
+    const found = languages.value.find((item) => item.language_key === key && item.enabled)
+    return found ? [{ key, label: found.display_name, environment: found.environment_version }] : []
   })
 })
 
 const draftKey = computed<DraftKey>(() => ({
   userId: store.user?.id ?? null,
-  problemId: problem.value?.slug ?? label.value,
+  problemId: problem.value?.id ?? '',
   language: language.value,
   context: draftContext.value,
 }))
@@ -106,67 +97,37 @@ async function copy(text: string, labelText: string): Promise<void> {
   }
 }
 
-function snapshotKey(userId: string | null = store.user?.id ?? null): DraftKey {
-  return {
-    userId,
-    problemId: problem.value?.slug ?? label.value,
-    language: language.value,
-    context: draftContext.value,
-  }
-}
+const {
+  draftHint, confirmingClear, undoSource, recoverable, flushDraft, loadSource,
+  clearLocalDraft, undoClear, restoreCandidate,
+} = useProblemDraft(source, () => problem.value && language.value ? draftKey.value : null)
 
-function clearSaveTimer(): void {
-  if (saveTimer !== null) clearTimeout(saveTimer)
-  saveTimer = null
-  pendingSave = null
-}
-
-function loadSource(): void {
+function restoreDraft(): void {
   if (!problem.value) return
-  clearSaveTimer()
-  const draft = loadDraft(draftKey.value)
-  source.value = draft ?? LANGUAGE_TEMPLATES[language.value] ?? ''
-  draftHint.value = draft !== null ? '已恢复本地草稿' : ''
-}
-
-function scheduleSave(key: DraftKey, value: string): void {
-  if (disposed) return
-  if (saveTimer !== null) clearTimeout(saveTimer)
-  // 定时器捕获键与源码快照，避免延迟执行时落进另一个上下文
-  pendingSave = { key, source: value }
-  saveTimer = setTimeout(() => {
-    saveTimer = null
-    const snapshot = pendingSave
-    pendingSave = null
-    if (disposed || !snapshot) return
-    saveDraft(snapshot.key, snapshot.source)
-    draftHint.value = '草稿已自动保存到本机'
-  }, 400)
-}
-
-function flushDraft(key?: DraftKey): void {
-  if (saveTimer !== null) {
-    clearTimeout(saveTimer)
-    saveTimer = null
+  const staged = store.isAuthenticated
+    ? consumeAnonymousDraft(problem.value.id, draftKey.value.context)
+    : undefined
+  if (staged && availableLanguages.value.some((item) => item.key === staged.language)) {
+    language.value = staged.language
+    loadSource(problem.value.slug, staged.source, `contest:${problem.value.contest_id}`)
+  } else {
+    loadSource(problem.value.slug, undefined, `contest:${problem.value.contest_id}`)
   }
-  const snapshot = pendingSave ?? (key ? { key, source: source.value } : null)
-  pendingSave = null
-  if (snapshot) saveDraft(snapshot.key, snapshot.source)
 }
 
-function clearLocalDraft(): void {
-  clearSaveTimer()
-  clearDraft(draftKey.value)
-  source.value = LANGUAGE_TEMPLATES[language.value] ?? ''
-  draftHint.value = '草稿已清空'
+function prepareAnonymousDraft(): void {
+  if (!store.isAuthenticated && problem.value && language.value) {
+    flushDraft()
+    stageAnonymousDraft(draftKey.value, source.value)
+  }
 }
 
 function onLanguageChange(value: string): void {
   // 切换语言前先按旧键保存当前源码，再加载新语言草稿
-  flushDraft(snapshotKey())
+  flushDraft()
   savePreferredLanguage(store.user?.id ?? null, value)
   language.value = value
-  loadSource()
+  restoreDraft()
 }
 
 async function load(id: string, problemLabel: string): Promise<void> {
@@ -175,7 +136,7 @@ async function load(id: string, problemLabel: string): Promise<void> {
   submitting.value = false
   activeSubmission.value = null
   submitter.reset()
-  if (problem.value) flushDraft(snapshotKey())
+  if (problem.value) flushDraft()
   loading.value = true
   errorMessage.value = ''
   notFound.value = false
@@ -192,12 +153,10 @@ async function load(id: string, problemLabel: string): Promise<void> {
     contest.value = contestDetail
     problem.value = problemDetail
     languages.value = languageList.items
-    const allowed = problemDetail.allowed_languages.filter((key) =>
-      contestDetail.allowed_languages.includes(key),
-    )
+    const allowed = availableLanguages.value.map((item) => item.key)
     const preferred = loadPreferredLanguage(store.user?.id ?? null)
     language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? ''
-    loadSource()
+    restoreDraft()
   } catch (error) {
     if (disposed || generation !== loadGeneration) return
     if (error instanceof ApiError && error.code === 'NOT_FOUND') {
@@ -221,6 +180,7 @@ async function onSubmit(): Promise<void> {
     return
   }
   if (!store.isAuthenticated) {
+    prepareAnonymousDraft()
     await router.push({ name: 'login', query: { next: route.fullPath } })
     return
   }
@@ -251,7 +211,7 @@ async function onSubmit(): Promise<void> {
   submitting.value = true
   submitError.value = ''
   try {
-    flushDraft(snapshotKey())
+    flushDraft()
     const accepted = await store.write((csrf) => {
       if (!ownsAttempt()) throw new StaleSubmissionError()
       return submitWithRetry(submitter, payload, (body, key) => {
@@ -300,25 +260,20 @@ watch(
     activeSubmission.value = null
     submitter.reset()
     if (id === oldId || !problem.value) return
-    flushDraft({ ...snapshotKey(), userId: oldId ?? null })
-    loadSource()
+    flushDraft()
+    restoreDraft()
   },
 )
 
-watch(source, (value) => {
-  if (!problem.value) return
-  scheduleSave({ ...draftKey.value }, value)
-})
-
 function saveOnPageHide(): void {
-  if (problem.value) flushDraft(snapshotKey())
+  if (problem.value) flushDraft()
 }
 onMounted(() => window.addEventListener('pagehide', saveOnPageHide))
 onBeforeUnmount(() => {
   window.removeEventListener('pagehide', saveOnPageHide)
-  if (problem.value) flushDraft(snapshotKey())
-  clearSaveTimer()
+  if (problem.value) flushDraft()
   disposed = true
+  loadGeneration += 1
   submitEpoch += 1
   activeSubmission.value = null
 })
@@ -464,12 +419,22 @@ onBeforeUnmount(() => {
           title="当前比赛与题目没有共同允许的语言"
         />
         <CodeEditor v-model="source" :language="language" :height="392" />
+        <details v-if="recoverable" class="draft-recovery">
+          <summary>{{ recoverable.label }}</summary>
+          <pre>{{ recoverable.source }}</pre>
+          <el-button size="small" @click="restoreCandidate">用作当前草稿</el-button>
+        </details>
         <div class="editor-footer">
-          <p v-if="draftHint" class="draft-hint">{{ draftHint }}</p>
+          <p v-if="draftHint" class="draft-hint" role="status">{{ draftHint }}</p>
           <div class="editor-actions">
-            <el-button size="small" :disabled="submitting" @click="clearLocalDraft">
+            <template v-if="confirmingClear">
+              <el-button size="small" @click="confirmingClear = false">取消清空</el-button>
+              <el-button size="small" :disabled="submitting" @click="clearLocalDraft">确认清空</el-button>
+            </template>
+            <el-button v-else size="small" :disabled="submitting || !language" @click="confirmingClear = true">
               清空草稿
             </el-button>
+            <el-button v-if="undoSource !== null" size="small" @click="undoClear">恢复原稿</el-button>
             <el-button
               type="primary"
               :loading="submitting"
@@ -480,7 +445,7 @@ onBeforeUnmount(() => {
             </el-button>
           </div>
           <p v-if="!store.isAuthenticated" class="login-hint">
-            <router-link :to="{ name: 'login', query: { next: route.fullPath } }">
+            <router-link :to="{ name: 'login', query: { next: route.fullPath } }" @click="prepareAnonymousDraft">
               登录后提交
             </router-link>
           </p>
@@ -519,5 +484,16 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   margin-top: 8px;
+}
+
+.draft-recovery {
+  margin: 12px;
+}
+
+.draft-recovery pre {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 </style>

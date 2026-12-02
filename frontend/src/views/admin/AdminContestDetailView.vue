@@ -42,6 +42,8 @@ const contest = ref<AdminContestDetail | null>(null)
 const saving = ref(false)
 const publishing = ref(false)
 const cancelling = ref(false)
+const writing = computed(() => saving.value || publishing.value || cancelling.value)
+const savedForm = ref('')
 
 const form = reactive<{
   title: string
@@ -72,6 +74,8 @@ const editable = computed(() => {
 
 // 页面代次：切换比赛或卸载后递增，旧详情与旧操作的响应不得回填新页面
 let pageSeq = 0
+let loadedSession: number | undefined
+let loadedUser: string | undefined
 const loadedContestId = ref<string | null>(null)
 
 /** 当前比赛详情已加载，且仍是当前路由指向的比赛，才允许提交操作。 */
@@ -86,7 +90,8 @@ const pageReady = computed(
 class StalePageError extends Error {}
 
 function ownsPage(id: string, seq: number): boolean {
-  return seq === pageSeq && id === contestId.value
+  return seq === pageSeq && id === contestId.value &&
+    loadedSession === store.sessionGeneration && loadedUser === store.user?.id
 }
 
 function assertPage(id: string, seq: number): void {
@@ -155,11 +160,18 @@ function fill(detail: AdminContestDetail): void {
       versionNo: item.version_no,
     }),
   )
+  savedForm.value = signature()
+}
+
+function signature(): string {
+  return JSON.stringify({ ...form, problems: toContestProblemWrites(form.problems) })
 }
 
 async function load(): Promise<void> {
   const id = contestId.value
   const seq = ++pageSeq
+  loadedSession = store.sessionGeneration
+  loadedUser = store.user?.id
   loading.value = true
   errorMessage.value = ''
   actionError.value = ''
@@ -204,7 +216,7 @@ function validate(): string | null {
 }
 
 async function save(): Promise<void> {
-  if (saving.value || !pageReady.value) return
+  if (writing.value || !editable.value || !pageReady.value) return
   const targetId = contestId.value
   const seq = pageSeq
   actionError.value = ''
@@ -250,7 +262,11 @@ async function save(): Promise<void> {
 }
 
 async function publish(): Promise<void> {
-  if (publishing.value || !pageReady.value) return
+  if (writing.value || !pageReady.value || !canPublish.value) return
+  if (signature() !== savedForm.value) {
+    actionError.value = '有未保存的修改，请先保存配置再发布。'
+    return
+  }
   const targetId = contestId.value
   const seq = pageSeq
   actionError.value = ''
@@ -272,9 +288,10 @@ async function publish(): Promise<void> {
 }
 
 async function cancel(): Promise<void> {
-  if (cancelling.value || !pageReady.value) return
+  if (writing.value || !pageReady.value || !canCancel.value) return
   const targetId = contestId.value
   const seq = pageSeq
+  cancelling.value = true
   try {
     await ElMessageBox.confirm(
       '取消后比赛将从公开列表隐藏，题面、提交与榜单全部拒绝写入，确认继续？',
@@ -282,12 +299,12 @@ async function cancel(): Promise<void> {
       { type: 'warning', confirmButtonText: '取消比赛', cancelButtonText: '返回' },
     )
   } catch {
+    if (ownsPage(targetId, seq)) cancelling.value = false
     return
   }
   // 确认弹窗挂起期间可能已切换比赛或离页
   if (!ownsPage(targetId, seq)) return
   actionError.value = ''
-  cancelling.value = true
   try {
     const updated = await store.write(async (csrf) => {
       assertPage(targetId, seq)
@@ -305,8 +322,8 @@ async function cancel(): Promise<void> {
 }
 
 watch(
-  () => route.params.id,
-  (id) => {
+  [() => route.params.id, () => store.sessionGeneration, () => store.user?.id],
+  ([id]) => {
     if (typeof id === 'string' && id) void load()
   },
   { immediate: true },
@@ -360,6 +377,7 @@ onBeforeUnmount(() => {
             v-if="canPublish"
             type="success"
             :loading="publishing"
+            :disabled="writing"
             @click="publish"
           >
             发布
@@ -369,6 +387,7 @@ onBeforeUnmount(() => {
             type="danger"
             plain
             :loading="cancelling"
+            :disabled="writing"
             @click="cancel"
           >
             取消比赛
@@ -415,7 +434,7 @@ onBeforeUnmount(() => {
 
       <el-card class="block" shadow="never">
         <template #header><strong>基本配置</strong></template>
-        <el-form label-width="120px" :disabled="!editable" @submit.prevent>
+        <el-form label-width="120px" :disabled="!editable || writing" @submit.prevent>
           <el-form-item label="标题">
             <el-input v-model="form.title" maxlength="120" />
           </el-form-item>
@@ -471,7 +490,7 @@ onBeforeUnmount(() => {
         <ContestProblemBindings
           :key="contestId"
           v-model="form.problems"
-          :disabled="!editable || saving"
+          :disabled="!editable || writing"
         />
         <p class="hint">修改后点击上方“保存配置”生效；发布后版本在比赛中固定。</p>
       </el-card>

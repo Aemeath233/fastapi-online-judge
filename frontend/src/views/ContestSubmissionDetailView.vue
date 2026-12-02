@@ -16,7 +16,10 @@ import {
 } from '@/api/submissions'
 import { useRunPolling } from '@/composables/runPolling'
 
+import { useAuthStore } from '@/stores/auth'
+
 const route = useRoute()
+const auth = useAuthStore()
 
 const loading = ref(true)
 const errorMessage = ref('')
@@ -26,6 +29,9 @@ const summary = ref<ContestSubmissionSummary | null>(null)
 const source = ref<string | null>(null)
 let loadGeneration = 0
 let disposed = false
+let loadRequest: AbortController | undefined
+let ownerSession: number | undefined
+let ownerId: string | undefined
 
 function isDetail(
   value: ContestSubmissionDetail | ContestSubmissionSummary,
@@ -39,7 +45,7 @@ function isTerminal(value: ContestSubmissionDetail | ContestSubmissionSummary): 
 
 function isCurrentRoute(id: string, submissionId: string, generation: number): boolean {
   return (
-    !disposed &&
+    !disposed && ownerSession === auth.sessionGeneration && ownerId === auth.user?.id &&
     generation === loadGeneration &&
     String(route.params.id) === id &&
     String(route.params.submissionId) === submissionId
@@ -52,8 +58,8 @@ const {
   dispose: disposePoll,
   polling,
 } = useRunPolling<ContestSubmissionDetail | ContestSubmissionSummary>({
-  fetcher: () =>
-    getContestSubmission(String(route.params.id), String(route.params.submissionId)),
+  fetcher: (signal) =>
+    getContestSubmission(String(route.params.id), String(route.params.submissionId), { signal }),
   isTerminal,
   onData: (value) => {
     if (String(route.params.submissionId) !== String(value.id)) return
@@ -97,7 +103,7 @@ const view = computed<ContestSubmissionDetail | ContestSubmissionSummary | null>
 
 async function loadSource(id: string, submissionId: string, generation: number): Promise<void> {
   try {
-    const loaded = (await getContestSubmissionSource(id, submissionId)).source_code
+    const loaded = (await getContestSubmissionSource(id, submissionId, { signal: loadRequest?.signal })).source_code
     if (!isCurrentRoute(id, submissionId, generation)) return
     source.value = loaded
   } catch {
@@ -107,6 +113,11 @@ async function loadSource(id: string, submissionId: string, generation: number):
 
 async function load(id: string, submissionId: string): Promise<void> {
   const generation = ++loadGeneration
+  ownerSession = auth.sessionGeneration
+  ownerId = auth.user?.id
+  loadRequest?.abort()
+  const request = new AbortController()
+  loadRequest = request
   disposePoll()
   loading.value = true
   errorMessage.value = ''
@@ -115,7 +126,7 @@ async function load(id: string, submissionId: string): Promise<void> {
   summary.value = null
   source.value = null
   try {
-    const data = await getContestSubmission(id, submissionId)
+    const data = await getContestSubmission(id, submissionId, { signal: request.signal })
     if (!isCurrentRoute(id, submissionId, generation)) return
     if (isDetail(data)) {
       detail.value = data
@@ -166,7 +177,7 @@ function problemLink(value: ContestSubmissionDetail | ContestSubmissionSummary):
 }
 
 watch(
-  () => [route.params.id, route.params.submissionId] as const,
+  () => [route.params.id, route.params.submissionId, auth.sessionGeneration, auth.user?.id] as const,
   ([id, submissionId]) => {
     if (typeof id === 'string' && id && typeof submissionId === 'string' && submissionId) {
       void load(id, submissionId)
@@ -178,6 +189,7 @@ watch(
 onBeforeUnmount(() => {
   // 卸载后初始详情、源码与轮询的迟到响应全部失去写入资格
   disposed = true
+  loadRequest?.abort()
   loadGeneration += 1
   disposePoll()
 })

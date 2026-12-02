@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -32,6 +32,11 @@ const problemItems = ref<ContestProblemItem[]>([])
 const problemError = ref('')
 let loadGeneration = 0
 let disposed = false
+let loadRequest: AbortController | null = null
+let problemRequest: AbortController | null = null
+let boundaryTimer: ReturnType<typeof setTimeout> | undefined
+let loadedSession: number | undefined
+let loadedUser: string | undefined
 
 const descriptionHtml = computed(() => renderMarkdown(contest.value?.description_md))
 
@@ -65,25 +70,60 @@ function formatTime(value: string | null | undefined): string {
 }
 
 function isCurrent(id: string, generation: number): boolean {
-  return !disposed && generation === loadGeneration && String(route.params.id) === id
+  return !disposed && generation === loadGeneration && String(route.params.id) === id &&
+    loadedSession === store.sessionGeneration && loadedUser === store.user?.id
+}
+
+function scheduleBoundary(detail: ContestDetail): void {
+  clearTimeout(boundaryTimer)
+  const now = Date.parse(detail.server_time)
+  const future = [detail.registration_open_at, detail.registration_close_at, detail.start_at, detail.end_at]
+    .map((value) => Date.parse(value)).filter((time) => time > now)
+  if (!future.length) return
+  const refresh = () => {
+    if (disposed || document.hidden) return
+    if (actionLoading.value) boundaryTimer = setTimeout(refresh, 250)
+    else void load(detail.id)
+  }
+  boundaryTimer = setTimeout(refresh, Math.min(2147483647, Math.min(...future) - now + 100))
+}
+
+function showDetail(detail: ContestDetail): void {
+  contest.value = detail
+  scheduleBoundary(detail)
 }
 
 async function loadProblems(detail: ContestDetail, generation: number): Promise<void> {
+  problemRequest?.abort()
   problemItems.value = []
   problemError.value = ''
   if (detail.phase === 'upcoming') return
+  const request = new AbortController()
+  problemRequest = request
+  const current = () => !request.signal.aborted && isCurrent(detail.id, generation)
   try {
-    const data = await listContestProblems(detail.id)
-    if (!isCurrent(detail.id, generation)) return
+    const data = await listContestProblems(detail.id, {
+      signal: request.signal,
+      notifyUnauthorized: current,
+    })
+    if (!current()) return
     problemItems.value = data.items
   } catch (error) {
-    if (!isCurrent(detail.id, generation)) return
+    if (!current()) return
     problemError.value = error instanceof ApiError ? error.message : '网络错误，题目加载失败'
+  } finally {
+    if (problemRequest === request) problemRequest = null
   }
 }
 
 async function load(id: string): Promise<void> {
   const generation = ++loadGeneration
+  loadedSession = store.sessionGeneration
+  loadedUser = store.user?.id
+  loadRequest?.abort()
+  problemRequest?.abort()
+  loadRequest = new AbortController()
+  clearTimeout(boundaryTimer)
   loading.value = true
   actionLoading.value = false
   errorMessage.value = ''
@@ -92,9 +132,12 @@ async function load(id: string): Promise<void> {
   problemItems.value = []
   problemError.value = ''
   try {
-    const detail = await getContest(id)
+    const detail = await getContest(id, {
+      signal: loadRequest.signal,
+      notifyUnauthorized: () => isCurrent(id, generation),
+    })
     if (!isCurrent(id, generation)) return
-    contest.value = detail
+    showDetail(detail)
     loading.value = false
     await loadProblems(detail, generation)
   } catch (error) {
@@ -118,17 +161,19 @@ async function onRegister(): Promise<void> {
   // 捕获发起时的路由/页面代次与身份，迟到响应不得改写当前页面。
   const id = contest.value.id
   const generation = loadGeneration
-  const authenticated = store.isAuthenticated
+  const current = () => isCurrent(id, generation)
   actionLoading.value = true
   actionError.value = ''
   try {
-    const detail = await store.write((csrf) => registerContest(id, csrf))
-    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
-    contest.value = detail
+    const detail = await store.write((csrf) => current()
+      ? registerContest(id, csrf, { notifyUnauthorized: current })
+      : Promise.resolve(null))
+    if (!current() || !detail) return
+    showDetail(detail)
     // 报名成功后在当前页面重取题目，清除此前的未报名提示；无需刷新。
     await loadProblems(detail, generation)
   } catch (error) {
-    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
+    if (!current()) return
     actionError.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
     if (isCurrent(id, generation)) actionLoading.value = false
@@ -144,16 +189,21 @@ async function onUnregister(): Promise<void> {
   if (!contest.value || actionLoading.value) return
   const id = contest.value.id
   const generation = loadGeneration
-  const authenticated = store.isAuthenticated
+  const current = () => isCurrent(id, generation)
   actionLoading.value = true
   actionError.value = ''
   try {
-    await store.write((csrf) => unregisterContest(id, csrf))
-    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
-    const detail = await getContest(id)
-    if (isCurrent(id, generation)) contest.value = detail
+    await store.write((csrf) => current()
+      ? unregisterContest(id, csrf, { notifyUnauthorized: current })
+      : Promise.resolve())
+    if (!current()) return
+    const detail = await getContest(id, { signal: loadRequest?.signal, notifyUnauthorized: current })
+    if (current()) {
+      showDetail(detail)
+      await loadProblems(detail, generation)
+    }
   } catch (error) {
-    if (!isCurrent(id, generation) || store.isAuthenticated !== authenticated) return
+    if (!current()) return
     actionError.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
     if (isCurrent(id, generation)) actionLoading.value = false
@@ -161,16 +211,26 @@ async function onUnregister(): Promise<void> {
 }
 
 watch(
-  () => route.params.id,
-  (id) => {
+  [() => route.params.id, () => store.user?.id, () => store.sessionGeneration],
+  ([id]) => {
     if (typeof id === 'string' && id) void load(id)
   },
   { immediate: true },
 )
 
+function onVisibility(): void {
+  const id = route.params.id
+  if (!document.hidden && typeof id === 'string' && !actionLoading.value) void load(id)
+}
+
+onMounted(() => document.addEventListener('visibilitychange', onVisibility))
 onBeforeUnmount(() => {
   disposed = true
   loadGeneration += 1
+  loadRequest?.abort()
+  problemRequest?.abort()
+  clearTimeout(boundaryTimer)
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 </script>
 
@@ -214,7 +274,7 @@ onBeforeUnmount(() => {
               v-else
               type="primary"
               :loading="actionLoading"
-              :disabled="!registrationWindowOpen"
+              :disabled="actionLoading || !registrationWindowOpen"
               @click="onRegister"
             >
               报名

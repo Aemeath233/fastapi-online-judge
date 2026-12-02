@@ -1,0 +1,18 @@
+{
+  "environment": "isolated WSL2 Linux Compose, PostgreSQL 17, Redis 7, go-judge, one Worker process",
+  "trial_expiry": {
+    "initial_state": "QUEUED",
+    "first_terminal_observation_seconds": 85.41,
+    "state_after_worker_resumed": "FAILED"
+  },
+  "mixed_queue_sample": {
+    "trial_input_count": 1,
+    "trial_sleep_seconds": 2,
+    "trial_stdout": "3",
+    "formal_queued_while_trial_running": true,
+    "formal_acceptance_seconds": 0.062,
+    "formal_terminal_observation_seconds": 2.28,
+    "formal_verdict": "AC",
+    "formal_attempt_count": 1
+  }
+}

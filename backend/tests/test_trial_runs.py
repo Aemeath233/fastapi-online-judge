@@ -1,13 +1,16 @@
 """Trial requests are bounded, private and absent from the submission journal."""
 
-from uuid import UUID
+import time
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 
 from app.core.db import session_scope
 from app.core.redis_client import get_redis
 from app.models import JudgeRun, OutboxEvent, Submission
-from app.services.trial_runs import TrialJob
+from app.schemas.trial_run import TrialRunResult
+from app.services import trial_runs
+from app.services.trial_runs import TrialJob, TrialRecord
 from app.tasks.celery_app import celery_app
 from tests.conftest import write
 from tests.test_admin_problems import create_problem, upload_suite
@@ -26,7 +29,7 @@ async def test_trial_boundary_and_no_formal_submission(admin, users, monkeypatch
         f"/api/v1/admin/versions/{version_id}",
         json={
             "statement_md": "Add two integers.",
-            "test_suite_id": int(suite["test_suite_id"]),
+            "test_suite_id": suite["test_suite_id"],
             "samples": [{"input": "1 2\n", "output": "3\n"}, {"input": "3 4\n", "output": "7\n"}],
         },
     )
@@ -87,3 +90,27 @@ async def test_trial_boundary_and_no_formal_submission(admin, users, monkeypatch
     async with session_scope() as db:
         for model in (Submission, JudgeRun, OutboxEvent):
             assert await db.scalar(select(func.count()).select_from(model)) == 0
+
+
+async def test_trial_deadlines_publish_terminal_state_once():
+    redis = get_redis()
+    for started, expected in ((None, "等待超时"), (time.time() - 91, "执行超时")):
+        id_ = uuid4()
+        record = TrialRecord(
+            owner_id=1,
+            queued_at=time.time() - 120,
+            started_at=started,
+            result=TrialRunResult(
+                id=id_, mode="custom", state="QUEUED" if started is None else "RUNNING"
+            ),
+        )
+        raw = record.model_dump_json()
+        await redis.set(trial_runs._result_key(id_), raw, ex=600)
+        await redis.set(trial_runs._job_key(id_), "stale job", ex=60)
+        expired = await trial_runs.read_trial(id_, 1)
+        assert expired.state == "FAILED" and expected in (expired.message or "")
+        assert await redis.get(trial_runs._job_key(id_)) is None
+        record.result.state = "FINISHED"
+        assert not await trial_runs._replace_record(id_, raw, record)
+        assert await trial_runs.read_trial(id_, 1) == expired
+        assert await redis.ttl(trial_runs._result_key(id_)) > 0

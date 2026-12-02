@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -89,8 +90,11 @@ def judge_practice(page: Page, origin: str, report: dict) -> None:
     expect(trial_section.locator('pre[aria-label="实际输出"]')).to_have_text("3", timeout=30000)
     report["checks"].append("linux_worker_sample_output_3")
     trial_section.locator("textarea").fill("19 23")
+    previous = trial_section.get_by_text("此结果对应上次运行时", exact=False)
+    expect(previous).to_be_visible()
     trial_section.get_by_role("button", name="运行", exact=True).click()
     expect(trial_section.locator('pre[aria-label="实际输出"]')).to_have_text("42", timeout=30000)
+    expect(previous).to_have_count(0)
     report["checks"].append("linux_worker_custom_output_42")
 
     with page.expect_response(
@@ -111,6 +115,125 @@ def judge_practice(page: Page, origin: str, report: dict) -> None:
     expect(page.get_by_text("源码", exact=True)).to_be_visible()
     report["submission_id"] = submission_id
     report["checks"].append("linux_worker_submission_ac_2_of_2_and_source")
+
+
+def check_practice_drafts(page: Page, origin: str, username: str) -> None:
+    page.goto(origin + DEMO)
+    page.evaluate("""() => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if (key.startsWith('oj:draft:v2:')) {
+          throw new DOMException('fixture quota', 'QuotaExceededError');
+        }
+        return setItem.call(this, key, value);
+      };
+    }""")
+    set_source(page, "rc2_unsaved_source")
+    expect(page.get_by_text("草稿保存失败", exact=False)).to_be_visible()
+    page.reload()
+    set_source(page, "rc2_guest_to_login")
+    page.get_by_role("link", name="登录后提交", exact=True).click()
+    fill(page, "username", username)
+    fill(page, "password", PASSWORD)
+    page.get_by_role("button", name="登录", exact=True).click()
+    page.wait_for_url(origin + DEMO)
+    editor = page.locator(".monaco-editor .view-lines").first
+    expect(editor).to_contain_text("rc2_guest_to_login")
+
+    problem = page.request.get(origin + API + DEMO).json()
+    owner = page.request.get(origin + API + "/users/me").json()["user"]["id"]
+    key = f"oj:draft:v2:{owner}:{problem['id']}:cpp17:practice"
+    page.wait_for_function("key => localStorage.getItem(key) === 'rc2_guest_to_login'", arg=key)
+    page.get_by_role("button", name="清空草稿", exact=True).click()
+    expect(editor).to_contain_text("rc2_guest_to_login")
+    page.get_by_role("button", name="确认清空", exact=True).click()
+    expect(editor).not_to_contain_text("rc2_guest_to_login")
+    page.wait_for_timeout(500)  # 超过自动保存间隔
+    assert page.evaluate("key => localStorage.getItem(key)", key) is None
+    page.get_by_role("button", name="恢复原稿", exact=True).click()
+    expect(editor).to_contain_text("rc2_guest_to_login")
+
+
+def check_problem_list_navigation(page: Page, origin: str) -> None:
+    page.goto(origin + "/problems?q=a-plus-b")
+    query_field = page.get_by_placeholder("输入题名或编号")
+    problem_link = page.locator(f'a[href="{DEMO}"]').first
+    expect(query_field).to_have_value("a-plus-b")
+    problem_link.click()
+    page.wait_for_url(origin + DEMO)
+    page.go_back()
+    expect(query_field).to_have_value("a-plus-b")
+    expect(problem_link).to_be_visible()
+    matcher = re.compile(r"/api/v1/problems(?:\?|$)")
+    page.route(
+        matcher,
+        lambda route: route.fulfill(status=200, content_type="text/html", body="<html></html>"),
+        times=1,
+    )
+    page.get_by_role("button", name="搜索", exact=True).click()
+    expect(page.get_by_text("服务器返回的数据格式有误", exact=False)).to_be_visible()
+    page.get_by_role("button", name="重试", exact=True).click()
+    expect(problem_link).to_be_visible()
+
+
+def check_live_contest(admin_page: Page, player: Page, origin: str, suffix: str) -> None:
+    player.set_viewport_size({"width": 1440, "height": 940})
+    api = origin + API
+    problem = player.request.get(api + DEMO).json()
+    detail = admin_page.request.get(api + f"/admin/problems/{problem['id']}").json()
+    csrf = admin_page.request.get(api + "/auth/csrf").json()["csrf_token"]
+    headers = {"Origin": origin, "X-CSRF-Token": csrf}
+    now = datetime.now(UTC)
+    created = admin_page.request.post(
+        api + "/admin/contests",
+        headers=headers,
+        data={
+            "title": f"RC2 时间边界 {suffix}",
+            "start_at": (now + timedelta(seconds=12)).isoformat(),
+            "end_at": (now + timedelta(seconds=55)).isoformat(),
+            "registration_open_at": (now - timedelta(minutes=2)).isoformat(),
+            "allowed_languages": ["python3"],
+            "problems": [
+                {
+                    "problem_id": problem["id"],
+                    "version_id": detail["published_version"]["id"],
+                    "label": "A",
+                }
+            ],
+        },
+    )
+    assert created.status == 201, f"Create contest returned {created.status}"
+    path = "/contests/" + created.json()["id"]
+    assert admin_page.request.post(api + "/admin" + path + "/publish", headers=headers).ok
+
+    player.goto(origin + path)
+    signup = player.get_by_role("button", name="报名", exact=True)
+    cancel = player.get_by_role("button", name="取消报名", exact=True)
+    problem_link = player.get_by_role("link", name="A", exact=True)
+    board = player.get_by_role("button", name="比赛榜单", exact=True)
+    expect(board).to_be_disabled()
+    expect(problem_link).to_have_count(0)
+    signup.click()
+    expect(cancel).to_be_enabled()
+    cancel.click()
+    expect(signup).to_be_enabled()
+    signup.click()
+    expect(problem_link).to_be_visible(timeout=20000)
+    expect(cancel).to_be_disabled()
+    problem_link.click()
+    set_source(player, PYTHON_SOURCE)
+    player.get_by_role("button", name="提交", exact=True).click()
+    expect(player.get_by_text(re.compile(r"通过.*2\s*/\s*2"))).to_be_visible(timeout=25000)
+    standings_api = api + path + "/standings"
+    with player.expect_response(lambda response: response.url.startswith(standings_api)):
+        player.goto(origin + path + "/standings")
+    with player.expect_response(
+        lambda response: response.url.startswith(standings_api), timeout=20000
+    ) as refresh:
+        expect(player.get_by_role("heading", name="比赛榜单", exact=True)).to_be_visible()
+    data = refresh.value.json()
+    assert refresh.value.ok and data["phase"] in ("running", "ended")
+    assert any(entry["solved"] == 1 for entry in data["items"])
 
 
 def main() -> None:
@@ -191,6 +314,16 @@ def main() -> None:
                 for item in session_cookies
             )
             report["checks"].append("smtp_registration_secure_cookie_normal_user_admin_404")
+            draft_context = browser.new_context(
+                ignore_https_errors=True, viewport={"width": 1440, "height": 940}
+            )
+            draft_page = draft_context.new_page()
+            attach(draft_page)
+            check_practice_drafts(draft_page, origin, username)
+            draft_context.close()
+            report["checks"].append("draft_quota_guest_login_clear_undo")
+            check_problem_list_navigation(page, origin)
+            report["checks"].append("catalog_back_html_protocol_error_and_retry")
             judge_practice(page, origin, report)
             hidden = guest.request.get(
                 origin + API + f"/submissions/{report['submission_id']}/source"
@@ -270,6 +403,8 @@ def main() -> None:
                 expect(page.locator("main")).to_contain_text(title)
             assert admin.request.get(origin + API + "/admin/overview").ok
             report["checks"].append("admin_five_entry_points_and_ops_api")
+            check_live_contest(page, recovery_page, origin, suffix)
+            report["checks"].append("contest_registration_start_ac_and_board_refresh")
             assert report["page_errors"] == 0
             browser.close()
     finally:

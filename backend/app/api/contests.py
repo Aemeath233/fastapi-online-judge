@@ -263,7 +263,9 @@ async def get_contest_standings(
     now = await _db_now(db)
     if now < contest.start_at:
         raise AppError("CONTEST_NOT_STARTED", "比赛尚未开始", 403)
-    return await contest_standings.get_standings(db, contest, page=page, page_size=page_size)
+    standings = await contest_standings.get_standings(db, contest, page=page, page_size=page_size)
+    standings.phase = contest_service.phase_of(contest, now)
+    return standings
 
 
 __all__ = ["router"]

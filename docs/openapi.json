@@ -1178,6 +1178,28 @@
             }
           },
           {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*$",
+                    "description": "十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807"
+                  },
+                  "maxItems": 20
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
+            }
+          },
+          {
             "name": "practice_status",
             "in": "query",
             "required": false,
@@ -6099,6 +6121,22 @@
           "unresolved_system_errors": {
             "type": "integer",
             "title": "Unresolved System Errors"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "upcoming",
+                  "running",
+                  "ended"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
           }
         },
         "type": "object",
@@ -9892,7 +9930,9 @@
           "test_suite_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$",
+                "description": "十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807"
               },
               {
                 "type": "null"

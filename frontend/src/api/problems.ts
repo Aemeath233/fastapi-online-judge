@@ -54,6 +54,7 @@ export interface PublicListParams {
   q?: string
   difficulty?: Difficulty | null
   slugs?: string[]
+  ids?: string[]
   /** 标签 ID 按字符串透传（BigId 序列化为字符串，避免 Number 精度丢失） */
   tag?: string | null
   practice_status?: PracticeStatus | null
@@ -61,10 +62,7 @@ export interface PublicListParams {
   page_size?: number
 }
 
-export interface ListProblemsOptions {
-  /** false：401 交页面按请求有效性处理，不触发全局会话处理器（A11R） */
-  notifyUnauthorized?: boolean
-}
+export type ListProblemsOptions = UnauthorizedOptions
 
 export function getTags(): Promise<TagListResponse> {
   return apiFetch('/tags')
@@ -79,12 +77,13 @@ export function listProblems(
       q: params.q || undefined,
       difficulty: params.difficulty ?? undefined,
       slugs: params.slugs,
+      ids: params.ids,
       tag: params.tag ?? undefined,
       practice_status: params.practice_status ?? undefined,
       page: params.page,
       page_size: params.page_size,
     },
-    notifyUnauthorized: options.notifyUnauthorized,
+    ...options,
   })
 }
 
@@ -115,8 +114,9 @@ export function adminListProblems(params: AdminListParams = {}): Promise<AdminPr
 export function createProblem(
   body: CreateProblemRequest,
   csrf: string | null,
+  options: UnauthorizedOptions = {},
 ): Promise<AdminProblemDetail> {
-  return apiFetch('/admin/problems', { method: 'POST', body, csrf })
+  return apiFetch('/admin/problems', { method: 'POST', body, csrf, ...options })
 }
 
 export function publishProblemBatch(

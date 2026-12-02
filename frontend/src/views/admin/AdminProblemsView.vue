@@ -129,6 +129,8 @@ watch(() => [store.sessionGeneration, store.user?.id, store.isAdmin], () => {
   selected.value.clear()
   batchVisible.value = false
   batchPending.value = false
+  dialogVisible.value = false
+  submitting.value = false
   loading.value = false
   if (store.isAdmin) void load()
 }, { flush: 'sync' })
@@ -228,26 +230,31 @@ async function submitCreate() {
     formError.value = 'slug 须为 1-64 位小写字母/数字/连字符，且以字母或数字开头'
     return
   }
+  const session = store.sessionGeneration
+  const actor = store.user?.id
+  const current = () => active && dialogVisible.value && store.isAdmin &&
+    store.sessionGeneration === session && store.user?.id === actor
+  const body = {
+    title: form.title.trim(),
+    slug: form.slug.trim(),
+    difficulty: form.difficulty,
+    visibility: form.visibility,
+    tags: [...tagNames.value],
+  }
   submitting.value = true
   try {
-    const csrf = await store.ensureCsrf()
-    const created = await createProblem(
-      {
-        title: form.title.trim(),
-        slug: form.slug.trim(),
-        difficulty: form.difficulty,
-        visibility: form.visibility,
-        tags: tagNames.value,
-      },
-      csrf,
-    )
+    const created = await store.write((csrf) => current()
+      ? createProblem(body, csrf, { notifyUnauthorized: current })
+      : Promise.resolve(null))
+    if (!created || !current()) return
+    submitting.value = false
     ElMessage.success('题目已创建（已生成 v1 草稿）')
     dialogVisible.value = false
     await router.push(`/admin/problems/${created.id}`)
   } catch (error) {
-    formError.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
+    if (current()) formError.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    submitting.value = false
+    if (active && store.sessionGeneration === session) submitting.value = false
   }
 }
 
@@ -353,7 +360,11 @@ onMounted(load)
       </el-table-column>
       <el-table-column prop="id" label="ID" width="80" />
       <el-table-column prop="slug" label="编号" width="160" />
-      <el-table-column prop="title" label="标题" min-width="200" />
+      <el-table-column label="标题" min-width="200">
+        <template #default="{ row }">
+          <router-link :to="`/admin/problems/${row.id}`" @click.stop>{{ row.title }}</router-link>
+        </template>
+      </el-table-column>
       <el-table-column label="难度" width="90">
         <template #default="{ row }">{{ DIFFICULTY_LABELS[row.difficulty as Difficulty] }}</template>
       </el-table-column>

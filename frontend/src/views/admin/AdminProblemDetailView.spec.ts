@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     isAdmin: true,
     sessionGeneration: 1,
     ensureCsrf: vi.fn(),
+    write: async (action: (csrf: string) => unknown) => action(await mocks.ensureCsrf()),
   },
 }))
 

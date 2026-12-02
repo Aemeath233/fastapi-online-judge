@@ -63,7 +63,7 @@ async def test_public_list_shape_filters_and_validation(
 
     await publish_flow(admin, slug="a-easy", difficulty="easy", tags=["入门"])
     await publish_flow(admin, slug="b-hard", title="最短路", difficulty="hard", tags=["图论"])
-    await create_problem(admin, slug="c-draft", visibility="private")
+    private = await create_problem(admin, slug="c-draft", visibility="private")
 
     r = await client.get("/api/v1/problems")
     assert r.status_code == 200
@@ -77,6 +77,16 @@ async def test_public_list_shape_filters_and_validation(
         assert item["accepted_count"] == 0 and item["submission_count"] == 0
         assert item["my_practice_status"] is None
     assert r.headers["cache-control"] == "private, no-store"
+
+    problem_id = data["items"][0]["id"]
+    selected = await client.get(
+        "/api/v1/problems", params=[("ids", problem_id), ("ids", private["id"])]
+    )
+    assert selected.status_code == 200
+    assert [item["id"] for item in selected.json()["items"]] == [problem_id]
+    assert (
+        await client.get("/api/v1/problems", params={"ids": "9223372036854775808"})
+    ).status_code == 422
 
     # 难度过滤（单值与多值）
     r = await client.get("/api/v1/problems", params={"difficulty": "hard"})

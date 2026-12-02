@@ -103,6 +103,7 @@ class ContestStandingsResponse(BaseModel):
     provisional: bool
     pending_count: int
     unresolved_system_errors: int
+    phase: ContestPhase | None = None
 
 
 class ContestProblemWrite(BaseModel):
