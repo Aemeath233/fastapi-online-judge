@@ -1,0 +1,107 @@
+{
+  "base_commit": "5bb3334338939ef63a58f6f763a06502b48289bd",
+  "environment": {
+    "compose_project": "fastapi-oj-rc2-5bb3334",
+    "db_version": "17.11",
+    "redis_version": "7.4.12",
+    "migration": "0010_java21",
+    "browser": "Chromium 148.0.7778.96",
+    "entrypoint": "local TLS proxy and production Nginx",
+    "worker_concurrency": 1,
+    "go_judge_parallelism": 1,
+    "email": "Mailpit 1.34.1 with STARTTLS"
+  },
+  "test_runs": {
+    "backend_all": { "passed": 374, "skipped": 59, "seconds": 202.5 },
+    "backend_real_judge_and_worker": { "passed": 31, "seconds": 60.51 },
+    "frontend_vitest": { "files": 27, "passed": 164 },
+    "openapi_path_count": 76
+  },
+  "browser_smoke": {
+    "checks": [
+      "anonymous_mobile_public_pages",
+      "anonymous_admin_and_unknown_static_404",
+      "smtp_registration_secure_cookie_normal_user_admin_404",
+      "linux_worker_sample_output_3",
+      "linux_worker_custom_output_42",
+      "linux_worker_submission_ac_2_of_2_and_source",
+      "guest_cannot_read_submission_source",
+      "practice_favorite_list_profile",
+      "effective_ac_allows_solution_and_guest_can_read",
+      "mobile_email_password_reset_revokes_old_session",
+      "admin_five_entry_points_and_ops_api"
+    ],
+    "uncaught_page_errors": 0,
+    "api_responses": {
+      "GET 200": 82,
+      "GET 401": 10,
+      "POST 200": 2,
+      "POST 201": 2,
+      "POST 202": 5,
+      "POST 204": 1,
+      "PUT 200": 1,
+      "PUT 204": 1
+    }
+  },
+  "database_and_services": {
+    "practice": { "submission_id": "4", "verdict": "AC", "passed_cases": 2 },
+    "contest": {
+      "submission_id": "5",
+      "generation_after_batch_rejudge": 2,
+      "current_and_effective": "AC",
+      "same_key_replay_same_batch": true
+    },
+    "admin_account": {
+      "disabled_old_session_http": 401,
+      "enabled_again": true,
+      "credential_cleared_on_close": true,
+      "credential_reset_then_login": true
+    },
+    "admin_problem": {
+      "test_suite_id": "8",
+      "publish_http": 200,
+      "visibility": "private"
+    },
+    "backup_restore": {
+      "backup_seconds": 0.22,
+      "restore_seconds": 0.71,
+      "suites": 4,
+      "cases": 8,
+      "verified_files": 16
+    }
+  },
+  "reproductions": {
+    "RC2-001": { "reported_saved": true, "edited_source_persisted": false },
+    "RC2-003": { "key_recreated_after_clear": true },
+    "RC2-004": { "anonymous_key_retained": true, "restored_after_login": false },
+    "RC2-005": { "clear_confirmation": false, "monaco_undo_restored_source": false },
+    "RC2-006": { "non_addition_problem_default_adds_two_numbers": true },
+    "RC2-007": { "server_phase": "running", "ui_before_manual_refresh": "未开始" },
+    "RC2-008": { "current_actor": "user B", "ui_registered": true, "server_registered": false },
+    "RC2-009": {
+      "server_phase": "running",
+      "automatic_reads_in_next_12_seconds": 0,
+      "manual_refresh_http": 200
+    },
+    "RC2-010": { "publishing_dirty_form_publishes_old_title": true },
+    "RC2-012": { "old_output": 197, "input_and_code_changed": true, "marked_stale": false },
+    "RC2-014": {
+      "elapsed_seconds": 95.7,
+      "worker_discarded_expired": true,
+      "status_after_resume": "QUEUED"
+    },
+    "RC2-015": {
+      "language_enabled": false,
+      "python_selectable": true,
+      "trial_http": 422,
+      "trial_error": "LANGUAGE_NOT_ALLOWED"
+    },
+    "RC2-016": {
+      "redelivered_with_50_ineligible": [0, 0, 0],
+      "after_one_removed_from_candidate_slice": 1,
+      "last_outbox_sequences": [1, 2]
+    },
+    "RC2-020": { "injected_http": 200, "injected_body": "html", "retry_recovered": true },
+    "RC2-023": { "query_after_browser_back": "", "url_has_query": false }
+  }
+}

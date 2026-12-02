@@ -2080,3 +2080,10 @@ A13R 已交付（本轮提交，父 `0e217f3`），见 [实施方案第 7 节](L
 - 隔离 PostgreSQL 17 / Redis 7 + Vite preview 的 Playwright 验证覆盖 80 道题跨页勾选，79 道公开成功，1 道缺测试数据的题保留为私有草稿。390 px 视口没有页面横向溢出。
 - 用户确认后，ECS 仅切换 API 和 Nginx 至 `ecs-bulk-publish`。应用入口及批量发布前端资源经 HTTPS 返回 200，匿名批量请求返回 404；PostgreSQL、Redis、Worker、Dispatcher 与判题容器 ID 核对一致。业务发布走查使用隔离库，生产草稿由管理员确认发布。
 - 回退配置为服务器发布目录中的 `compose.ecs.before-bulk-publish.yml`，保留前一版 API 和前端镜像。
+
+### RC2 全站质量调查（2026-12-02）
+
+- 审查基线 `5bb3334`。在本机 WSL2 独立生产模式堆栈运行 PostgreSQL、Redis、Nginx HTTPS、Mailpit STARTTLS、API、Dispatcher、Worker 与 go-judge。用 Chromium 走通匿名、普通用户和管理员主路径，并在隔离库演练备份恢复。
+- [代码审查](RC2_CODE_REVIEW.md) 记录 27 项。15 项实测复现、9 项静态确认、3 项待验。P1 共 11 项，包含第 51 个正式任务被恢复扫描遮挡、过期试运行迟迟停在排队、比赛状态与保存旧值、草稿和会话。
+- 后端全量 374 通过 / 59 跳过，真实 Linux 沙箱/Worker 定向 31 通过。前端 164 通过，类型、Ruff、mypy、OpenAPI 与前端生成类型一致性通过。新增 `frontend/e2e/rc2_smoke.py` 和脱敏运行证据。
+- [整改方案](RC2_REMEDIATION_PLAN.md) 按依赖覆盖所有问题，包含浏览器和 CI 门禁。本阶段交付调查与证据，整改等待确认。隔离环境已停止，卷保留以供复核。
