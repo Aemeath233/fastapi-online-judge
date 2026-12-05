@@ -60,6 +60,30 @@ class PublishProblemBatchResponse(BaseModel):
     items: list[PublishProblemResult]
 
 
+ProblemBatchAction = Literal["public", "private", "archive"]
+
+
+class ProblemBatchUpdateRequest(BaseModel):
+    problem_ids: list[PositiveBigId] = Field(min_length=1, max_length=100)
+    action: ProblemBatchAction
+
+    @field_validator("problem_ids")
+    @classmethod
+    def validate_unique_problems(cls, problem_ids: list[int]) -> list[int]:
+        if len(set(problem_ids)) != len(problem_ids):
+            raise ValueError("题目编号不能重复")
+        return problem_ids
+
+
+class ProblemBatchUpdateResult(BaseModel):
+    problem_id: BigId
+    error: PublishProblemError | None
+
+
+class ProblemBatchUpdateResponse(BaseModel):
+    items: list[ProblemBatchUpdateResult]
+
+
 class Sample(BaseModel):
     ordinal: int
     input: str
@@ -196,11 +220,11 @@ class CreateProblemRequest(BaseModel):
 
 class ProblemPackageConfig(CreateProblemRequest):
     format_version: Literal[1]
-    visibility: Literal["private"] = "private"
+    visibility: Visibility = "public"
     input_spec_md: str = ""
     output_spec_md: str = ""
     hint_md: str | None = None
-    samples: list[SampleInput] = Field(min_length=1, max_length=20)
+    samples: list[SampleInput] = Field(default_factory=list, max_length=20)
     limits: Limits = Field(default_factory=Limits)
     checker: Checker = "tokens"
     allowed_languages: list[LanguageKey] = Field(
@@ -245,6 +269,18 @@ class UpdateVersionRequest(BaseModel):
     allowed_languages: list[str] | None = None
     test_suite_id: PositiveBigId | None = None
     change_note: str | None = Field(default=None, max_length=200)
+
+
+class PublishProblemEditRequest(BaseModel):
+    base_version_id: PositiveBigId
+    base_version_status: VersionStatus
+    problem: UpdateProblemRequest
+    version: UpdateVersionRequest
+
+
+class PublishProblemEditResponse(BaseModel):
+    problem: AdminProblemDetail
+    version: AdminVersionDetail
 
 
 class TagListResponse(BaseModel):

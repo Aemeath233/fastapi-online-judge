@@ -31,8 +31,10 @@ ADMIN_ROUTES = [
     ("POST", "/api/v1/admin/problems", {"json": {"title": "t", "slug": "route-t"}}),
     ("POST", "/api/v1/admin/problems/import", {}),
     ("POST", "/api/v1/admin/problems/publish-batch", {"json": {}}),
+    ("POST", "/api/v1/admin/problems/update-batch", {"json": {}}),
     ("GET", "/api/v1/admin/problems/1", {}),
     ("PATCH", "/api/v1/admin/problems/1", {"json": {"title": "t"}}),
+    ("POST", "/api/v1/admin/problems/1/publish", {"json": {}}),
     ("DELETE", "/api/v1/admin/problems/1", {}),
     ("POST", "/api/v1/admin/problems/1/versions", {"json": {}}),
     ("GET", "/api/v1/admin/problems/1/versions", {}),
@@ -44,6 +46,7 @@ ADMIN_ROUTES = [
 
 IMPORT_URL = "/api/v1/admin/problems/import"
 BATCH_PUBLISH_URL = "/api/v1/admin/problems/publish-batch"
+BATCH_UPDATE_URL = "/api/v1/admin/problems/update-batch"
 IMPORT_EXAMPLE = (
     Path(__file__).resolve().parents[2] / "frontend/public/examples/problem-package-v1.zip"
 )
@@ -53,7 +56,7 @@ def _import_file(payload: bytes) -> dict[str, tuple[str, bytes, str]]:
     return {"file": ("problem.zip", payload, "application/zip")}
 
 
-async def test_problem_zip_import_creates_bound_private_draft(admin, client):
+async def test_problem_zip_import_publishes_public_problem_with_bound_suite(admin, client):
     files = _import_file(IMPORT_EXAMPLE.read_bytes())
     assert (
         await admin.post(IMPORT_URL, headers={"Origin": ORIGIN}, files=files)
@@ -62,38 +65,46 @@ async def test_problem_zip_import_creates_bound_private_draft(admin, client):
     assert imported.status_code == 201, imported.text
     body = imported.json()
     detail = body["problem"]
-    assert detail["status"] == "draft" and detail["visibility"] == "private"
-    assert detail["published_version"] is None
+    assert detail["status"] == "published" and detail["visibility"] == "public"
+    assert detail["draft_version"] is None
     assert body["report"]["case_count"] == 2 and body["report"]["warnings"] == []
-    version_id = detail["draft_version"]["id"]
+    version_id = detail["published_version"]["id"]
     response = await admin.get(f"/api/v1/admin/versions/{version_id}")
     version = response.json()
-    assert "给定两个整数" in version["statement_md"] and version["input_spec_md"]
-    assert version["samples"][0]["output"] == "5\n" and version["checker"] == "tokens"
+    assert "给定两个整数" in version["statement_md"]
+    assert "oj-sample-input" in version["statement_md"]
+    assert version["input_spec_md"] == version["output_spec_md"] == ""
+    assert [sample["output"] for sample in version["samples"]] == ["5\n", "0\n"]
+    assert version["checker"] == "tokens" and version["status"] == "published"
     suite_id = version["test_suite_id"]
     async with session_scope() as db:
         suite = await db.get(SuiteModel, int(suite_id))
         assert suite is not None
         content = storage.content_dir(suite.storage_key)
         assert not (content / "problem.json").exists()
+        assert not (content / "README.md").exists()
         assert (content / "tests/002.out").read_bytes() == b"0\n"
-    assert (await client.get(f"/api/v1/problems/{detail['slug']}")).status_code == 404
+    public = await client.get(f"/api/v1/problems/{detail['slug']}")
+    assert public.status_code == 200 and public.json()["version"]["id"] == version_id
+    listing = await client.get("/api/v1/problems")
+    assert [item["id"] for item in listing.json()["items"]] == [detail["id"]]
     duplicate = await write(admin, "POST", IMPORT_URL, files=files)
-    assert duplicate.status_code == 409 and duplicate.json()["code"] == "CONFLICT"
-    assert (await admin.get(f"/api/v1/admin/problems/{detail['id']}")).json()["draft_version"][
+    assert duplicate.status_code == 201, duplicate.text
+    duplicate_problem = duplicate.json()["problem"]
+    assert duplicate_problem["slug"] == f"{detail['slug']}-2"
+    assert duplicate_problem["id"] != detail["id"]
+    assert (await admin.get(f"/api/v1/admin/problems/{detail['id']}")).json()["published_version"][
         "test_suite_id"
     ] == suite_id
-    published = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
-    assert published.status_code == 200, published.text
 
 
-async def test_problem_zip_accepts_full_markdown_statement(admin):
+async def test_problem_zip_publishes_explicit_private_problem_with_legacy_samples(admin, client):
     archive = io.BytesIO()
     statement = "给定两个整数 $a$、$b$。\n\n[[samples]]\n\n## 提示\n\n输出它们的和。\n"
     with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
         config = json.loads(source.read("problem.json"))
-        for field in ("input_spec_md", "output_spec_md", "hint_md"):
-            config.pop(field, None)
+        config["visibility"] = "private"
+        config["samples"] = [{"input": "2 3\n", "output": "5\n"}]
         target.writestr("problem.json", json.dumps(config))
         target.writestr("statement.md", statement)
         for name in source.namelist():
@@ -102,11 +113,39 @@ async def test_problem_zip_accepts_full_markdown_statement(admin):
 
     response = await write(admin, "POST", IMPORT_URL, files=_import_file(archive.getvalue()))
     assert response.status_code == 201, response.text
-    version_id = response.json()["problem"]["draft_version"]["id"]
+    problem = response.json()["problem"]
+    assert problem["visibility"] == "private" and problem["status"] == "published"
+    assert (await client.get(f"/api/v1/problems/{problem['slug']}")).status_code == 404
+    version_id = problem["published_version"]["id"]
     version = (await admin.get(f"/api/v1/admin/versions/{version_id}")).json()
     assert version["statement_md"].strip() == statement.strip()
     assert version["input_spec_md"] == version["output_spec_md"] == ""
     assert version["hint_md"] is None and version["samples"][0]["output"] == "5\n"
+
+
+async def test_import_rolls_back_when_the_publish_budget_is_exceeded(admin, client):
+    archive = io.BytesIO()
+    with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
+        config = json.loads(source.read("problem.json"))
+        config["limits"]["wall_ms"] = 7500
+        target.writestr("problem.json", json.dumps(config))
+        target.writestr("statement.md", source.read("statement.md"))
+        for index in range(1, 31):
+            target.writestr(f"tests/{index:03}.in", b"2 3\n")
+            target.writestr(f"tests/{index:03}.out", b"5\n")
+
+    response = await write(admin, "POST", IMPORT_URL, files=_import_file(archive.getvalue()))
+    assert response.status_code == 422, response.text
+    error = response.json()
+    assert error["code"] == "BUDGET_EXCEEDED"
+    assert error["details"]["case_count"] == 30
+    assert error["details"]["worst_case_seconds"] == 250
+    assert error["details"]["budget_seconds"] == 180
+    assert "30 个测试点 × 7.5 秒" in error["message"]
+    async with session_scope() as db:
+        assert await db.scalar(select(func.count()).select_from(Problem)) == 0
+        assert await db.scalar(select(func.count()).select_from(SuiteModel)) == 0
+    assert (await client.get("/api/v1/problems")).json()["total"] == 0
 
 
 @pytest.mark.parametrize(
@@ -140,16 +179,46 @@ async def test_invalid_problem_zip_creates_no_rows(admin, mutation, expected_cod
         assert await db.scalar(select(func.count()).select_from(SuiteModel)) == 0
 
 
-async def test_parallel_import_creates_only_one_problem_and_suite(admin):
+async def test_parallel_import_assigns_distinct_numbers_and_reuses_content(admin):
     headers = await get_csrf(admin)
     archive = IMPORT_EXAMPLE.read_bytes()
     replies = await asyncio.gather(
         *[admin.post(IMPORT_URL, headers=headers, files=_import_file(archive)) for _ in range(2)]
     )
-    assert sorted(reply.status_code for reply in replies) == [201, 409]
+    assert sorted(reply.status_code for reply in replies) == [201, 201]
+    problems = [reply.json()["problem"] for reply in replies]
+    assert {problem["slug"] for problem in problems} == {
+        "sum-two-integers-demo",
+        "sum-two-integers-demo-2",
+    }
+    assert all(problem["status"] == "published" for problem in problems)
+    assert len({problem["published_version"]["test_suite_id"] for problem in problems}) == 2
     async with session_scope() as db:
-        assert await db.scalar(select(func.count()).select_from(Problem)) == 1
-        assert await db.scalar(select(func.count()).select_from(SuiteModel)) == 1
+        assert await db.scalar(select(func.count()).select_from(Problem)) == 2
+        suites = (await db.scalars(select(SuiteModel))).all()
+        assert len(suites) == 2
+        assert len({suite.storage_key for suite in suites}) == 1
+
+
+async def test_import_increments_numeric_slug_and_skips_taken_numbers(admin):
+    original = await create_problem(admin, slug="ssoier-0099", title="已有题目")
+    await create_problem(admin, slug="ssoier-0100")
+    archive = io.BytesIO()
+    with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
+        for name in source.namelist():
+            contents = source.read(name)
+            if name == "problem.json":
+                config = json.loads(contents)
+                config["slug"] = original["slug"]
+                contents = json.dumps(config).encode()
+            target.writestr(name, contents)
+
+    result = await write(admin, "POST", IMPORT_URL, files=_import_file(archive.getvalue()))
+    assert result.status_code == 201, result.text
+    assigned = result.json()["problem"]
+    assert assigned["slug"] == "ssoier-0101" and assigned["status"] == "published"
+    existing = (await admin.get(f"/api/v1/admin/problems/{original['id']}")).json()
+    assert existing["slug"] == original["slug"] and existing["title"] == "已有题目"
 
 
 @pytest_asyncio.fixture
@@ -225,6 +294,143 @@ async def audit_actions() -> list[str]:
     async with session_scope() as db:
         rows = (await db.execute(select(AuditLog.action))).scalars().all()
     return list(rows)
+
+
+async def test_batch_update_visibility_and_archive_preserve_snapshots(admin, client):
+    published_id, version_id, _ = await publish_flow(admin, slug="batch-published")
+    draft_id, draft_version_id, _ = await prepare_draft(
+        admin, slug="batch-draft", visibility="private"
+    )
+    missing_id = "9223372036854775807"
+
+    response = await write(
+        admin,
+        "POST",
+        BATCH_UPDATE_URL,
+        json={"problem_ids": [published_id, missing_id, draft_id], "action": "private"},
+    )
+    assert response.status_code == 200, response.text
+    assert [item["problem_id"] for item in response.json()["items"]] == [
+        published_id,
+        missing_id,
+        draft_id,
+    ]
+    assert response.json()["items"][1]["error"]["code"] == "NOT_FOUND"
+    assert (await client.get("/api/v1/problems/batch-published")).status_code == 404
+
+    response = await write(
+        admin,
+        "POST",
+        BATCH_UPDATE_URL,
+        json={"problem_ids": [published_id, draft_id], "action": "public"},
+    )
+    assert response.status_code == 200 and all(
+        item["error"] is None for item in response.json()["items"]
+    )
+    public = await client.get("/api/v1/problems/batch-published")
+    assert public.status_code == 200 and public.json()["version"]["id"] == version_id
+    draft = (await admin.get(f"/api/v1/admin/problems/{draft_id}")).json()
+    assert draft["visibility"] == "public" and draft["status"] == "draft"
+    assert draft["draft_version"]["id"] == draft_version_id
+    assert (await client.get("/api/v1/problems/batch-draft")).status_code == 404
+
+    for _ in range(2):
+        archived = await write(
+            admin,
+            "POST",
+            BATCH_UPDATE_URL,
+            json={"problem_ids": [published_id], "action": "archive"},
+        )
+        assert archived.status_code == 200 and archived.json()["items"][0]["error"] is None
+    assert (await audit_actions()).count("problem.archive") == 1
+    assert (await client.get("/api/v1/problems/batch-published")).status_code == 404
+    assert (await admin.get(f"/api/v1/admin/versions/{version_id}")).status_code == 200
+    active = (await admin.get("/api/v1/admin/problems?include_archived=false")).json()
+    assert [row["id"] for row in active["items"]] == [draft_id]
+    archives = (
+        await admin.get("/api/v1/admin/problems?include_archived=false&status=archived")
+    ).json()
+    assert [row["id"] for row in archives["items"]] == [published_id]
+    rejected = await write(
+        admin,
+        "POST",
+        BATCH_UPDATE_URL,
+        json={"problem_ids": [published_id], "action": "public"},
+    )
+    assert rejected.json()["items"][0]["error"]["code"] == "PROBLEM_ARCHIVED"
+
+
+async def test_batch_update_validates_every_id_before_writing(admin):
+    detail = await create_problem(admin, slug="batch-invalid", visibility="public")
+    problem_id = detail["id"]
+    for wrong in (int(problem_id), "9223372036854775808", True):
+        result = await write(
+            admin,
+            "POST",
+            BATCH_UPDATE_URL,
+            json={"problem_ids": [problem_id, wrong], "action": "archive"},
+        )
+        assert result.status_code == 422, result.text
+    assert (await admin.get(f"/api/v1/admin/problems/{problem_id}")).json()["status"] == "draft"
+
+
+async def test_publish_problem_edit_is_atomic_and_preserves_previous_snapshot(admin, client):
+    problem_id, base_id, suite_id = await publish_flow(admin, slug="direct-edit")
+    url = f"/api/v1/admin/problems/{problem_id}/publish"
+    statement = "修改后的题面\n\n~~~oj-sample-input\n\n~~~\n\n~~~oj-sample-output\n10\n~~~"
+    body = {
+        "base_version_id": base_id,
+        "base_version_status": "published",
+        "problem": {"title": "修改后的标题", "tags": ["数学"]},
+        "version": {"statement_md": statement, "test_suite_id": None},
+    }
+    rejected = await write(admin, "POST", url, json=body)
+    assert rejected.status_code == 422, rejected.text
+    public = (await client.get("/api/v1/problems/direct-edit")).json()
+    assert public["title"] == "A+B 问题"
+    assert public["version"]["id"] == base_id
+    detail = (await admin.get(f"/api/v1/admin/problems/{problem_id}")).json()
+    assert detail["versions_count"] == 1 and detail["draft_version"] is None
+
+    body["version"]["test_suite_id"] = suite_id
+    result = await write(admin, "POST", url, json=body)
+    assert result.status_code == 200, result.text
+    saved = result.json()
+    assert saved["problem"]["title"] == "修改后的标题"
+    assert saved["problem"]["tags"][0]["name"] == "数学"
+    assert saved["version"]["statement_md"] == statement
+    assert saved["version"]["samples"] == [
+        {"ordinal": 1, "input": "", "output": "10", "explanation": None}
+    ]
+    assert saved["version"]["test_suite_id"] == suite_id
+    assert saved["version"]["id"] != base_id
+    old = (await admin.get(f"/api/v1/admin/versions/{base_id}")).json()
+    assert old["statement_md"] == STATEMENT
+    assert old["test_suite_id"] == suite_id
+    public = (await client.get("/api/v1/problems/direct-edit")).json()
+    assert public["title"] == saved["problem"]["title"]
+    assert public["version"]["id"] == saved["version"]["id"]
+
+    stale = await write(admin, "POST", url, json=body)
+    assert stale.status_code == 409 and stale.json()["code"] == "PROBLEM_EDIT_CONFLICT"
+
+
+async def test_publish_problem_edit_reuses_draft_and_rejects_replay(admin):
+    problem_id, draft_id, suite_id = await prepare_draft(admin, slug="first-direct-edit")
+    url = f"/api/v1/admin/problems/{problem_id}/publish"
+    body = {
+        "base_version_id": draft_id,
+        "base_version_status": "draft",
+        "problem": {"visibility": "private"},
+        "version": {"statement_md": "第一份正式题面", "test_suite_id": suite_id},
+    }
+    result = await write(admin, "POST", url, json=body)
+    assert result.status_code == 200, result.text
+    assert result.json()["version"]["id"] == draft_id
+    assert result.json()["problem"]["visibility"] == "private"
+    assert result.json()["problem"]["versions_count"] == 1
+    stale = await write(admin, "POST", url, json=body)
+    assert stale.status_code == 409 and stale.json()["code"] == "PROBLEM_EDIT_CONFLICT"
 
 
 async def test_bulk_publish_handles_invalid_rows_and_applies_visibility_atomically(admin, client):

@@ -24,7 +24,7 @@ from app.models import (
     User,
 )
 from app.services import submission_service
-from tests.conftest import get_csrf, login, register
+from tests.conftest import get_csrf, login, register, write
 from tests.fake_judge import CaseSpec, CompileSpec, FakeJudge
 from tests.test_admin_accounts import make_admin
 from tests.test_admin_problems import ADMIN_PASSWORD, publish_flow
@@ -1124,3 +1124,65 @@ async def test_language_profiles_are_seeded():
         profiles = list((await db.execute(select(LanguageProfile))).scalars().all())
     assert {p.language_key for p in profiles} == {"cpp17", "python3", "java21"}
     assert all(p.enabled for p in profiles)
+
+
+async def test_practice_version_matches_open_statement_and_old_replay(admin, alice):
+    slug = "practice-version-guard"
+    problem_id, old, _ = await publish_flow(admin, slug=slug)
+    body = {
+        "problem_id": problem_id,
+        "problem_version_id": old,
+        "language_key": "cpp17",
+        "source_code": CPP_SOURCE,
+    }
+    headers = {**await get_csrf(alice), "Idempotency-Key": uuid4().hex}
+    accepted = await alice.post("/api/v1/submissions", headers=headers, json=body)
+    assert accepted.status_code == 202
+    draft = await write(admin, "POST", f"/api/v1/admin/problems/{problem_id}/versions", json={})
+    assert draft.status_code == 201, draft.text
+    new = draft.json()["id"]
+    patch = await write(
+        admin, "PATCH", f"/api/v1/admin/versions/{new}", json={"statement_md": "Updated."}
+    )
+    assert patch.status_code == 200, patch.text
+    publish = await write(admin, "POST", f"/api/v1/admin/versions/{new}/publish")
+    assert publish.status_code == 200, publish.text
+    replay = await alice.post("/api/v1/submissions", headers=headers, json=body)
+    assert replay.status_code == 202 and replay.json() == accepted.json()
+    conflict = await alice.post(
+        "/api/v1/submissions", headers=headers, json={**body, "problem_version_id": new}
+    )
+    assert conflict.status_code == 409 and conflict.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
+    stale = await alice.post(
+        "/api/v1/submissions", headers={**headers, "Idempotency-Key": uuid4().hex}, json=body
+    )
+    assert stale.status_code == 409 and stale.json()["code"] == "PROBLEM_VERSION_CHANGED"
+    trial = await write(
+        alice,
+        "POST",
+        f"/api/v1/problems/{slug}/trial-runs",
+        json={
+            "problem_version_id": old,
+            "language_key": "cpp17",
+            "source_code": CPP_SOURCE,
+            "mode": "custom",
+        },
+    )
+    assert trial.status_code == 409 and trial.json()["code"] == "PROBLEM_VERSION_CHANGED"
+    blank = await submit(alice, problem_id, source=" \n\t")
+    assert blank.status_code == 422 and blank.json()["code"] == "VALIDATION_ERROR"
+    oversized = await submit(alice, problem_id, source="界" * 21846)
+    assert oversized.status_code == 413 and oversized.json()["code"] == "SOURCE_TOO_LARGE"
+    async with session_scope() as db:
+        for model in (Submission, JudgeRun, OutboxEvent):
+            assert await db.scalar(select(func.count()).select_from(model)) == 1
+
+
+async def test_bigint_route_and_filter_errors(client):
+    invalid = "9223372036854775808"
+    for path in (f"/api/v1/submissions/{invalid}", f"/api/v1/contests/{invalid}"):
+        response = await client.get(path)
+        assert response.status_code == 404, response.text
+    for name in ("problem_id", "user_id"):
+        response = await client.get("/api/v1/submissions", params={name: invalid})
+        assert response.status_code == 422 and response.json()["code"] == "VALIDATION_ERROR"

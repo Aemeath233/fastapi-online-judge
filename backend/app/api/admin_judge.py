@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.api.deps import AdminUser, DbSession
 from app.core.errors import AppError
 from app.judge.client import create_client
+from app.schemas.common import parse_positive_big_id
 from app.schemas.contest import SystemErrorAckRequest, SystemErrorAckResponse
 from app.schemas.submission import JudgeHealth, RejudgeAccepted
 from app.services import submission_service
@@ -39,7 +40,7 @@ async def rejudge_submission(
     if reason is not None and not 1 <= len(reason) <= 200:
         raise AppError("VALIDATION_ERROR", "重判原因长度必须为 1–200 字符", 422)
     try:
-        sid = int(submission_id)
+        sid = parse_positive_big_id(submission_id)
     except ValueError:
         raise AppError("NOT_FOUND", "提交不存在", 404) from None
     return await submission_service.rejudge(
@@ -64,7 +65,7 @@ async def acknowledge_system_error(
     admin: AdminUser,
 ) -> SystemErrorAckResponse:
     try:
-        rid = int(run_id)
+        rid = parse_positive_big_id(run_id)
     except ValueError:
         raise AppError("NOT_FOUND", "评测运行不存在", 404) from None
     return await submission_service.acknowledge_system_error(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import {
@@ -18,6 +18,9 @@ const errorMessage = ref('')
 const items = ref<ContestSubmissionSummary[]>([])
 const total = ref(0)
 const isAdmin = computed(() => store.isAdmin)
+const problemLabel = computed(() => typeof route.query.problem_label === 'string' ? route.query.problem_label : undefined)
+let appliedUsername = ''
+let pending: AbortController | undefined
 
 const filters = reactive({
   username: '',
@@ -41,24 +44,35 @@ function resource(row: ContestSubmissionSummary): string {
 async function load(): Promise<void> {
   const id = String(route.params.id ?? '')
   if (!id) return
+  pending?.abort()
+  const request = new AbortController()
+  pending = request
+  const generation = store.sessionGeneration
+  const userId = store.user?.id
+  const ownsResponse = () => pending === request && !request.signal.aborted &&
+    route.params.id === id && store.sessionGeneration === generation && store.user?.id === userId
   loading.value = true
   errorMessage.value = ''
   try {
     const data = await listContestSubmissions(id, {
       page: filters.page,
       page_size: filters.pageSize,
-      username: isAdmin.value ? filters.username.trim() || undefined : undefined,
-    })
+      username: isAdmin.value ? appliedUsername || undefined : undefined,
+      problem_label: problemLabel.value,
+    }, { signal: request.signal, notifyUnauthorized: ownsResponse })
+    if (!ownsResponse()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
+    if (!ownsResponse()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (ownsResponse()) loading.value = false
   }
 }
 
 function search(): void {
+  appliedUsername = filters.username.trim()
   filters.page = 1
   void load()
 }
@@ -69,20 +83,24 @@ function reset(): void {
 }
 
 watch(
-  () => route.params.id,
+  [() => route.params.id, problemLabel, () => store.user?.id, () => store.sessionGeneration],
   () => {
-    search()
+    pending?.abort()
+    items.value = []
+    total.value = 0
+    reset()
   },
+  { immediate: true },
 )
 
-onMounted(search)
+onBeforeUnmount(() => pending?.abort())
 </script>
 
 <template>
   <section class="contest-submissions">
     <header class="head">
       <div>
-        <h2>比赛提交</h2>
+        <h2>{{ problemLabel ? `题目 ${problemLabel} 的提交` : '比赛提交' }}</h2>
         <p class="meta">
           比赛 ID：{{ route.params.id }} · 仅显示本人提交
           <span v-if="isAdmin">（管理员可按用户名查询）</span>

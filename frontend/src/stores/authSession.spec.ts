@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as authApi from '@/api/auth'
-import type { User } from '@/api/auth'
+import type { CsrfResponse, User } from '@/api/auth'
 import { setUnauthorizedHandler } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
@@ -65,6 +65,8 @@ beforeEach(() => {
   setUnauthorizedHandler(unauthorized as unknown as Parameters<typeof setUnauthorizedHandler>[0])
   vi.mocked(authApi.getCsrf).mockResolvedValue({
     csrf_token: 'csrf-A',
+    user_id: ALICE.id,
+    session_binding: 'alice-session',
     expires_at: '2026-11-23T01:00:00.000Z',
   })
 })
@@ -89,7 +91,7 @@ describe('账号切换后的迟到资料保存', () => {
       if (url.includes('/users/me')) {
         return new Promise<Response>((resolve) => (resolvePatch = resolve))
       }
-      if (url.includes('/auth/login')) return Promise.resolve(response(200, { user: BOB }))
+      if (url.includes('/auth/login')) return Promise.resolve(response(200, { user: BOB, session_binding: 'bob-session' }))
       return Promise.resolve(response(200, {}))
     })
     const store = authenticatedStore()
@@ -111,7 +113,7 @@ describe('账号切换后的迟到资料保存', () => {
       if (url.includes('/users/me')) {
         return new Promise<Response>((resolve) => (resolvePatch = resolve))
       }
-      if (url.includes('/auth/login')) return Promise.resolve(response(200, { user: BOB }))
+      if (url.includes('/auth/login')) return Promise.resolve(response(200, { user: BOB, session_binding: 'bob-session' }))
       return Promise.resolve(response(200, {}))
     })
     const store = authenticatedStore()
@@ -146,9 +148,9 @@ describe('当前会话的保存正反向', () => {
 
 describe('CSRF 刷新与旧 finally', () => {
   it('换号后旧 403 不刷新令牌也不重发', async () => {
-    const refresh = deferred<{ csrf_token: string; expires_at: string }>()
+    const refresh = deferred<CsrfResponse>()
     vi.mocked(authApi.getCsrf)
-      .mockResolvedValueOnce({ csrf_token: 'csrf-A', expires_at: '2026-11-23T01:00:00.000Z' })
+      .mockResolvedValueOnce({ csrf_token: 'csrf-A', user_id: ALICE.id, session_binding: 'alice-session', expires_at: '2026-11-23T01:00:00.000Z' })
       .mockReturnValueOnce(refresh.promise)
     vi.mocked(authApi.getCsrf).mockClear()
     fetchMock.mockResolvedValueOnce(response(403, errorBody('CSRF_TOKEN_INVALID', '令牌失效')))
@@ -159,29 +161,29 @@ describe('CSRF 刷新与旧 finally', () => {
     await vi.waitFor(() => expect(authApi.getCsrf).toHaveBeenCalledTimes(2))
 
     store.user = BOB
-    refresh.resolve({ csrf_token: 'csrf-B', expires_at: '2026-11-23T01:00:00.000Z' })
+    refresh.resolve({ csrf_token: 'csrf-B', user_id: BOB.id, session_binding: 'bob-session', expires_at: '2026-11-23T01:00:00.000Z' })
     await expect(pending).resolves.toBeNull()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(store.user?.id).toBe('2')
   })
 
   it('旧 Promise 的 finally 不释放新会话的在途 CSRF', async () => {
-    const first = deferred<{ csrf_token: string; expires_at: string }>()
-    const second = deferred<{ csrf_token: string; expires_at: string }>()
+    const first = deferred<CsrfResponse>()
+    const second = deferred<CsrfResponse>()
     vi.mocked(authApi.getCsrf)
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise)
     const store = authenticatedStore()
     store.csrfToken = null
-    const firstPromise = store.ensureCsrf()
+    const firstPromise = expect(store.ensureCsrf()).rejects.toThrow()
     store.expireSession()
     const secondPromise = store.ensureCsrf()
-    first.resolve({ csrf_token: 'csrf-old', expires_at: '2026-11-23T01:00:00.000Z' })
+    first.resolve({ csrf_token: 'csrf-old', user_id: ALICE.id, session_binding: 'alice-session', expires_at: '2026-11-23T01:00:00.000Z' })
     await Promise.resolve()
     const thirdPromise = store.ensureCsrf()
     // async 函数每层会包装 Promise，不能用对象身份断言；关键是没有发起第三次请求
     expect(authApi.getCsrf).toHaveBeenCalledTimes(2)
-    second.resolve({ csrf_token: 'csrf-new', expires_at: '2026-11-23T01:00:00.000Z' })
+    second.resolve({ csrf_token: 'csrf-new', user_id: null, session_binding: 'anonymous', expires_at: '2026-11-23T01:00:00.000Z' })
     await firstPromise
     await secondPromise
     await expect(thirdPromise).resolves.toBe('csrf-new')
@@ -226,7 +228,7 @@ describe('同号重登与当前会话正向路径', () => {
       if (url.includes('/users/me')) {
         return new Promise<Response>((resolve) => (resolvePatch = resolve))
       }
-      if (url.includes('/auth/login')) return Promise.resolve(response(200, { user: ALICE }))
+      if (url.includes('/auth/login')) return Promise.resolve(response(200, { user: ALICE, session_binding: 'alice-next' }))
       return Promise.resolve(response(200, {}))
     })
     const store = authenticatedStore()
@@ -257,8 +259,8 @@ describe('同号重登与当前会话正向路径', () => {
 
   it('当前会话 CSRF 失效只刷新并重试一次', async () => {
     vi.mocked(authApi.getCsrf)
-      .mockResolvedValueOnce({ csrf_token: 'csrf-1', expires_at: '2026-11-23T01:00:00.000Z' })
-      .mockResolvedValueOnce({ csrf_token: 'csrf-2', expires_at: '2026-11-23T01:00:00.000Z' })
+      .mockResolvedValueOnce({ csrf_token: 'csrf-1', user_id: ALICE.id, session_binding: 'alice-session', expires_at: '2026-11-23T01:00:00.000Z' })
+      .mockResolvedValueOnce({ csrf_token: 'csrf-2', user_id: ALICE.id, session_binding: 'alice-session', expires_at: '2026-11-23T01:00:00.000Z' })
     fetchMock
       .mockResolvedValueOnce(response(403, errorBody('CSRF_TOKEN_INVALID', '令牌失效')))
       .mockResolvedValueOnce(response(200, { user: { ...ALICE, nickname: 'Alice-2' } }))
@@ -289,4 +291,55 @@ describe('同号重登与当前会话正向路径', () => {
       expect(unauthorized).not.toHaveBeenCalled()
     }
   })
+})
+
+it.each([BOB, ALICE])('旧写操作遇到另一个 Cookie 会话时不会重发（$username）', async (account) => {
+  const store = authenticatedStore()
+  vi.mocked(authApi.getMe).mockResolvedValueOnce({ user: ALICE, session_binding: 'alice-session' })
+  await store.refreshSession()
+  await store.ensureCsrf()
+  fetchMock.mockResolvedValueOnce(response(403, errorBody('CSRF_TOKEN_INVALID', '令牌失效')))
+  vi.mocked(authApi.getCsrf).mockResolvedValueOnce({
+    csrf_token: 'other-token', expires_at: '2026-11-23T01:00:00.000Z',
+    user_id: account.id, session_binding: 'other-session',
+  })
+  vi.mocked(authApi.getMe).mockResolvedValueOnce({ user: account, session_binding: 'other-session' })
+  await expect(store.updateNickname('属于旧会话')).resolves.toBeNull()
+  expect(fetchMock).toHaveBeenCalledOnce()
+  expect(store.user?.id).toBe(account.id)
+  expect(store.csrfToken).toBeNull()
+})
+
+it('跨标签通知立即作废旧 GET 和旧令牌，重新读取 Cookie 身份', async () => {
+  const store = authenticatedStore()
+  const previous = store.sessionGeneration
+  const me = deferred<authApi.UserEnvelope>()
+  vi.mocked(authApi.getMe).mockReturnValueOnce(me.promise)
+  const refreshed = store.syncExternalSession()
+  expect(store.sessionGeneration).toBeGreaterThan(previous)
+  expect(store.user).toBeNull()
+  expect(store.csrfToken).toBeNull()
+  me.resolve({ user: BOB, session_binding: 'bob-session' })
+  await refreshed
+  expect(store.user?.id).toBe(BOB.id)
+})
+
+it('匿名界面不能借用正在恢复的已登录会话令牌写入', async () => {
+  const store = useAuthStore()
+  const csrf = deferred<CsrfResponse>()
+  const me = deferred<authApi.UserEnvelope>()
+  vi.mocked(authApi.getCsrf).mockReturnValueOnce(csrf.promise)
+  vi.mocked(authApi.getMe).mockReturnValueOnce(me.promise)
+  const initializing = store.initSession()
+  const write = vi.fn(async () => 'sent')
+  const rejected = expect(store.write(write)).rejects.toThrow()
+  csrf.resolve({
+    csrf_token: 'already-authenticated', expires_at: '2026-11-23T01:00:00.000Z',
+    user_id: ALICE.id, session_binding: 'alice-session',
+  })
+  await rejected
+  expect(write).not.toHaveBeenCalled()
+  me.resolve({ user: ALICE, session_binding: 'alice-session' })
+  await initializing
+  expect(store.user?.id).toBe(ALICE.id)
 })

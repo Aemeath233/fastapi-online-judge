@@ -102,8 +102,9 @@ export interface ContestListParams {
   page_size?: number
 }
 
-export function listContests(params: ContestListParams = {}): Promise<ContestPage> {
+export function listContests(params: ContestListParams = {}, options: UnauthorizedOptions = {}): Promise<ContestPage> {
   return apiFetch('/contests', {
+    ...options,
     query: {
       phase: params.phase ?? undefined,
       page: params.page,
@@ -136,9 +137,10 @@ export function listContestProblems(id: string, options: UnauthorizedOptions = {
   return apiFetch(`/contests/${encodeURIComponent(id)}/problems`, options)
 }
 
-export function getContestProblem(id: string, label: string): Promise<ContestProblemDetail> {
+export function getContestProblem(id: string, label: string, options: UnauthorizedOptions = {}): Promise<ContestProblemDetail> {
   return apiFetch(
     `/contests/${encodeURIComponent(id)}/problems/${encodeURIComponent(label)}`,
+    options,
   )
 }
 
@@ -162,17 +164,21 @@ export interface ContestSubmissionListParams {
   page?: number
   page_size?: number
   username?: string
+  problem_label?: string
 }
 
 export function listContestSubmissions(
   id: string,
   params: ContestSubmissionListParams = {},
+  options: UnauthorizedOptions = {},
 ): Promise<ContestSubmissionPage> {
   return apiFetch(`/contests/${encodeURIComponent(id)}/submissions`, {
+    ...options,
     query: {
       page: params.page,
       page_size: params.page_size,
       username: params.username || undefined,
+      problem_label: params.problem_label,
     },
   })
 }
@@ -218,8 +224,9 @@ export interface AdminContestListParams {
   page_size?: number
 }
 
-export function adminListContests(params: AdminContestListParams = {}): Promise<AdminContestPage> {
+export function adminListContests(params: AdminContestListParams = {}, options: UnauthorizedOptions = {}): Promise<AdminContestPage> {
   return apiFetch('/admin/contests', {
+    ...options,
     query: {
       status: params.status ?? undefined,
       page: params.page,

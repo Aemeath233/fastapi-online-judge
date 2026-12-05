@@ -1,11 +1,12 @@
 /** 认证接口封装（types 来自后端真实 OpenAPI：pnpm gen:api）。 */
 
-import { apiFetch } from './http'
+import { apiFetch, type UnauthorizedOptions } from './http'
 import type { components } from './schema'
 
 export type User = components['schemas']['User']
 export type MeResponse = components['schemas']['MeResponse']
 export type PublicProfile = components['schemas']['PublicProfile']
+export type UserEnvelope = components['schemas']['UserEnvelope']
 export type CsrfResponse = components['schemas']['CsrfResponse']
 export type EmailVerification = Pick<
   components['schemas']['EmailBindRequest'],
@@ -42,10 +43,10 @@ export function bindVerifiedEmail(body: components['schemas']['EmailBindRequest'
 }
 
 export function getCsrf(): Promise<CsrfResponse> {
-  return apiFetch<CsrfResponse>('/auth/csrf')
+  return apiFetch<CsrfResponse>('/auth/csrf', { cache: 'no-store' })
 }
 
-export function login(body: { username: string; password: string }): Promise<{ user: User }> {
+export function login(body: { username: string; password: string }): Promise<UserEnvelope> {
   return apiFetch('/auth/login', { method: 'POST', body })
 }
 
@@ -53,7 +54,7 @@ export function register(body: {
   username: string
   password: string
   nickname?: string
-}): Promise<{ user: User }> {
+}): Promise<UserEnvelope> {
   return apiFetch('/auth/register', { method: 'POST', body })
 }
 
@@ -61,7 +62,7 @@ export function logout(): Promise<void> {
   return apiFetch('/auth/logout', { method: 'POST' })
 }
 
-export function getMe(): Promise<{ user: User }> {
+export function getMe(): Promise<UserEnvelope> {
   return apiFetch('/auth/me', { cache: 'no-store', notifyUnauthorized: false })
 }
 
@@ -72,8 +73,8 @@ export function changePassword(body: {
   return apiFetch('/auth/change-password', { method: 'POST', body })
 }
 
-export function getMyProfile(): Promise<MeResponse> {
-  return apiFetch<MeResponse>('/users/me')
+export function getMyProfile(options: UnauthorizedOptions = {}): Promise<MeResponse> {
+  return apiFetch<MeResponse>('/users/me', options)
 }
 
 export function updateMyProfile(body: { nickname?: string }): Promise<MeResponse> {

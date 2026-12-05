@@ -8,6 +8,7 @@ import {
   createStudyList, deleteStudyList, getStudyList, getStudyLists, renameStudyList,
   setStudyMembership, type StudyListDetail, type StudyListSummary,
 } from '@/api/studyLists'
+import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -24,7 +25,7 @@ const nameDialog = ref(false)
 const dialogMode = ref<'create' | 'rename'>('create')
 const name = ref('')
 let generation = 0
-let requestSequence = 0
+const studyRead = useLatestRead()
 
 const captions = { solved: '已通过', attempted: '已尝试', unattempted: '未开始' }
 const pages = computed(() => Math.ceil((detail.value?.total ?? 0) / (detail.value?.page_size ?? 20)))
@@ -45,18 +46,17 @@ function listLocation(id: string) {
 async function load(page = 1, refreshLists = true) {
   if (!auth.isAuthenticated) return
   const owner = scope()
-  const sequence = ++requestSequence
-  const current = () => owner() && sequence === requestSequence
+  const { current, options } = studyRead.begin(owner)
   const id = listId.value
   loading.value = true
   loadError.value = ''
   try {
     if (refreshLists) {
-      const data = await getStudyLists({ notifyUnauthorized: current })
+      const data = await getStudyLists(options)
       if (!current()) return
       summaries.value = data.items
     }
-    const data = await getStudyList(id, page, { notifyUnauthorized: current })
+    const data = await getStudyList(id, page, options)
     if (!current()) return
     detail.value = data
     summaries.value = summaries.value.map((item) => item.id === id ? data.list : item)
@@ -153,6 +153,7 @@ async function removeProblem(problemId: string) {
 
 watch([listId, () => auth.user?.id, () => auth.sessionGeneration], () => {
   generation += 1
+  studyRead.cancel()
   summaries.value = []
   detail.value = null
   loading.value = false

@@ -19,6 +19,10 @@ export type AdminProblemDetail = S['AdminProblemDetail']
 export type AdminProblemPage = S['Page_AdminProblemDetail_']
 export type PublishProblemBatchRequest = S['PublishProblemBatchRequest']
 export type PublishProblemBatchResponse = S['PublishProblemBatchResponse']
+export type ProblemBatchUpdateRequest = S['ProblemBatchUpdateRequest']
+export type ProblemBatchUpdateResponse = S['ProblemBatchUpdateResponse']
+export type PublishProblemEditRequest = S['PublishProblemEditRequest']
+export type PublishProblemEditResponse = S['PublishProblemEditResponse']
 export type AdminVersionSummary = S['AdminVersionSummary']
 export type AdminVersionDetail = S['AdminVersionDetail']
 export type VersionListResponse = S['VersionListResponse']
@@ -95,16 +99,19 @@ export interface AdminListParams {
   q?: string
   status?: ProblemStatus | null
   visibility?: Visibility | null
+  include_archived?: boolean
   page?: number
   page_size?: number
 }
 
-export function adminListProblems(params: AdminListParams = {}): Promise<AdminProblemPage> {
+export function adminListProblems(params: AdminListParams = {}, options: UnauthorizedOptions = {}): Promise<AdminProblemPage> {
   return apiFetch('/admin/problems', {
+    ...options,
     query: {
       q: params.q || undefined,
       status: params.status ?? undefined,
       visibility: params.visibility ?? undefined,
+      include_archived: params.include_archived?.toString(),
       page: params.page,
       page_size: params.page_size,
     },
@@ -125,6 +132,23 @@ export function publishProblemBatch(
   options: UnauthorizedOptions = {},
 ): Promise<PublishProblemBatchResponse> {
   return apiFetch('/admin/problems/publish-batch', { method: 'POST', body, csrf, ...options })
+}
+
+export function updateProblemBatch(
+  body: ProblemBatchUpdateRequest,
+  csrf: string,
+  options: UnauthorizedOptions = {},
+): Promise<ProblemBatchUpdateResponse> {
+  return apiFetch('/admin/problems/update-batch', { method: 'POST', body, csrf, ...options })
+}
+
+export function publishProblemEdit(
+  id: string,
+  body: PublishProblemEditRequest,
+  csrf: string,
+  options: UnauthorizedOptions = {},
+): Promise<PublishProblemEditResponse> {
+  return apiFetch(`/admin/problems/${id}/publish`, { method: 'POST', body, csrf, ...options })
 }
 
 export function adminGetProblem(

@@ -123,7 +123,7 @@ describe('useRunPolling', () => {
     poll.dispose()
   })
 
-  it('当前代错误交给调用方处理，普通错误继续轮询', async () => {
+  it('连续三次错误后停止轮询，手动重试可重新开始', async () => {
     vi.useFakeTimers()
     const onError = vi.fn()
     const fetcher = vi.fn(async () => {
@@ -139,6 +139,12 @@ describe('useRunPolling', () => {
     expect(onError).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(5000)
     expect(fetcher).toHaveBeenCalledTimes(3)
+    expect(poll.polling.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(fetcher).toHaveBeenCalledTimes(3)
+    poll.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetcher).toHaveBeenCalledTimes(4)
     expect(poll.polling.value).toBe(true)
     poll.dispose()
   })

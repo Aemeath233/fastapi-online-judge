@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onBeforeUnmount, reactive, ref } from 'vue'
+import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -17,23 +17,31 @@ const password = reactive({ current: '', next: '', confirm: '' })
 const savingPassword = ref(false)
 let disposed = false
 
+watch([() => store.sessionGeneration, () => store.user?.id], () => {
+  profile.nickname = store.user?.nickname ?? ''
+  Object.assign(password, { current: '', next: '', confirm: '' })
+  savingProfile.value = false
+  savingPassword.value = false
+})
+
 async function saveProfile() {
   if (savingProfile.value) return
   if (!profile.nickname) {
     ElMessage.warning('昵称不能为空')
     return
   }
-  const actorId = store.user?.id
+  const generation = store.sessionGeneration
+  const owns = () => !disposed && store.sessionGeneration === generation
   savingProfile.value = true
   try {
     const updated = await store.updateNickname(profile.nickname)
-    if (!updated || disposed || store.user?.id !== actorId) return
+    if (!updated || !owns()) return
     ElMessage.success('昵称已更新')
   } catch (error) {
-    if (disposed || store.user?.id !== actorId) return
+    if (!owns()) return
     ElMessage.error(error instanceof ApiError ? error.message : '网络错误')
   } finally {
-    savingProfile.value = false
+    if (owns()) savingProfile.value = false
   }
 }
 
@@ -47,7 +55,7 @@ async function savePassword() {
     ElMessage.warning('两次输入的新密码不一致')
     return
   }
-  const actorId = store.user?.id
+  const generation = store.sessionGeneration
   savingPassword.value = true
   try {
     const changed = await store.changePassword(password.current, password.next)
@@ -55,10 +63,10 @@ async function savePassword() {
     ElMessage.success('密码已修改，请重新登录')
     await router.push({ name: 'login' })
   } catch (error) {
-    if (disposed || (actorId !== undefined && store.user?.id !== actorId)) return
+    if (disposed || store.sessionGeneration !== generation) return
     ElMessage.error(error instanceof ApiError ? error.message : '网络错误')
   } finally {
-    savingPassword.value = false
+    if (!disposed && store.sessionGeneration === generation) savingPassword.value = false
   }
 }
 

@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/auth', () => ({
-  getCsrf: vi.fn(async () => ({ csrf_token: 'csrf-test', expires_at: '2026-11-06T00:00:00.000Z' })),
+  getCsrf: vi.fn(async () => ({ csrf_token: 'csrf-test', user_id: '1', session_binding: 'session-test', expires_at: '2026-11-06T00:00:00.000Z' })),
 }))
 
 vi.mock('@/api/submissions', () => ({
@@ -64,6 +64,8 @@ vi.mock('vue-router', async () => {
   const route = reactive({ params: { slug: 'a-plus-b' }, fullPath: '/problems/a-plus-b' })
   return {
     useRoute: () => route,
+    onBeforeRouteLeave: vi.fn(),
+    onBeforeRouteUpdate: vi.fn(),
     useRouter: () => ({ push: mocks.push }),
     __route: route,
   }
@@ -89,6 +91,7 @@ const ElButtonStub = defineComponent({
 const problem = {
   id: '1',
   slug: 'a-plus-b',
+  version: { id: '11', version_no: 1 },
   title: 'A+B 问题',
   difficulty: 'easy',
   tags: [],
@@ -167,6 +170,10 @@ function deferred<T>() {
 }
 
 beforeEach(async () => {
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: { request: (_key: string, write: () => void) => Promise.resolve(write()) },
+  })
   localStorage.clear()
   vi.useFakeTimers()
   routeRef = (
@@ -185,6 +192,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  Reflect.deleteProperty(navigator, 'locks')
   wrapper?.unmount()
   wrapper = null
   vi.useRealTimers()

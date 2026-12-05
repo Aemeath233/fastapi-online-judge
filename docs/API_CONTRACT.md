@@ -115,6 +115,7 @@
 | `SOURCE_TOO_LARGE` | 413 | 源码超 64 KiB |
 | `PENDING_LIMIT_REACHED` | 429 | 本人待判提交超配额（默认 5） |
 | `PROBLEM_NOT_PUBLISHED` | 404 | 草稿/私有题目对当前身份不可见 |
+| `PROBLEM_VERSION_CHANGED` | 409 | 请求中的题面版本与当前公开发布版本不同，刷新题面后可重新操作 |
 | `VERSION_NOT_DRAFT` | 409 | 对已发布版本执行编辑 |
 | `NO_DRAFT_VERSION` | 409 | 需要草稿版本但不存在 |
 | `TEST_SUITE_INVALID` | 422 | manifest/文件校验失败，`details.errors` 定位 |
@@ -145,6 +146,8 @@
 - 通用提交详情 `GET /submissions/{id}` 按提交上下文（practice/contest）重新授权；比赛提交的列表只在比赛路由内提供。
 
 ---
+
+编号型路径和筛选参数按正十进制 bigint 校验（范围 1..9223372036854775807）。无效路径编号沿用资源不存在的 404，错误筛选返回 422。练习提交的详情、源码和评测历史仅接受练习提交编号。
 
 ## 2. 枚举与状态 [定稿]
 
@@ -204,16 +207,18 @@ Verdict 语义与方案 §8.1 一致：
 
 | 方法 | 路由 | 请求 | 成功 | 权限/说明 |
 | --- | --- | --- | --- | --- |
-| GET | `/auth/csrf` | — | 200 `{"csrf_token": string, "expires_at": string}` | 匿名可用；创建或复用预会话 |
-| POST | `/auth/register` | `{username, password, nickname?, email?, challenge_id?, code?}` | 201 `{user: User}` + 轮换 Cookie | 匿名；需 CSRF、限流。生产或启用邮箱时必须提交注册验证码，见 §3.4。 |
-| POST | `/auth/login` | `{username, password}` | 200 `{user: User}` + 轮换 Cookie | 匿名；需 CSRF；**先验密码**：错误统一 401 `INVALID_CREDENTIALS`，密码正确但账号禁用 → 403 `ACCOUNT_DISABLED`；限流 |
+| GET | `/auth/csrf` | — | 200 `{"csrf_token": string, "expires_at": string, "user_id": string \| null, "session_binding": string}` | 匿名可用；创建或复用预会话 |
+| POST | `/auth/register` | `{username, password, nickname?, email?, challenge_id?, code?}` | 201 `{user: User, session_binding: string}` + 轮换 Cookie | 匿名；需 CSRF、限流。生产或启用邮箱时必须提交注册验证码，见 §3.4。 |
+| POST | `/auth/login` | `{username, password}` | 200 `{user: User, session_binding: string}` + 轮换 Cookie | 匿名；需 CSRF；**先验密码**：错误统一 401 `INVALID_CREDENTIALS`，密码正确但账号禁用 → 403 `ACCOUNT_DISABLED`；限流 |
 | POST | `/auth/logout` | — | 204 | 删除当前会话；需 CSRF |
-| GET | `/auth/me` | — | 200 `{user}` / 401 | |
+| GET | `/auth/me` | — | 200 `{user, session_binding}` / 401 | |
 | POST | `/auth/change-password` | `{current_password, new_password}` | 204 | 登录；撤销该用户全部会话（含当前），客户端回登录页 |
 | POST | `/auth/reset-password/complete` | `{token, new_password}` | 204 | 匿名 + CSRF；令牌一次性，成功后撤销该用户全部会话 |
 | GET | `/users/me` | — | 200 `MeResponse` | 登录 |
 | PATCH | `/users/me` | `{nickname?}` | 200 `MeResponse` | 登录；V1 仅允许改昵称，用户名不可修改 [可逆] |
 | GET | `/users/{username}` | — | 200 `PublicProfile` / 404 | 公开；按资格过滤 |
+
+认证响应的 `session_binding` 为当前 Cookie 会话的不可逆标识，仅比较归属，不能用于认证。轮换 Cookie 后标识改变。CSRF 响应同时给出所属 `user_id`（预会话为 `null`）。前端只接受原操作身份及会话匹配的令牌。会话读取禁止缓存。
 
 密码规则：Argon2id（argon2-cffi，参数在 P1 按服务器负载标定并记录），最小 8 位。响应与日志不得出现密码、完整会话令牌、csrf_token（日志中会话与 attempt 材料使用专用摘要）。
 
@@ -348,7 +353,8 @@ Linux 判题支持 `java21`（Java 21）。代码入口为默认包中的 `Main`
 | --- | --- | --- | --- |
 | `problem_id` | string | 否 | 必须是当前身份可见的 `public+published` 题目 |
 | `language_key` | string | 否 | 必须在题目 `allowed_languages` 内 |
-| `source_code` | string | 否 | UTF-8 字节 ≤ 65536，超限 413 `SOURCE_TOO_LARGE` |
+| `source_code` | string | 否 | 非空白，最多 65536 UTF-8 字节且遵循语言限额，超限 413 `SOURCE_TOO_LARGE` |
+| `problem_version_id` | string | 是 | 网页传当前题面 `version.id`。新请求与当前发布版本不符返回 409 `PROBLEM_VERSION_CHANGED`。省略或为 null 时兼容旧调用，沿用当前版本。同一已受理请求仍可按原幂等键重放，非空版本号参与哈希。 |
 
 **202 响应 `SubmissionAccepted`**（幂等重放同形）：
 
@@ -544,7 +550,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | GET | `/contests/{id}/problems` | 200 `{items: ContestProblemItem[]}` | 见下方题面时间矩阵 |
 | GET | `/contests/{id}/problems/{label}` | 200 `ContestProblemDetail` | 见下方题面时间矩阵 |
 | POST | `/contests/{id}/submissions` | 202 `SubmissionAccepted` | 见 7.3 |
-| GET | `/contests/{id}/submissions` | 200 分页 `SubmissionSummary` | 本人；管理员可加 `username?` 查全量；赛前任何读取 → 403 `CONTEST_NOT_STARTED` |
+| GET | `/contests/{id}/submissions` | 200 分页 `SubmissionSummary` | 本人；管理员可加 `username?` 查全量；可用 `problem_label?` 按比赛题号过滤（在总数与分页之前）；赛前任何读取 → 403 `CONTEST_NOT_STARTED` |
 | GET | `/contests/{id}/submissions/{submission_id}` | 200 `SubmissionSummary \| SubmissionDetail` | 本人或管理员；比赛/提交不匹配 404；比赛未开始 403（管理员 200） |
 | GET | `/contests/{id}/submissions/{submission_id}/source` | 200 `SubmissionSource` | 本人或管理员；否则 404 |
 | GET | `/contests/{id}/standings` | 200 `ContestStandingsResponse` | 已发布且 `now >= start_at` 可读；赛前 403 `CONTEST_NOT_STARTED` |
@@ -567,6 +573,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 
 ```json
 {"problem_label": "A", "language_key": "cpp17", "source_code": "..."}
+
 ```
 
 校验顺序：
@@ -728,16 +735,20 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 题目级字段（不进版本）：`title`、`slug`、`difficulty`、`visibility`、`tags`、`status`。
 版本级字段（不可变快照）：题面三段、`hint_md`、`samples`、`limits`、`checker`、`allowed_languages`、`test_suite_id`、`change_note`。
 
-完整题面可写入 `statement_md`，旧版 `input_spec_md`、`output_spec_md` 可传空串，`hint_md` 可传 `null`。正文中单独一段的 `[[samples]]` 指定结构化样例的展示位置，省略时在文末展示，代码块和引用内的标记按原文显示。`samples` 继续作为复制和运行样例的数据来源。原有分栏题面按旧字段兼容展示。
+完整题面可写入 `statement_md`，旧版 `input_spec_md`、`output_spec_md` 可传空串，`hint_md` 可传 `null`。正文中单独一段的 `[[samples]]` 指定结构化样例的展示位置，省略时在文末展示，仅允许一个顶层独立段落标记。行内文字、引用、列表、表格等位置的标记和重复标记在保存、发布或导入时返回 422。行内代码与代码块中的符号作为字面文本。已发布的旧题面继续可读。样例说明支持清洗后的 Markdown 和 KaTeX。`samples` 继续作为复制和运行样例的数据来源。原有分栏题面按旧字段兼容展示。
+
+正文可在任意顶层位置插入样例。每组为相邻的 `oj-sample-input`、`oj-sample-output` Markdown 围栏代码块，可再接一个 `oj-sample-note` 作为 Markdown 说明。输入、输出都允许为空，代码块结束分隔符前的一次换行属于围栏，额外空行保留。需要逐字保留特殊换行时，可用单个 `oj-sample-json` 围栏存放 `{input, output, explanation?}`。样例按正文顺序编号。块不闭合、顺序错误、嵌套、超过 20 组，或与 `[[samples]]` 混用均返回 422。管理写入由后端从题面派生 `samples`，同时发送该字段时须与派生结果一致。旧题仍按原标记或文末方式显示。
 
 | 方法 | 路由 | 请求/说明 | 成功 |
 | --- | --- | --- | --- |
-| GET | `/admin/problems` | `page, page_size, q?, status?, visibility?`，含私有/草稿 | 200 分页 |
+| GET | `/admin/problems` | `page, page_size, q?, status?, visibility?, include_archived?`，含私有/草稿；默认包含归档，显式 `status` 优先 | 200 分页 |
 | POST | `/admin/problems` | `{title, slug, difficulty, visibility, tags?}` | 201 `AdminProblemDetail`（创建首个草稿版本） |
-| POST | `/admin/problems/import` | `multipart/form-data` 的 `file`（整题 ZIP） | 201 `ProblemImportResponse`（`{problem: AdminProblemDetail, report: ValidationReport}`，新建私有 v1 草稿并绑定测试集） |
+| POST | `/admin/problems/import` | `multipart/form-data` 的 `file`（整题 ZIP） | 201 `ProblemImportResponse`（`{problem: AdminProblemDetail, report: ValidationReport}`，绑定测试集并发布 v1，默认公开） |
 | POST | `/admin/problems/publish-batch` | `{items: [{problem_id, version_id}], visibility}`，批量首次发布 | 200 `PublishProblemBatchResponse` |
+| POST | `/admin/problems/update-batch` | `{problem_ids: string[], action: "public" \| "private" \| "archive"}`，批量修改可见性或归档 | 200 `ProblemBatchUpdateResponse` |
 | GET | `/admin/problems/{id}` | 含所有版本摘要、当前发布版本 | 200 |
 | PATCH | `/admin/problems/{id}` | 题目级字段 | 200 |
+| POST | `/admin/problems/{id}/publish` | `{base_version_id, base_version_status, problem: UpdateProblemRequest, version: UpdateVersionRequest}`；一次提交题目信息、题面及评测配置 | 200 `{problem: AdminProblemDetail, version: AdminVersionDetail}` |
 | POST | `/admin/problems/{id}/versions` | `{change_note?}`；已有草稿 → 409 `NO_DRAFT_VERSION` 的反面：409 `DRAFT_ALREADY_EXISTS`；克隆当前发布版本，无发布版本则空模板 | 201 `AdminVersionDetail` |
 | GET | `/admin/problems/{id}/versions` | 版本列表（`version_no, status, published_at, test_suite_id`） | 200 |
 | GET | `/admin/versions/{id}` | 草稿可编辑全文；已发布版本只读 | 200 |
@@ -761,11 +772,15 @@ worst_case_seconds =
 
 状态转换：`draft → published`（publish 后禁止 PATCH，违者 409 `VERSION_NOT_DRAFT`）。题目 `status`：`draft → published → archived`，发布仅通过版本 publish 联动（首个版本发布时题目转 `published`）。
 
+单页发布入口按管理端统一权限、Origin 和 CSRF 校验保护。`base_version_id` 为正 bigint 的十进制字符串，`base_version_status` 为 `draft` 或 `published`。服务端加锁后复核基准仍为该题当前草稿（若有），否则为当前发布版本。基准变化返回 409 `PROBLEM_EDIT_CONFLICT`，归档返回 409 `PROBLEM_ARCHIVED`。有草稿时在该草稿上应用编辑，无草稿时从当前发布版本建立新快照。题目信息、版本校验及发布在同一事务完成，失败时已发布内容、题目信息与已有草稿均保持原状。测试数据先由 §10.2 上传，只有发布成功时才切换评测快照上的绑定。历史提交和比赛保留原版本 ID。
+
 批量首次发布受管理端统一权限、Origin 和 CSRF 校验保护。每次提交 1–100 道题，题目 ID 不得重复，编号使用十进制字符串（兼容 JSON 整数），范围 `1..9223372036854775807`。请求结构校验失败返回 422，任何题目均不写入。
 
 - `visibility` 必填。可选值为 `keep`（保留每题当前可见性）、`public`、`private`。可见性与该题的首次发布在同一事务写入。
 - 每道题锁定并复核指定的草稿版本归属、题目仍未发布且未归档，再执行单题发布的所有校验和审计。修改已发布题目的版本沿用单题发布入口。
 - 成功与业务失败按请求顺序返回 `{items: [{problem_id, version_id, error}]}`。`error=null` 表示该题发布成功，否则为 `{code, message, details}`。不存在的题目或不属于该题的版本为 `NOT_FOUND`，已经发布或已归档的题目为 `PROBLEM_NOT_DRAFT`，其余校验沿用单题发布错误。逐题提交，失败项不影响其他题目。请求异常中断时，已提交的题目保留，调用方应刷新列表确认状态。
+
+批量修改同样受管理员、Origin 和 CSRF 校验保护。一次接收 1–100 个不重复的正 bigint 编号，按十进制字符串发送，兼容 JSON 整数。结构校验失败返回 422 且不写入。已发布题目改为公开或私有后应用到公开题库，草稿仅更新其可见性设置。归档与单题删除语义一致，保留历史引用，已归档题目可以重复归档，修改其可见性返回 `PROBLEM_ARCHIVED`。结果按请求顺序返回 `{items: [{problem_id, error}]}`，其中 `error=null` 表示成功，不存在的题目返回该项 `NOT_FOUND`。逐题加锁、审计并提交。若请求中断，已提交项保留，调用方应刷新核对状态。
 
 ### 10.2 数据包上传与验证
 
@@ -812,9 +827,11 @@ worst_case_seconds =
 
 ### 10.2.1 整题 ZIP 导入
 
-整题包的文件结构及 `problem.json` 规范见 [整题导入规范](PROBLEM_PACKAGE.md)。仅管理员可使用，写操作核验 CSRF。服务端先校验 ZIP、元数据、题面和测试点，再在存储写锁中落位测试内容，同一数据库事务创建题目、版本、测试集与审计。编号已存在返回 409 `CONFLICT`（`details.fields` 指向 `problem.json.slug`），原有题目和版本保持原状。文件或配置无效返回 422 `TEST_SUITE_INVALID` 及 `details.errors[{code,message,path?}]`，超限返回 413 `UPLOAD_TOO_LARGE`。导入始终创建私有草稿，发布和可见性由管理员在题目详情页操作。
+整题包的文件结构及 `problem.json` 规范见 [整题导入规范](PROBLEM_PACKAGE.md)。仅管理员可使用，写操作核验 CSRF。服务端先校验 ZIP、元数据、题面和测试点，再在存储写锁中落位测试内容，同一数据库事务创建题目、版本、测试集与审计，并通过 §10.1 的发布校验发布首版。默认可见性为 `public`，ZIP 明确声明 `"visibility": "private"` 时发布为私有题。请求编号可用时照用；被占用时按数字尾缀递增并跳过已占用编号，保留原有数字位宽，或在无数字尾缀时依次追加 `-2`、`-3`。必要时截短前缀以满足 64 字符上限。数据库唯一约束保证并发导入分配不同编号，`problem.slug` 返回实际分配的编号，旧题目和版本保留。文件或配置无效返回 422 `TEST_SUITE_INVALID` 及 `details.errors[{code,message,path?}]`，超限返回 413 `UPLOAD_TOO_LARGE`。发布校验失败沿用 §10.1 的错误并回滚本次写入。
 
 整题 ZIP V1 可在 `statement.md` 写完整题面，省略 `problem.json` 中的 `input_spec_md`、`output_spec_md` 和 `hint_md`。旧包中的分栏字段仍可导入。
+
+ZIP 根目录可附 `README.md` 供作者和 AI 阅读，使用 UTF-8 且最多 256 KiB。说明文件不进入题面、测试集或内容指纹。
 
 ### 10.3 单次重判
 
@@ -1000,7 +1017,7 @@ worst_case_seconds =
 
 ### 11.6 练习题试运行
 
-- `POST /problems/{slug}/trial-runs` 仅本人登录后可调用，写入核验 CSRF。请求为 `{language_key,source_code,mode,custom_input?,sample_ordinal?}`，其中 `mode` 为 `samples` 或 `custom`。样例从当前公开题的发布版本读取。样例模式指定正整数 `sample_ordinal` 时只运行该公开样例并返回其原编号，省略时运行全部公开样例。指定不存在的编号或在自定义模式传入样例编号时返回 422 `VALIDATION_ERROR`。自定义输入允许为空，最多 16 KiB UTF-8。语言、源码和题目公开资格与练习提交一致。每账号每分钟最多 6 次。受理返回 202 `{id}`。
+- `POST /problems/{slug}/trial-runs` 仅本人登录后可调用，写入核验 CSRF。请求为 `{language_key,source_code,mode,custom_input?,sample_ordinal?,problem_version_id?}`，其中 `mode` 为 `samples` 或 `custom`。样例从当前公开题的发布版本读取。样例模式指定正整数 `sample_ordinal` 时只运行该公开样例并返回其原编号，省略时运行全部公开样例。指定不存在的编号或在自定义模式传入样例编号时返回 422 `VALIDATION_ERROR`。自定义输入允许为空，最多 16 KiB UTF-8。语言、源码、题面版本、题目公开资格与练习提交一致。比赛正式提交也适用源码非空白和字节上限校验。每账号每分钟最多 6 次。受理返回 202 `{id}`。
 - `GET /trial-runs/{id}` 返回本人的试运行状态，`id` 为 UUID；其他用户、过期或不存在返回 404。成功响应带 `Cache-Control: private, no-store`。状态包括 `QUEUED`、`RUNNING`、`FINISHED`、`COMPILE_ERROR`、`FAILED`。结果保留约 10 分钟。
 - 排队最迟在受理后 85 秒开始，开始执行后总预算为 90 秒。过期状态按 `FAILED` 返回，迟到的 Worker 结果不可覆盖终态。结果保留期独立于等待与执行预算。
 - 返回输入、实际输出、标准错误、耗时与状态。样例额外返回预期输出并沿用题目比较器，预览读取各字段的前 8 KiB 原始字节并标记截断。判题 Worker 以低于正式评测的队列优先级处理试运行，单点墙钟最高 3 秒、输出最高 64 KiB。试运行不写正式提交或榜单。

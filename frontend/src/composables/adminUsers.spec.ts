@@ -145,7 +145,7 @@ describe('useAdminUsers 列表查询', () => {
 
     expect(view.filters.page).toBe(2)
     expect(view.items.value[0].username).toBe('page2-user')
-    expect(mocks.list).toHaveBeenLastCalledWith({ page: 2, page_size: 20, q: undefined })
+    expect(mocks.list).toHaveBeenLastCalledWith({ page: 2, page_size: 20, q: undefined }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
 
     oldPage2.resolve(page([user({ id: '2', username: 'page1-user' })], 1))
     await page2Load
@@ -204,14 +204,14 @@ describe('useAdminUsers 列表查询', () => {
     view.filters.q = '  alice  '
     view.search()
     await flushPromises()
-    expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, q: 'alice' })
+    expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, q: 'alice' }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
 
     view.filters.q = 'bob'
     view.filters.page = 4
     view.clearSearch()
     await flushPromises()
     expect(view.filters.q).toBe('')
-    expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, q: undefined })
+    expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, q: undefined }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
   })
 })
 

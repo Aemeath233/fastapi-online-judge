@@ -9,7 +9,7 @@ from fastapi import APIRouter, Header, Query, Request
 
 from app.api.deps import AdminUser, DbSession
 from app.core.errors import AppError
-from app.schemas.common import Page
+from app.schemas.common import Page, parse_positive_big_id
 from app.schemas.ops import (
     AdminOverview,
     AuditLogItem,
@@ -45,7 +45,7 @@ async def list_audit_logs(
     actor = None
     if actor_id:
         try:
-            actor = int(actor_id)
+            actor = parse_positive_big_id(actor_id)
         except ValueError:
             raise AppError("VALIDATION_ERROR", "actor_id 格式无效", 422) from None
     items, total = await ops.list_audit_logs(
@@ -79,7 +79,7 @@ async def list_judge_runs(
         if not value:
             return None
         try:
-            return int(value)
+            return parse_positive_big_id(value)
         except ValueError:
             raise AppError("VALIDATION_ERROR", f"{field} 格式无效", 422) from None
 
@@ -117,7 +117,7 @@ async def create_rejudge_batch(
 @router.get("/rejudge-batches/{batch_id}", response_model=BatchRejudgeResponse)
 async def get_rejudge_batch(batch_id: str, db: DbSession, _: AdminUser) -> BatchRejudgeResponse:
     try:
-        bid = int(batch_id)
+        bid = parse_positive_big_id(batch_id)
     except ValueError:
         raise AppError("NOT_FOUND", "批量重判任务不存在", 404) from None
     return await ops.get_batch(db, bid)
@@ -135,7 +135,7 @@ async def rebuild_contest_standings(
     contest_id: str, request: Request, db: DbSession, admin: AdminUser
 ) -> RebuildResponse:
     try:
-        cid = int(contest_id)
+        cid = parse_positive_big_id(contest_id)
     except ValueError:
         raise AppError("NOT_FOUND", "比赛不存在", 404) from None
     return await ops.rebuild_contest(

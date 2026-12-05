@@ -13,6 +13,8 @@ import { useAuthStore } from '@/stores/auth'
 import SubmissionActivity from '@/components/SubmissionActivity.vue'
 import RecentPractice from '@/components/RecentPractice.vue'
 
+import { useLatestRead } from '@/composables/latestRead'
+
 const route = useRoute()
 const store = useAuthStore()
 
@@ -50,46 +52,51 @@ function formatTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const profileRead = useLatestRead()
+
 async function load(name: string): Promise<void> {
-  if (!name) {
-    loading.value = false
-    return
-  }
-  loading.value = true
+  const session = store.sessionGeneration
+  const { current, options } = profileRead.begin(() =>
+    session === store.sessionGeneration && name === username.value,
+  )
+  loading.value = !!name
   errorMessage.value = ''
   profile.value = null
   myProfile.value = null
   solved.value = []
   ownStats.value = null
+  if (!name) return
   try {
     if (isAdminSelf.value) {
       // 公共个人页/统计/已通过列表对管理员统一 404，管理员自视图走 /users/me
-      const me = await getMyProfile()
+      const me = await getMyProfile(options)
+      if (!current()) return
       myProfile.value = me
       ownStats.value = me.own_stats
       return
     }
     const [publicProfile, solvedProblems] = await Promise.all([
-      getPublicProfile(name),
-      getSolvedProblems(name),
+      getPublicProfile(name, options),
+      getSolvedProblems(name, options),
     ])
+    if (!current()) return
     profile.value = publicProfile
     solved.value = solvedProblems.items
     if (store.isAuthenticated && name === store.user?.username) {
-      ownStats.value = (await getMyProfile()).own_stats
+      const me = await getMyProfile(options)
+      if (current()) ownStats.value = me.own_stats
     }
   } catch (error) {
+    if (!current()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 watch(
-  username,
-  (name) => {
-    if (name) void load(name)
-  },
+  [username, () => store.sessionGeneration],
+  ([name]) => void load(name),
   { immediate: true },
 )
 </script>

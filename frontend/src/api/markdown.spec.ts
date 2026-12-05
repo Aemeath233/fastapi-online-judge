@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { problemStatementSource, renderMarkdown, renderProblemStatement, renderSolutionMarkdown } from '@/api/markdown'
+import { editableStatementSource, formatStatementSample, inspectStatementSamples, problemStatementSource, renderMarkdown, renderProblemStatement, renderSolutionMarkdown, sampleMarkerError } from '@/api/markdown'
 
 describe('renderMarkdown XSS 清洗', () => {
   it('剥离 script / 内联事件 / 危险协议', () => {
@@ -129,10 +129,10 @@ describe('题面公式与样例位置', () => {
       '[说明][link]', '', '[[samples]]', '', '## 提示', '', '[link]: https://example.com',
     ].join('\n')
     const blocks = renderProblemStatement(statement)
-    expect(blocks.beforeSamples).toContain('<code class="language-text">[[samples]]')
-    expect(blocks.beforeSamples).toContain('<blockquote>')
-    expect(blocks.beforeSamples).toContain('href="https://example.com"')
-    expect(blocks.afterSamples).toContain('<h2>提示</h2>')
+    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('<code class="language-text">[[samples]]')
+    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('<blockquote>')
+    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('href="https://example.com"')
+    expect(blocks[2] && "html" in blocks[2] && blocks[2].html).toContain('<h2>提示</h2>')
   })
 
   it('旧字段合并时保留输入输出，将提示放在样例下面', () => {
@@ -140,9 +140,71 @@ describe('题面公式与样例位置', () => {
       statement_md: '## 描述\n\n已有题面', input_spec_md: '无', output_spec_md: '输出整数', hint_md: '提示文本',
     })
     const blocks = renderProblemStatement(source)
-    expect(blocks.beforeSamples).toContain('<h2>描述</h2>')
-    expect(blocks.beforeSamples).toContain('输入格式')
-    expect(blocks.beforeSamples).toContain('输出整数')
-    expect(blocks.afterSamples).toContain('提示文本')
+    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('<h2>描述</h2>')
+    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('输入格式')
+    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('输出整数')
+    expect(blocks[2] && "html" in blocks[2] && blocks[2].html).toContain('提示文本')
   })
+})
+
+
+it('作者保存时识别重复、嵌套或行内的标记，代码中的标记为字面值', () => {
+  for (const source of ['[[samples]]\n\n[[samples]]', '> [[samples]]', '- [[samples]]', '文字 [[samples]]']) {
+    expect(sampleMarkerError(source)).not.toBe('')
+  }
+  expect(sampleMarkerError('正文\n\n[[samples]]\n\n`[[samples]]`')).toBe('')
+})
+
+it('样例说明渲染公式并清洗不可信 HTML', () => {
+  const host = document.createElement('div')
+  host.innerHTML = renderSolutionMarkdown('**相加**得到 $a+b$。\n\n<img src=x onerror=x>')
+  expect(host.querySelector('.katex')).not.toBeNull()
+  expect(host.querySelector('strong')?.textContent).toBe('相加')
+  expect(host.querySelector('img')).toBeNull()
+})
+
+it('多组正文样例按原位置显示，保留空输入、空行和说明', () => {
+  const first = formatStatementSample({ input: '', output: '10\n', explanation: '说明 $n$' })
+  const second = formatStatementSample({ input: '  1 2', output: '3' })
+  const statement = ['开头', first, '## 补充说明', second, '结尾'].join('\n\n')
+  expect(inspectStatementSamples(statement)).toEqual({
+    error: '',
+    samples: [
+      { ordinal: 1, input: '', output: '10\n', explanation: '说明 $n$' },
+      { ordinal: 2, input: '  1 2', output: '3', explanation: null },
+    ],
+  })
+  expect(renderProblemStatement(statement)).toEqual([
+    { html: expect.stringContaining('开头') },
+    { sampleOrdinal: 1 },
+    { html: expect.stringContaining('补充说明') },
+    { sampleOrdinal: 2 },
+    { html: expect.stringContaining('结尾') },
+  ])
+})
+
+it('转换旧样例时保留原位置、回车和反引号', () => {
+  const original = [{ ordinal: 1, input: '1\r\n', output: '', explanation: null },
+    { ordinal: 2, input: '```', output: '2', explanation: null }]
+  const source = editableStatementSource({
+    statement_md: '正文\n\n[[samples]]\n\n提示',
+    input_spec_md: '', output_spec_md: '', hint_md: null,
+  }, original)
+  expect(inspectStatementSamples(source).samples).toEqual(original)
+  expect(renderProblemStatement(source)).toEqual([
+    { html: expect.stringContaining('正文') },
+    { sampleOrdinal: 1 },
+    { sampleOrdinal: 2 },
+    { html: expect.stringContaining('提示') },
+  ])
+})
+
+it('拒绝落单输出、未闭合围栏、嵌套样例和混用旧标记', () => {
+  const sample = formatStatementSample({ input: '', output: '10' })
+  for (const source of [
+    '~~~oj-sample-output\n10\n~~~',
+    '~~~oj-sample-input\n1',
+    sample.split('\n').map((line) => '> ' + line).join('\n'),
+    sample + '\n\n[[samples]]',
+  ]) expect(inspectStatementSamples(source).error).toContain('样例')
 })

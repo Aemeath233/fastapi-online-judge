@@ -33,7 +33,7 @@ function render() {
   })
 }
 
-const result = { problem: { id: '12', title: '新题' } }
+const result = { problem: { id: '12', title: '新题', slug: 'ssoier-3013', visibility: 'public' } }
 
 beforeEach(() => {
   mocks.upload.mockReset()
@@ -65,14 +65,16 @@ it('选择多个文件后直接逐个上传，单个失败不影响后面的 ZIP
   expect(mocks.upload.mock.calls.map(([file]) => file)).toEqual(files)
   expect(wrapper.text()).toContain('题包格式错误')
   expect(wrapper.text()).toContain('缺少配置')
-  expect(wrapper.text()).toContain('查看草稿：新题')
+  expect(wrapper.text()).toContain('编辑题目：新题')
+  expect(wrapper.text()).toContain('编号 ssoier-3013')
+  expect(wrapper.text()).toContain('已公开')
   expect(wrapper.emitted('imported')).toHaveLength(1)
   wrapper.unmount()
 })
 
 it('拖放直接上传 ZIP，非 ZIP 在结果中标记失败', async () => {
   const wrapper = render()
-  mocks.upload.mockResolvedValueOnce(result)
+  mocks.upload.mockResolvedValueOnce({ problem: { ...result.problem, visibility: 'private' } })
   const archive = new File([], 'one.ZIP')
   await wrapper.get('.dropzone').trigger('drop', {
     dataTransfer: { files: [new File([], 'notes.txt'), archive] },
@@ -81,6 +83,6 @@ it('拖放直接上传 ZIP，非 ZIP 在结果中标记失败', async () => {
   expect(mocks.upload).toHaveBeenCalledOnce()
   expect(mocks.upload.mock.calls[0][0]).toBe(archive)
   expect(wrapper.text()).toContain('请选择 .zip 文件')
-  expect(wrapper.text()).toContain('已导入')
+  expect(wrapper.text()).toContain('已发布 · 私有')
   wrapper.unmount()
 })

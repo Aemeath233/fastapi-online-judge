@@ -42,11 +42,15 @@ const removeError = router.onError(() => {
 
 onMounted(load)
 watch(
-  () => [store.isAuthenticated, store.user?.id, store.user?.role] as const,
-  (current, previous) => {
-    const sessionChanged =
-      previous[0] && (current[1] !== previous[1] || current[2] !== previous[2])
-    if (!current[0] || sessionChanged) deactivate()
+  [() => store.isAdmin, () => store.user?.id, () => store.sessionGeneration],
+  () => {
+    deactivate()
+    items.value = []
+    total.value = 0
+    if (store.isAdmin) {
+      reactivate()
+      clearSearch()
+    }
   },
 )
 onBeforeRouteLeave(() => deactivate())

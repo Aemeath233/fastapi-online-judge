@@ -844,6 +844,20 @@ async def test_contest_submission_read_permissions_and_generic_404(admin, users)
     assert all(item["contest_id"] is None for item in r.json()["items"])
     r = await users["alice"].get(f"/api/v1/submissions/{submission_id}")
     assert r.status_code == 404
+    for suffix in ("source", "runs"):
+        cross_context = await users["alice"].get(f"/api/v1/submissions/{submission_id}/{suffix}")
+        assert cross_context.status_code == 404
+    own_url = f"/api/v1/contests/{contest['id']}/submissions"
+    filtered = await users["alice"].get(own_url, params={"problem_label": "A", "page_size": 1})
+    assert filtered.json()["total"] == 2
+    assert len(filtered.json()["items"]) == 1
+    assert filtered.json()["items"][0]["contest_label"] == "A"
+    next_page = await users["alice"].get(
+        own_url, params={"problem_label": "A", "page_size": 1, "page": 2}
+    )
+    assert next_page.json()["items"][0]["id"] == str(submission_id)
+    empty = await users["alice"].get(own_url, params={"problem_label": "Z"})
+    assert empty.json()["total"] == 0
 
     r = await users["alice"].get(f"/api/v1/contests/{contest['id']}/submissions/{submission_id}")
     assert r.status_code == 200

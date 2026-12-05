@@ -17,18 +17,27 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import sys
 import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypedDict
 from uuid import uuid4
 
+from psycopg import AsyncConnection
+from psycopg import Error as PgError
+
 from app.backup.archive import extract_archive
+from app.backup.create import _test_sync
 from app.backup.manifest import (
     PRODUCT_FILES,
     is_regular_file,
@@ -54,6 +63,10 @@ STATE_VERSION = 2
 MARKER_TABLE = "public.oj_restore_marker"
 #: 发布目录内的尝试标记（不会进入测试数据归档）
 DIR_MARKER = ".oj-restore-attempt"
+# Pair-form advisory keys, scoped by PostgreSQL to the actual target database.
+_RESTORE_LOCK_NAMESPACE = 0x4F4A5253
+_RESTORE_COORDINATOR = 1
+_RESTORE_WRITER = 2
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -130,6 +143,69 @@ select case
   ), '{}')
 end
 """
+
+
+@contextmanager
+def _directory_lock(target_dir: Path) -> Iterator[None]:
+    """Lock the directory name in its parent, outside the tree replaced at publish."""
+    name = hashlib.sha256(os.fsencode(os.path.normcase(target_dir.name))).hexdigest()
+    lock_path = target_dir.parent / f".oj-restore-{name}.lock"
+    try:
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the inode after closing. Removing it would let a third process lock a
+        # different file while another restore already holds the original inode.
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError:
+        raise BackupError("precheck", "无法打开目标目录的恢复锁") from None
+    with os.fdopen(fd, "r+b", buffering=0) as handle:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN):
+                raise BackupError("precheck", "目标测试数据目录已有恢复正在进行") from None
+            raise BackupError("precheck", "无法锁定目标测试数据目录") from None
+        yield
+
+
+@asynccontextmanager
+async def _database_lock(target: PgTarget, redactor: Redactor) -> AsyncIterator[AsyncConnection]:
+    try:
+        conn = await AsyncConnection.connect(
+            host=target.host,
+            port=target.port,
+            user=target.user,
+            dbname=target.database,
+            password=target.password,
+            connect_timeout=10,
+            autocommit=True,
+            sslmode=target.sslmode,
+        )
+        async with conn:
+            cursor = await conn.execute(
+                "select pg_try_advisory_lock(%s, %s)",
+                (_RESTORE_LOCK_NAMESPACE, _RESTORE_COORDINATOR),
+            )
+            row = await cursor.fetchone()
+            if row is None or not row[0]:
+                raise BackupError("precheck", "目标数据库已有恢复正在进行")
+            cursor = await conn.execute(
+                "select pg_try_advisory_xact_lock(%s, %s)",
+                (_RESTORE_LOCK_NAMESPACE, _RESTORE_WRITER),
+            )
+            row = await cursor.fetchone()
+            if row is None or not row[0]:
+                raise BackupError("precheck", "上一恢复的数据库写入尚未结束")
+            yield conn
+    except PgError as exc:
+        raise BackupError("precheck", f"目标数据库恢复锁不可用：{redactor(str(exc))}") from None
 
 
 def _now() -> str:
@@ -428,6 +504,7 @@ def _restore_database(
     redactor: Redactor,
     force: bool,
     workdir: Path,
+    coordinator_pid: int,
 ) -> None:
     """在单库事务内恢复并写入尝试标记（A7R.7）。
 
@@ -444,6 +521,23 @@ def _restore_database(
     args += ["--file", str(script), str(dump_path)]
     run_tool(args, target=target, redactor=redactor, stage="database", timeout=7200)
 
+    # The writer's transaction holds its own fence if the coordinating process dies.
+    # A subprocess which has not started by then must not execute a late overwrite.
+    guard_sql = f"""
+DO $restore_guard$
+BEGIN
+  IF NOT pg_try_advisory_xact_lock({_RESTORE_LOCK_NAMESPACE}, {_RESTORE_WRITER})
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_locks
+       WHERE locktype = 'advisory' AND granted AND pid = {coordinator_pid}
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND classid = {_RESTORE_LOCK_NAMESPACE} AND objid = {_RESTORE_COORDINATOR} AND objsubid = 2
+     )
+  THEN RAISE EXCEPTION 'restore coordinator or writer lock unavailable';
+  END IF;
+END
+$restore_guard$;
+"""
     marker_sql = f"""
 -- P6-R 恢复标记：与本次数据库恢复同一事务提交
 DROP TABLE IF EXISTS {MARKER_TABLE};
@@ -468,6 +562,8 @@ VALUES ('{attempt_id}', '{backup_id["db.dump"]}', '{backup_id["testdata.tar.gz"]
             "-v",
             "ON_ERROR_STOP=1",
             "-1",
+            "-c",
+            guard_sql,
             "-f",
             str(script),
         ],
@@ -547,6 +643,24 @@ async def restore_backup(
     target_dir = Path(target_test_data_dir).resolve()
     target = PgTarget.parse(target_database_url)
     redactor = Redactor.for_target(target, target_database_url)
+    async with _database_lock(target, redactor) as coordinator:
+        with _directory_lock(target_dir):
+            if get_settings().app_env == "test":
+                await _test_sync("restore_locks_acquired")
+            return await _restore_locked(
+                backup_path, target_dir, target, redactor, coordinator, force=force
+            )
+
+
+async def _restore_locked(
+    backup_path: Path,
+    target_dir: Path,
+    target: PgTarget,
+    redactor: Redactor,
+    coordinator: AsyncConnection,
+    *,
+    force: bool,
+) -> dict[str, Any]:
     state_path = _state_path(target_dir)
     timings: dict[str, float] = {}
     marks: dict[str, str] = {}
@@ -707,6 +821,7 @@ async def restore_backup(
                 redactor=redactor,
                 force=force,
                 workdir=staging,
+                coordinator_pid=coordinator.info.backend_pid,
             )
         mark("database")
         _maybe_fail("after_database_commit")
@@ -715,6 +830,7 @@ async def restore_backup(
 
         replaced: Path | None = None
         if resume != "files_published":
+            await coordinator.execute("select 1")
             _maybe_fail("publish")
             _write_dir_marker(root, attempt_id=attempt_id, backup_id=backup_id)
             replaced = await asyncio.to_thread(

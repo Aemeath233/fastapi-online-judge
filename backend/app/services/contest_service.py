@@ -29,6 +29,7 @@ from app.models import (
     TestSuite,
     User,
 )
+from app.schemas.common import parse_positive_big_id
 from app.schemas.contest import (
     AdminContestDetail,
     AdminContestProblem,
@@ -52,6 +53,7 @@ from app.schemas.problem import (
 )
 from app.schemas.submission import SubmissionAccepted
 from app.services import audit, contest_standings, problem_service
+from app.services.source_validation import encode_source, validate_source
 from app.services.submission_service import (
     _field_error,
     _find_record,
@@ -109,7 +111,7 @@ async def _lock_contest(db: AsyncSession, contest_id: int) -> Contest:
 
 async def _get_contest(db: AsyncSession, contest_id: str) -> Contest:
     try:
-        cid = int(contest_id)
+        cid = parse_positive_big_id(contest_id)
     except ValueError:
         raise AppError("NOT_FOUND", "比赛不存在", 404) from None
     contest = await db.get(Contest, cid)
@@ -708,7 +710,7 @@ async def _authorize_replay_record(
     """同哈希命中后才校验历史提交归属与比赛关联，避免泄露旧受理信息。"""
     submission_id = record.response.get("submission_id")
     try:
-        sid = int(submission_id)
+        sid = parse_positive_big_id(submission_id)
     except (TypeError, ValueError):
         raise AppError("NOT_FOUND", "提交不存在", 404) from None
     submission = await db.get(Submission, sid)
@@ -758,7 +760,7 @@ async def _replay_after_commit_conflict(
 
 
 def contest_request_hash(contest_id: int, label: str, language_key: str, source_code: str) -> str:
-    digest = hashlib.sha256(source_code.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(encode_source(source_code)).hexdigest()
     canonical = "|".join(
         [
             SCOPE_SUBMIT_CONTEST,
@@ -846,9 +848,7 @@ async def accept_contest_submission(
     ).scalar_one_or_none()
     if profile is None:
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用", 422)
-    source_bytes = len(source_code.encode("utf-8"))
-    if source_bytes > profile.source_max_bytes:
-        raise AppError("SOURCE_TOO_LARGE", "源码超出大小限制", 413)
+    validate_source(source_code, profile.source_max_bytes)
 
     await enforce_rate_limit(f"submit:u:{user_id}:minute", settings.submit_rate_per_minute, 60)
     if settings.submit_min_interval_ms > 0:

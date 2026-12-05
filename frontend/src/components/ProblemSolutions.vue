@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import { ApiError } from '@/api/http'
 import { renderSolutionMarkdown } from '@/api/markdown'
 import { deleteSolution, listSolutions, saveSolution, type SolutionItem, type SolutionPage } from '@/api/solutions'
+import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ slug: string; active: boolean; refreshKey: number }>()
@@ -21,7 +22,7 @@ const preview = ref(false)
 const title = ref('')
 const body = ref('')
 const openId = ref<string | null>(null)
-let loadSequence = 0
+const solutionsRead = useLatestRead()
 let disposed = false
 
 const selected = computed(() => data.value?.items.find((row) => row.id === openId.value))
@@ -39,12 +40,11 @@ function scope() {
 
 async function load(page = data.value?.page ?? 1) {
   const owner = scope()
-  const seq = ++loadSequence
-  const current = () => owner() && seq === loadSequence
+  const { current, options } = solutionsRead.begin(owner)
   loading.value = true
   loadError.value = ''
   try {
-    const value = await listSolutions(props.slug, page)
+    const value = await listSolutions(props.slug, page, options.signal)
     if (current()) data.value = value
   } catch (error) {
     if (current()) loadError.value = error instanceof ApiError ? error.message : '无法加载题解'
@@ -121,7 +121,7 @@ function formatDate(value: string): string {
 }
 
 watch([() => props.slug, () => auth.user?.id, () => auth.sessionGeneration], () => {
-  loadSequence += 1
+  solutionsRead.cancel()
   data.value = null
   loading.value = false
   pending.value = null
@@ -136,6 +136,7 @@ watch([() => props.slug, () => auth.user?.id, () => auth.sessionGeneration], () 
 
 watch([() => props.active, () => props.refreshKey], () => {
   if (props.active) void load()
+  else { solutionsRead.cancel(); loading.value = false }
 })
 
 onBeforeUnmount(() => { disposed = true })

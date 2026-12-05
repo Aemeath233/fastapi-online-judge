@@ -2,16 +2,23 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { ApiError } from '@/api/http'
-import { importProblemPackage } from '@/api/problems'
+import { importProblemPackage, type AdminProblemDetail } from '@/api/problems'
 import { useAuthStore } from '@/stores/auth'
 
 type Row = {
   id: number
   name: string
   status: 'queued' | 'uploading' | 'imported' | 'failed'
-  problem?: { id: string; title: string }
+  problem?: Pick<AdminProblemDetail, 'id' | 'title' | 'slug' | 'visibility'>
   error?: string
   issues?: Array<{ message: string; path?: string }>
+}
+
+const statusLabels: Record<Row['status'], string> = {
+  queued: '排队中',
+  uploading: '导入中',
+  imported: '已公开',
+  failed: '失败',
 }
 
 const open = defineModel<boolean>({ required: true })
@@ -79,7 +86,8 @@ async function upload(files: File[]): Promise<void> {
           ? importProblemPackage(entry.file, csrf, { notifyUnauthorized: current })
           : Promise.resolve(null))
         if (!current() || !result) return
-        row.problem = { id: result.problem.id, title: result.problem.title }
+        const { id, title, slug, visibility } = result.problem
+        row.problem = { id, title, slug, visibility }
         row.status = 'imported'
         imported = true
       } catch (cause) {
@@ -110,8 +118,7 @@ async function upload(files: File[]): Promise<void> {
     :close-on-press-escape="!pending"
   >
     <p class="description">
-      每个 ZIP 创建一道私有草稿。ZIP 根目录需包含
-      <code>problem.json</code>、<code>statement.md</code> 和 <code>tests/</code>。
+      校验通过后直接发布，默认公开。示例包内附题包规范和评测预算说明。
       <a href="/examples/problem-package-v1.zip" download>下载示例</a>
     </p>
     <input
@@ -145,15 +152,18 @@ async function upload(files: File[]): Promise<void> {
         <div class="result-heading">
           <span>{{ row.name }}</span>
           <span :class="{ 'import-error': row.status === 'failed' }">
-            {{ { queued: '排队中', uploading: '导入中', imported: '已导入', failed: '失败' }[row.status] }}
+            {{ row.problem?.visibility === 'private' ? '已发布 · 私有' : statusLabels[row.status] }}
           </span>
         </div>
-        <router-link
-          v-if="row.problem && !pending"
-          :to="{ name: 'admin-problem-detail', params: { id: row.problem.id } }"
-        >
-          查看草稿：{{ row.problem.title }}
-        </router-link>
+        <div v-if="row.problem" class="result-details">
+          <span>编号 {{ row.problem.slug }}</span>
+          <router-link
+            v-if="!pending"
+            :to="{ name: 'admin-problem-detail', params: { id: row.problem.id } }"
+          >
+            编辑题目：{{ row.problem.title }}
+          </router-link>
+        </div>
         <div v-if="row.error" class="import-error">
           <div>{{ row.error }}</div>
           <ul v-if="row.issues?.length">
@@ -234,6 +244,13 @@ async function upload(files: File[]): Promise<void> {
 
 .result-heading > :last-child {
   flex-shrink: 0;
+  color: var(--muted);
+}
+
+.result-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   color: var(--muted);
 }
 

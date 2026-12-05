@@ -4,12 +4,22 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import * as authApi from '@/api/auth'
-import type { EmailVerification, MeResponse, User } from '@/api/auth'
+import type { EmailVerification, MeResponse, User, UserEnvelope } from '@/api/auth'
 import { ApiError, apiFetch } from '@/api/http'
 
 /** 会话状态机（R6）：uninitialized -> loading -> authenticated | anonymous */
 export type SessionStatus = 'uninitialized' | 'loading' | 'authenticated' | 'anonymous'
 export class SessionStaleError extends Error {}
+export const SESSION_CHANGE_KEY = 'oj:auth:changed'
+
+function announceSessionChange(): void {
+  try {
+    localStorage.setItem(SESSION_CHANGE_KEY, typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID() : String(Math.random()))
+  } catch {
+    // 写请求仍由服务端返回的会话绑定保护。
+  }
+}
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
@@ -28,6 +38,7 @@ export const useAuthStore = defineStore('auth', () => {
   // CSRF 获取合并与作废：并发调用共享同一请求；轮换后在途响应不得回填旧令牌
   let csrfPromise: Promise<string> | null = null
   let csrfSeq = 0
+  let sessionBinding: string | null = null
 
   interface SessionTicket {
     version: number
@@ -49,12 +60,26 @@ export const useAuthStore = defineStore('auth', () => {
     )
   }
 
-  async function ensureCsrf(force = false): Promise<string> {
+  async function ensureCsrf(force = false, bootstrap = false): Promise<string> {
     if (csrfToken.value && !force) return csrfToken.value
-    if (csrfPromise) return csrfPromise
+    if (csrfPromise) {
+      const token = await csrfPromise
+      if (!bootstrap && csrfToken.value !== token) throw new SessionStaleError()
+      return token
+    }
     const mySeq = ++csrfSeq
-    const request = authApi.getCsrf().then((resp) => {
-      if (mySeq === csrfSeq) csrfToken.value = resp.csrf_token
+    const ticket = currentTicket()
+    const request = authApi.getCsrf().then(async (resp) => {
+      if (mySeq !== csrfSeq || !ticketValid(ticket)) throw new SessionStaleError()
+      if (!bootstrap && (resp.user_id !== ticket.userId ||
+        (sessionBinding !== null && sessionBinding !== resp.session_binding))) {
+        await syncExternalSession()
+        throw new SessionStaleError()
+      }
+      if (resp.user_id === ticket.userId) {
+        sessionBinding = resp.session_binding
+        csrfToken.value = resp.csrf_token
+      }
       return resp.csrf_token
     })
     csrfPromise = request
@@ -109,6 +134,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshPromise = null
     csrfPromise = null
     csrfToken.value = null
+    sessionBinding = null
   }
 
   /**
@@ -124,7 +150,7 @@ export const useAuthStore = defineStore('auth', () => {
     initPromise = (async () => {
       try {
         try {
-          await ensureCsrf()
+          await ensureCsrf(false, true)
         } catch {
           if (mySeq === sessionSeq) sessionStatus.value = 'uninitialized'
           return // 网络失败：不改变登录态，留待下一次导航重试
@@ -132,6 +158,12 @@ export const useAuthStore = defineStore('auth', () => {
         try {
           const resp = await authApi.getMe()
           if (mySeq !== sessionSeq) return // 期间已发生会话变化，丢弃迟到响应
+          if (sessionBinding !== resp.session_binding) {
+            csrfSeq += 1
+            csrfPromise = null
+            csrfToken.value = null
+          }
+          sessionBinding = resp.session_binding
           user.value = resp.user
           sessionStatus.value = 'authenticated'
         } catch (error) {
@@ -169,9 +201,11 @@ export const useAuthStore = defineStore('auth', () => {
     if (initPromise) return initPromise
     const ticket = currentTicket()
     const request = authApi.getMe().then(
-      ({ user: next }) => {
+      ({ user: next, session_binding }) => {
         if (!ticketValid(ticket)) return
-        if (user.value?.id !== next.id || user.value?.role !== next.role) invalidateSession()
+        if (user.value?.id !== next.id || user.value?.role !== next.role ||
+          sessionBinding !== session_binding) invalidateSession()
+        sessionBinding = session_binding
         user.value = next
         sessionStatus.value = 'authenticated'
       },
@@ -186,13 +220,26 @@ export const useAuthStore = defineStore('auth', () => {
     return request
   }
 
-  async function login(username: string, password: string): Promise<User> {
-    const resp = await write((csrf) =>
-      apiFetch<{ user: User }>('/auth/login', { method: 'POST', body: { username, password }, csrf }),
-    )
-    invalidateSession() // 登录轮换会话：作废在途恢复/CSRF 响应
+  function syncExternalSession(): Promise<void> {
+    invalidateSession()
+    user.value = null
+    sessionStatus.value = 'uninitialized'
+    return refreshSession()
+  }
+
+  function acceptLogin(resp: UserEnvelope): void {
+    invalidateSession()
+    sessionBinding = resp.session_binding
     user.value = resp.user
     sessionStatus.value = 'authenticated'
+    announceSessionChange()
+  }
+
+  async function login(username: string, password: string): Promise<User> {
+    const resp = await write((csrf) =>
+      apiFetch<UserEnvelope>('/auth/login', { method: 'POST', body: { username, password }, csrf }),
+    )
+    acceptLogin(resp)
     return resp.user
   }
 
@@ -205,7 +252,7 @@ export const useAuthStore = defineStore('auth', () => {
   ): Promise<User | null> {
     const ticket = currentTicket()
     const body = { username, password, nickname, ...proof }
-    let resp: { user: User }
+    let resp: UserEnvelope
     try {
       resp = await write((csrf) => {
         if (!isCurrent()) throw new SessionStaleError()
@@ -217,9 +264,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     if (!ticketValid(ticket)) return null
     // When an already-sent registration succeeds, the browser received a new cookie.
-    invalidateSession()
-    user.value = resp.user
-    sessionStatus.value = 'authenticated'
+    acceptLogin(resp)
     return resp.user
   }
 
@@ -245,9 +290,8 @@ export const useAuthStore = defineStore('auth', () => {
       throw error
     }
     if (!ticketValid(ticket)) return false
-    invalidateSession()
-    user.value = null
-    sessionStatus.value = 'anonymous'
+    expireSession()
+    announceSessionChange()
     return true
   }
 
@@ -274,9 +318,8 @@ export const useAuthStore = defineStore('auth', () => {
     }
     if (!ticketValid(ticket)) return false
     // 服务端撤销全部会话
-    invalidateSession()
-    user.value = null
-    sessionStatus.value = 'anonymous'
+    expireSession()
+    announceSessionChange()
     return true
   }
 
@@ -289,9 +332,8 @@ export const useAuthStore = defineStore('auth', () => {
         csrf,
       }),
     )
-    invalidateSession()
-    user.value = null
-    sessionStatus.value = 'anonymous'
+    expireSession()
+    announceSessionChange()
   }
 
   async function resetEmailPassword(
@@ -316,6 +358,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     if (!ticketValid(ticket)) return false
     expireSession()
+    announceSessionChange()
     return true
   }
 
@@ -356,6 +399,7 @@ export const useAuthStore = defineStore('auth', () => {
     write,
     initSession,
     refreshSession,
+    syncExternalSession,
     login,
     register,
     logout,

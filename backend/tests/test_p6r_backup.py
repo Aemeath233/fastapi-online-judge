@@ -529,6 +529,51 @@ async def _restore(backup: Path, db_url: str, target_dir: Path, *args: str, **ov
     return await run_script(RESTORE_SH, env, *args, timeout=300)
 
 
+async def test_restore_processes_exclude_same_database_or_directory(
+    admin, users, tmp_path, target_database
+):
+    backup, counts, facts = await _prepared_backup(admin, users, tmp_path)
+    db_name, url = await target_database("lock")
+    other_db_name, other_url = await target_database("other")
+    directory = tmp_path / "out"
+    other_directory = tmp_path / "other-out"
+    sync = tmp_path / "sync"
+    first = asyncio.create_task(
+        _restore(
+            backup,
+            url,
+            directory,
+            OJ_BACKUP_TEST_SYNC_DIR=str(sync),
+            OJ_BACKUP_FAULT_STAGE="after_database_commit",
+        )
+    )
+    try:
+        await wait_for(sync / "restore_locks_acquired.ready")
+        same_db = await _restore(backup, url, other_directory, "--force")
+        assert same_db.returncode == 1 and "目标数据库已有恢复正在进行" in same_db.stderr
+        same_directory = await _restore(backup, other_url, directory, "--force")
+        assert same_directory.returncode == 1
+        assert "目标测试数据目录已有恢复正在进行" in same_directory.stderr
+        assert await _target_state(db_name) == await _target_state(other_db_name) == 0
+        for path in (directory, other_directory):
+            assert not path.exists()
+            assert not path.with_name(path.name + ".restore-state.json").exists()
+        independent = await _restore(backup, other_url, other_directory)
+        assert independent.returncode == 0, independent.stderr
+    finally:
+        sync.mkdir(exist_ok=True)
+        (sync / "restore_locks_acquired.go").touch()
+        failed = await first
+    assert failed.returncode == 1 and "stage=after_database_commit" in failed.stderr
+    marker = await _marker_row(url)
+
+    resumed = await _restore(backup, url, directory)
+    assert resumed.returncode == 0, resumed.stderr
+    assert "resumed from stage=database_restored" in resumed.stdout
+    assert marker is not None and marker == await _marker_row(url)
+    await _assert_restored(url, directory, counts, facts)
+
+
 async def test_restore_rejects_missing_case_files_then_retry_succeeds(
     admin, users, tmp_path, target_database
 ):

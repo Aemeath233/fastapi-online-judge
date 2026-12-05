@@ -250,7 +250,7 @@ describe('AdminContestDetailView（A12R）', () => {
     mocks.getContest
       .mockResolvedValueOnce(detail('1', '比赛 A'))
       .mockResolvedValueOnce(detail('2', '比赛 B', '22', 2))
-    const csrf = deferred<{ csrf_token: string }>()
+    const csrf = deferred<{ csrf_token: string; user_id: string; session_binding: string }>()
     mocks.getCsrf.mockReturnValueOnce(csrf.promise)
 
     const { store } = mountView()
@@ -264,7 +264,7 @@ describe('AdminContestDetailView（A12R）', () => {
     await switchContest('2')
     expect(wrapper!.find('.head h2').text()).toContain('比赛 B')
 
-    csrf.resolve({ csrf_token: 'fresh-csrf' })
+    csrf.resolve({ csrf_token: 'fresh-csrf', user_id: '1', session_binding: 'admin-session' })
     await flushPromises()
 
     expect(mocks.updateContest).not.toHaveBeenCalled()

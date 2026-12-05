@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.common import BigId, UTCDateTime
+from app.schemas.common import BigId, PositiveBigId, UTCDateTime
 
 RunState = Literal["QUEUED", "COMPILING", "RUNNING", "FINISHED"]
 Verdict = Literal["AC", "WA", "CE", "TLE", "MLE", "OLE", "RE", "SE", "SKIPPED"]
@@ -14,6 +14,7 @@ Verdict = Literal["AC", "WA", "CE", "TLE", "MLE", "OLE", "RE", "SE", "SKIPPED"]
 
 class SubmissionCreate(BaseModel):
     problem_id: str
+    problem_version_id: PositiveBigId | None = None
     language_key: str = Field(min_length=1, max_length=32)
     source_code: str
 

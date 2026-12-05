@@ -36,6 +36,7 @@ export function useAdminUsers() {
 
   // 列表请求序号：搜索/翻页后只允许最新响应更新列表。
   let loadSeq = 0
+  let loadRequest: AbortController | undefined
   // 页面生命周期：离页、卸载或管理员会话变化后，未发出的写操作作废。
   let lifecycleSeq = 0
   const active = ref(true)
@@ -52,6 +53,11 @@ export function useAdminUsers() {
   async function load(): Promise<void> {
     if (!active.value) return
     const seq = ++loadSeq
+    loadRequest?.abort()
+    const request = new AbortController()
+    loadRequest = request
+    const generation = store.sessionGeneration
+    const current = () => active.value && seq === loadSeq && generation === store.sessionGeneration
     loading.value = true
     errorMessage.value = ''
     try {
@@ -59,15 +65,15 @@ export function useAdminUsers() {
         page: filters.page,
         page_size: filters.pageSize,
         q: appliedQuery || undefined,
-      })
-      if (!active.value || seq !== loadSeq) return
+      }, { signal: request.signal, notifyUnauthorized: current })
+      if (!current()) return
       items.value = data.items
       total.value = data.total
     } catch (error) {
-      if (!active.value || seq !== loadSeq) return
+      if (!current()) return
       errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
     } finally {
-      if (active.value && seq === loadSeq) loading.value = false
+      if (current()) loading.value = false
     }
   }
 
@@ -182,6 +188,8 @@ export function useAdminUsers() {
     lifecycleSeq += 1
     // 作废当前列表请求，恢复后旧 GET 不得回填列表、总数、错误或 loading。
     loadSeq += 1
+    loadRequest?.abort()
+    loadRequest = undefined
     pending.value = null
     loading.value = false
     clearCredential()

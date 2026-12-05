@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, reactive, ref, useTemplateRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
-import { hasSampleMarker, problemStatementSource, SAMPLE_MARKER } from '@/api/markdown'
+import { editableStatementSource, formatStatementSample, inspectStatementSamples, problemStatementSource, sampleMarkerError } from '@/api/markdown'
 import {
   DIFFICULTY_LABELS,
   LANGUAGE_LABELS,
@@ -12,16 +12,13 @@ import {
   adminGetProblem,
   adminGetVersion,
   archiveProblem,
-  createVersion,
-  publishVersion,
-  updateProblem,
-  updateVersion,
+  publishProblemEdit,
   uploadTestSuite,
   type AdminProblemDetail,
   type AdminVersionDetail,
   type Checker,
   type Difficulty,
-  type SampleInput,
+  type PublishProblemEditRequest,
   type ValidationReport,
   type Visibility,
 } from '@/api/problems'
@@ -49,7 +46,6 @@ const problemForm = reactive<{
 
 const versionForm = reactive<{
   statement_md: string
-  samples: SampleInput[]
   cpu_ms: number
   wall_ms: number
   memory_bytes: number
@@ -59,7 +55,6 @@ const versionForm = reactive<{
   test_suite_id: string | null
 }>({
   statement_md: '',
-  samples: [],
   cpu_ms: 1000,
   wall_ms: 3000,
   memory_bytes: 268435456,
@@ -69,11 +64,7 @@ const versionForm = reactive<{
   test_suite_id: null,
 })
 
-const savingProblem = ref(false)
-const savingVersion = ref(false)
 const publishing = ref(false)
-const uploading = ref(false)
-const openingDraft = ref(false)
 const archiving = ref(false)
 let disposed = false
 let lifecycle = 0
@@ -128,31 +119,49 @@ const uploadReport = ref<ValidationReport | null>(null)
 const uploadError = ref('')
 const testDataInput = ref<HTMLInputElement | null>(null)
 const publishErrors = ref<{ code: string; message: string; path?: string | null }[]>([])
-const activeTab = ref<'content' | 'package'>('content')
+const activeTab = ref<'content' | 'settings' | 'package'>('content')
+const selectedFile = ref<File | null>(null)
 const showStatementPreview = ref(false)
 const statementInput = useTemplateRef<InputInstance>('statementInput')
 
 const isArchived = computed(() => problem.value?.status === 'archived')
-const canEditDraft = computed(() => version.value?.status === 'draft' && !isArchived.value)
-const writing = computed(() =>
-  savingProblem.value || savingVersion.value || publishing.value ||
-  uploading.value || openingDraft.value || archiving.value,
-)
-const previewSamples = computed(() => versionForm.samples.map((sample, index) => ({
-  ...sample, ordinal: index + 1, explanation: sample.explanation ?? null,
-})))
-const sampleMarkerPlaced = computed(() => hasSampleMarker(versionForm.statement_md))
+const canEdit = computed(() => Boolean(version.value) && !isArchived.value)
+const writing = computed(() => publishing.value || archiving.value)
+const layout = computed(() => inspectStatementSamples(versionForm.statement_md))
+const previewSamples = computed(() => canEdit.value ? layout.value.samples : version.value?.samples ?? [])
+const layoutError = computed(() => layout.value.error || sampleMarkerError(versionForm.statement_md))
+const initialProblemForm = ref('')
+const initialVersionForm = ref('')
+const formChanged = computed(() => canEdit.value && (
+  selectedFile.value !== null ||
+  JSON.stringify(problemForm) !== initialProblemForm.value ||
+  JSON.stringify(versionForm) !== initialVersionForm.value
+))
+const canPublish = computed(() => canEdit.value && (formChanged.value || version.value?.status === 'draft'))
+
+function mayLeave(): boolean {
+  return !formChanged.value || window.confirm('离开后将丢弃本次修改。确定离开？')
+}
+
+function guardUnload(event: BeforeUnloadEvent): void {
+  if (!formChanged.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(mayLeave)
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || mayLeave())
+onMounted(() => window.addEventListener('beforeunload', guardUnload))
 
 function resetPageState(): void {
   problem.value = null
   version.value = null
+  initialProblemForm.value = ''
+  initialVersionForm.value = ''
+  selectedFile.value = null
   loading.value = false
   errorMessage.value = ''
-  savingProblem.value = false
-  savingVersion.value = false
   publishing.value = false
-  uploading.value = false
-  openingDraft.value = false
   archiving.value = false
   uploadReport.value = null
   uploadError.value = ''
@@ -166,7 +175,7 @@ function resetPageState(): void {
   problemForm.tagsText = ''
 }
 
-async function loadProblem(scope: OperationScope = captureScope(), preserveInfo = false): Promise<void> {
+async function loadProblem(scope: OperationScope = captureScope()): Promise<void> {
   if (!pageValid(scope) || !scope.problemId || scope.problemId === 'undefined') return
   const seq = ++loadSeq
   const valid = (): boolean => pageValid(scope) && seq === loadSeq
@@ -179,14 +188,7 @@ async function loadProblem(scope: OperationScope = captureScope(), preserveInfo 
       errorMessage.value = '题目与当前页面不匹配，请重试'
       return
     }
-    problem.value = detail
-    if (!preserveInfo) {
-      problemForm.title = detail.title
-      problemForm.slug = detail.slug
-      problemForm.difficulty = detail.difficulty
-      problemForm.visibility = detail.visibility
-      problemForm.tagsText = detail.tags.map((tag) => tag.name).join(', ')
-    }
+    fillProblem(detail)
     const target = detail.status === 'archived'
       ? detail.published_version ?? detail.draft_version
       : detail.draft_version ?? detail.published_version
@@ -209,14 +211,21 @@ async function loadProblem(scope: OperationScope = captureScope(), preserveInfo 
   }
 }
 
+function fillProblem(detail: AdminProblemDetail) {
+  problem.value = detail
+  problemForm.title = detail.title
+  problemForm.slug = detail.slug
+  problemForm.difficulty = detail.difficulty
+  problemForm.visibility = detail.visibility
+  problemForm.tagsText = detail.tags.map((tag) => tag.name).join(', ')
+  initialProblemForm.value = JSON.stringify(problemForm)
+}
+
 function fillVersion(detail: AdminVersionDetail) {
   version.value = detail
-  versionForm.statement_md = problemStatementSource(detail)
-  versionForm.samples = detail.samples.map((sample) => ({
-    input: sample.input,
-    output: sample.output,
-    explanation: sample.explanation ?? null,
-  }))
+  versionForm.statement_md = isArchived.value
+    ? problemStatementSource(detail)
+    : editableStatementSource(detail, detail.samples)
   versionForm.cpu_ms = detail.limits.cpu_ms
   versionForm.wall_ms = detail.limits.wall_ms
   versionForm.memory_bytes = detail.limits.memory_bytes
@@ -224,6 +233,8 @@ function fillVersion(detail: AdminVersionDetail) {
   versionForm.checker = detail.checker
   versionForm.allowed_languages = [...detail.allowed_languages]
   versionForm.test_suite_id = detail.test_suite_id ?? null
+  initialVersionForm.value = JSON.stringify(versionForm)
+  selectedFile.value = null
   uploadReport.value = null
   uploadError.value = ''
   publishErrors.value = []
@@ -233,185 +244,124 @@ function writeInScope<T>(scope: OperationScope, send: (csrf: string) => Promise<
   return store.write((csrf) => scopeValid(scope) ? send(csrf) : Promise.resolve(null))
 }
 
-async function saveProblem() {
-  if (loading.value || writing.value || isArchived.value) return
-  const scope = captureScope()
-  const body = {
-    title: problemForm.title.trim(),
-    slug: problemForm.slug.trim(),
-    difficulty: problemForm.difficulty,
-    visibility: problemForm.visibility,
-    tags: problemForm.tagsText
-      .split(/[,，]/)
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-  }
-  savingProblem.value = true
-  try {
-    const updated = await writeInScope(scope, (csrf) => updateProblem(scope.problemId, body, csrf, {
-      notifyUnauthorized: () => scopeValid(scope),
-    }))
-    if (!updated || !scopeValid(scope)) return
-    problem.value = updated
-    ElMessage.success('题目信息已保存')
-  } catch (error) {
-    if (!scopeValid(scope)) return
-    ElMessage.error(error instanceof ApiError ? error.message : '保存失败')
-  } finally {
-    if (scope.lifecycle === lifecycle) savingProblem.value = false
-  }
+function discardChanges(): void {
+  if (!problem.value || !version.value || writing.value) return
+  if (!window.confirm('确定丢弃本次修改？')) return
+  fillProblem(problem.value)
+  fillVersion(version.value)
 }
 
-function addSample() {
-  versionForm.samples.push({ input: '', output: '', explanation: null })
-}
-
-function removeSample(index: number) {
-  versionForm.samples.splice(index, 1)
-}
-
-function moveSample(index: number, offset: number) {
-  const target = index + offset
-  if (target < 0 || target >= versionForm.samples.length) return
-  const [item] = versionForm.samples.splice(index, 1)
-  versionForm.samples.splice(target, 0, item)
-}
-
-async function insertSampleMarker(): Promise<void> {
+async function insertSample(): Promise<void> {
   const field = statementInput.value?.textarea
-  if (!field || sampleMarkerPlaced.value) return
+  if (!field) return
   const source = field.value
   const lineEnd = source.indexOf('\n', field.selectionStart)
   const offset = lineEnd === -1 ? source.length : lineEnd
   const before = source.slice(0, offset)
   const after = source.slice(offset)
-  const prefix = before ? `${before}\n\n${SAMPLE_MARKER}` : SAMPLE_MARKER
-  versionForm.statement_md = `${prefix}\n\n${after}`
+  const sample = formatStatementSample({ input: '', output: '' })
+  const prefix = before ? before + '\n\n' : ''
+  const updated = prefix + sample + (after ? '\n\n' + after : '\n')
+  const next = inspectStatementSamples(updated)
+  if (next.error || next.samples.length !== layout.value.samples.length + 1) {
+    ElMessage.warning(next.error || '请把光标放到正文的空行，再插入样例')
+    return
+  }
+  versionForm.statement_md = updated
   await nextTick()
+  const position = prefix.length + sample.indexOf('\n') + 1
   field.focus()
-  field.setSelectionRange(prefix.length + 2, prefix.length + 2)
+  field.setSelectionRange(position, position)
 }
 
-async function saveDraft(publishAfterSave: boolean) {
-  const versionId = version.value?.id
-  if (!versionId || !canEditDraft.value || loading.value || writing.value) return
-  const scope = captureScope(versionId)
-  const body = {
-    statement_md: versionForm.statement_md,
-    input_spec_md: '',
-    output_spec_md: '',
-    hint_md: null,
-    samples: versionForm.samples.map((sample) => ({ ...sample })),
-    limits: {
-      cpu_ms: versionForm.cpu_ms,
-      wall_ms: versionForm.wall_ms,
-      memory_bytes: versionForm.memory_bytes,
-      output_bytes: versionForm.output_bytes,
+async function publish() {
+  const base = version.value
+  if (!base || !canPublish.value || loading.value || writing.value) return
+  if (layoutError.value) {
+    activeTab.value = 'content'
+    ElMessage.error(layoutError.value)
+    return
+  }
+  const scope = captureScope(base.id)
+  const body: PublishProblemEditRequest = {
+    base_version_id: base.id,
+    base_version_status: base.status,
+    problem: {
+      title: problemForm.title.trim(),
+      slug: problemForm.slug.trim(),
+      difficulty: problemForm.difficulty,
+      visibility: problemForm.visibility,
+      tags: problemForm.tagsText.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
     },
-    checker: versionForm.checker,
-    allowed_languages: [...versionForm.allowed_languages],
+    version: {
+      statement_md: versionForm.statement_md,
+      input_spec_md: '',
+      output_spec_md: '',
+      hint_md: null,
+      ...(layout.value.samples.length ? {} : { samples: [] }),
+      limits: {
+        cpu_ms: versionForm.cpu_ms,
+        wall_ms: versionForm.wall_ms,
+        memory_bytes: versionForm.memory_bytes,
+        output_bytes: versionForm.output_bytes,
+      },
+      checker: versionForm.checker,
+      allowed_languages: [...versionForm.allowed_languages],
+      test_suite_id: versionForm.test_suite_id,
+    },
   }
-  savingVersion.value = !publishAfterSave
-  publishing.value = publishAfterSave
+  const file = selectedFile.value
+  publishing.value = true
   publishErrors.value = []
-  try {
-    const options = { notifyUnauthorized: () => scopeValid(scope) }
-    const detail = await writeInScope(scope, (csrf) => updateVersion(versionId, body, csrf, options))
-    if (!detail || !scopeValid(scope)) return
-    fillVersion(detail)
-    if (!publishAfterSave) {
-      ElMessage.success('草稿已保存')
-      return
-    }
-    await writeInScope(scope, (csrf) => publishVersion(versionId, csrf, options))
-    if (!scopeValid(scope)) return
-    ElMessage.success(problem.value?.published_version ? '更新已发布' : '题目已发布')
-    await loadProblem(scope, true)
-  } catch (error) {
-    if (!scopeValid(scope)) return
-    if (publishAfterSave && error instanceof ApiError && error.code === 'VALIDATION_ERROR') {
-      const details = error.details as { errors?: typeof publishErrors.value } | null
-      publishErrors.value = details?.errors ?? []
-      ElMessage.error('发布前校验未通过')
-    } else {
-      ElMessage.error(error instanceof ApiError ? error.message : publishAfterSave ? '发布失败' : '保存失败')
-    }
-  } finally {
-    if (scope.lifecycle === lifecycle) {
-      savingVersion.value = false
-      publishing.value = false
-    }
-  }
-}
-
-async function editProblem() {
-  if (!problem.value || isArchived.value || canEditDraft.value || loading.value || writing.value) return
-  const scope = captureScope()
-  openingDraft.value = true
-  try {
-    await writeInScope(scope, (csrf) => createVersion(scope.problemId, null, csrf, {
-      notifyUnauthorized: () => scopeValid(scope),
-    }))
-    if (!scopeValid(scope)) return
-    await loadProblem(scope, true)
-  } catch (error) {
-    if (!scopeValid(scope)) return
-    if (error instanceof ApiError && error.code === 'DRAFT_ALREADY_EXISTS') {
-      await loadProblem(scope, true)
-    } else {
-      ElMessage.error(error instanceof ApiError ? error.message : '打开编辑失败')
-    }
-  } finally {
-    if (scope.lifecycle === lifecycle) openingDraft.value = false
-  }
-}
-
-async function onFileChange(event: Event) {
-  const versionId = version.value?.id
-  if (!versionId || !canEditDraft.value || loading.value || writing.value) return
-  const scope = captureScope(versionId)
+  uploadError.value = ''
   const options = { notifyUnauthorized: () => scopeValid(scope) }
+  try {
+    if (file) {
+      const uploaded = await writeInScope(scope, (csrf) =>
+        uploadTestSuite(scope.problemId, file, csrf, options),
+      )
+      if (!uploaded || !scopeValid(scope)) return
+      uploadReport.value = uploaded.report
+      versionForm.test_suite_id = uploaded.test_suite_id
+      body.version.test_suite_id = uploaded.test_suite_id
+      selectedFile.value = null
+    }
+
+    const result = await writeInScope(scope, (csrf) =>
+      publishProblemEdit(scope.problemId, body, csrf, options),
+    )
+    if (!result || !scopeValid(scope)) return
+    const isUpdate = Boolean(problem.value?.published_version)
+    fillProblem(result.problem)
+    fillVersion(result.version)
+    ElMessage.success(isUpdate ? '更新已发布' : '题目已发布')
+  } catch (error) {
+    if (!scopeValid(scope)) return
+    const details = error instanceof ApiError ? error.details as {
+      errors?: typeof publishErrors.value
+      fields?: { field: string; message: string }[]
+    } | null : null
+    if (file && selectedFile.value === file) {
+      activeTab.value = 'package'
+      uploadError.value = error instanceof ApiError ? error.message : '测试数据上传失败，请重试'
+    }
+    publishErrors.value = details?.errors ?? details?.fields?.map((field) => ({
+      code: 'FIELD', path: field.field, message: field.message,
+    })) ?? []
+    ElMessage.error(error instanceof ApiError ? error.message : '发布失败，请重试')
+  } finally {
+    if (scope.lifecycle === lifecycle) publishing.value = false
+  }
+}
+
+function onFileChange(event: Event): void {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
-  uploading.value = true
-  uploadReport.value = null
+  if (!file || !canEdit.value || loading.value || writing.value) return
+  selectedFile.value = file
   uploadError.value = ''
-  try {
-    const result = await writeInScope(scope, (csrf) => uploadTestSuite(scope.problemId, file, csrf, options))
-    if (!result || !scopeValid(scope)) return
-    uploadReport.value = result.report
-    const bound = await writeInScope(scope, (csrf) =>
-      updateVersion(versionId, { test_suite_id: result.test_suite_id }, csrf, options),
-    )
-    if (!bound || !scopeValid(scope)) return
-    version.value = bound
-    versionForm.test_suite_id = bound.test_suite_id ?? null
-    ElMessage.success(`数据包已上传（${result.report.case_count} 个测试点）`)
-  } catch (error) {
-    if (!scopeValid(scope)) return
-    if (error instanceof ApiError) {
-      const details = error.details as { errors?: { code: string; message: string; path?: string }[] } | null
-      uploadReport.value = details?.errors
-        ? {
-            ok: false,
-            case_count: 0,
-            file_count: 0,
-            total_bytes: 0,
-            content_hash: '',
-            manifest: null,
-            errors: details.errors,
-            warnings: [],
-          }
-        : null
-      uploadError.value = `${error.code}: ${error.message}`
-    } else {
-      uploadError.value = '网络错误，请稍后重试'
-    }
-  } finally {
-    if (scope.lifecycle === lifecycle) uploading.value = false
-  }
+  uploadReport.value = null
 }
 
 async function onArchive() {
@@ -465,6 +415,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', guardUnload)
   disposed = true
   lifecycle += 1
   loadSeq += 1
@@ -498,7 +449,13 @@ onBeforeUnmount(() => {
         </div>
         <div class="actions">
           <el-button @click="router.push('/admin/problems')">返回列表</el-button>
-          <el-button type="danger" plain :disabled="isArchived || loading || writing" @click="onArchive">归档</el-button>
+          <template v-if="!isArchived">
+            <el-button type="danger" text :disabled="loading || writing" @click="onArchive">归档</el-button>
+            <el-button v-if="formChanged" :disabled="writing" @click="discardChanges">放弃修改</el-button>
+            <el-button type="primary" :loading="publishing" :disabled="!canPublish || loading || writing" @click="publish">
+              发布
+            </el-button>
+          </template>
         </div>
       </header>
 
@@ -510,60 +467,7 @@ onBeforeUnmount(() => {
         class="state"
       />
 
-      <el-card class="block" shadow="never">
-        <template #header><strong>题目信息</strong></template>
-        <el-form label-width="88px" class="problem-form" @submit.prevent>
-          <el-form-item label="标题">
-            <el-input v-model="problemForm.title" :disabled="isArchived" />
-          </el-form-item>
-          <el-form-item label="slug">
-            <el-input v-model="problemForm.slug" :disabled="isArchived" />
-          </el-form-item>
-          <el-form-item label="难度">
-            <el-select v-model="problemForm.difficulty" :disabled="isArchived">
-              <el-option
-                v-for="(label, value) in DIFFICULTY_LABELS"
-                :key="value"
-                :label="label"
-                :value="value"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="可见性">
-            <el-radio-group v-model="problemForm.visibility" :disabled="isArchived">
-              <el-radio value="private">私有</el-radio>
-              <el-radio value="public">公开</el-radio>
-            </el-radio-group>
-          </el-form-item>
-          <el-form-item label="标签">
-            <el-input v-model="problemForm.tagsText" placeholder="逗号分隔，例如：入门, 模拟" :disabled="isArchived" />
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="savingProblem" :disabled="isArchived || loading || writing" @click="saveProblem">
-              保存题目信息
-            </el-button>
-          </el-form-item>
-        </el-form>
-      </el-card>
-
       <el-card v-if="version" class="block" shadow="never">
-        <template #header>
-          <div class="block-head">
-            <strong>{{ canEditDraft ? '题目内容（草稿）' : '题目内容' }}</strong>
-            <div v-if="canEditDraft" class="actions">
-              <el-button :loading="savingVersion" :disabled="loading || writing" @click="saveDraft(false)">
-                保存草稿
-              </el-button>
-              <el-button type="primary" :loading="publishing" :disabled="loading || writing" @click="saveDraft(true)">
-                {{ problem.published_version ? '发布更新' : '发布题目' }}
-              </el-button>
-            </div>
-            <el-button v-else-if="!isArchived" type="primary" :loading="openingDraft" :disabled="loading || writing" @click="editProblem">
-              编辑题目
-            </el-button>
-          </div>
-        </template>
-
         <el-alert
           v-for="item in publishErrors"
           :key="`${item.code}-${item.path}`"
@@ -573,45 +477,51 @@ onBeforeUnmount(() => {
           :title="`${item.code}：${item.message}${item.path ? `（字段 ${item.path}）` : ''}`"
         />
 
-        <p v-if="canEditDraft && problem.published_version" class="draft-note">
-          发布更新后，新的练习提交才会使用这份题面和测试数据。
-        </p>
-
         <el-tabs v-model="activeTab">
-          <el-tab-pane label="题面与设置" name="content">
-            <el-form label-position="top" :disabled="!canEditDraft || loading || writing" @submit.prevent>
+          <el-tab-pane label="题面" name="content">
+            <el-form label-position="top" :disabled="!canEdit || loading || writing" @submit.prevent>
+              <el-form-item label="标题">
+                <el-input v-model="problemForm.title" />
+              </el-form-item>
               <el-form-item label="题面（Markdown）">
                 <div class="statement-field">
-                  <div v-if="canEditDraft" class="statement-toolbar">
+                  <div v-if="canEdit" class="statement-toolbar">
                     <el-button size="small" @click="showStatementPreview = !showStatementPreview">
                       {{ showStatementPreview ? '编辑正文' : '预览题面' }}
                     </el-button>
-                    <el-button v-if="!showStatementPreview && versionForm.samples.length && !sampleMarkerPlaced"
-                      size="small" @click="insertSampleMarker">插入样例位置</el-button>
+                    <el-button v-if="!showStatementPreview" size="small" @click="insertSample">插入样例</el-button>
                   </div>
-                  <el-input v-if="canEditDraft && !showStatementPreview" ref="statementInput"
+                  <el-input v-if="canEdit && !showStatementPreview" ref="statementInput"
                     v-model="versionForm.statement_md" type="textarea" :rows="14" />
                   <ProblemStatement v-else class="preview" :markdown="versionForm.statement_md" :samples="previewSamples" />
+                  <p v-if="layoutError" role="alert" class="state">{{ layoutError }}</p>
                 </div>
               </el-form-item>
 
-              <el-form-item v-if="canEditDraft" label="样例">
-                <div class="samples">
-                  <div v-for="(sample, index) in versionForm.samples" :key="index" class="sample-row">
-                    <div class="sample-fields">
-                      <el-input v-model="sample.input" type="textarea" :rows="2" placeholder="输入" />
-                      <el-input v-model="sample.output" type="textarea" :rows="2" placeholder="输出" />
-                      <el-input v-model="sample.explanation" placeholder="说明（可选）" />
-                    </div>
-                    <div class="sample-actions">
-                      <el-button size="small" :disabled="index === 0" @click="moveSample(index, -1)">上移</el-button>
-                      <el-button size="small" :disabled="index === versionForm.samples.length - 1" @click="moveSample(index, 1)">下移</el-button>
-                      <el-button size="small" type="danger" plain @click="removeSample(index)">删除</el-button>
-                    </div>
-                  </div>
-                  <el-button size="small" @click="addSample">添加样例</el-button>
-                </div>
-              </el-form-item>
+            </el-form>
+          </el-tab-pane>
+
+          <el-tab-pane label="设置" name="settings">
+            <el-form label-position="top" :disabled="!canEdit || loading || writing" @submit.prevent>
+              <div class="grid">
+                <el-form-item label="题目编号">
+                  <el-input v-model="problemForm.slug" />
+                </el-form-item>
+                <el-form-item label="难度">
+                  <el-select v-model="problemForm.difficulty">
+                    <el-option v-for="(label, value) in DIFFICULTY_LABELS" :key="value" :label="label" :value="value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="标签">
+                  <el-input v-model="problemForm.tagsText" placeholder="逗号分隔，例如：入门、模拟" />
+                </el-form-item>
+                <el-form-item label="可见性">
+                  <el-radio-group v-model="problemForm.visibility">
+                    <el-radio value="private">私有</el-radio>
+                    <el-radio value="public">公开</el-radio>
+                  </el-radio-group>
+                </el-form-item>
+              </div>
 
               <div class="grid">
                 <el-form-item label="CPU 时间（ms）">
@@ -649,16 +559,15 @@ onBeforeUnmount(() => {
 
           <el-tab-pane label="测试数据" name="package">
             <div class="upload-row">
-              <input ref="testDataInput" type="file" accept=".zip" hidden :disabled="!canEditDraft || loading || writing" @change="onFileChange" />
-              <el-button type="primary" :loading="uploading" :disabled="!canEditDraft || loading || writing" @click="testDataInput?.click()">
-                上传测试数据 ZIP
+              <input ref="testDataInput" type="file" accept=".zip" hidden :disabled="!canEdit || loading || writing" @change="onFileChange" />
+              <el-button v-if="canEdit" :disabled="loading || writing" @click="testDataInput?.click()">
+                选择测试数据 ZIP
               </el-button>
-              <span class="hint">manifest.json + tests/*.in|out；成功后自动绑定到当前草稿。</span>
+              <span v-if="selectedFile" class="hint file-name">{{ selectedFile.name }} · 发布时上传</span>
             </div>
 
             <p class="bound">
-              已绑定测试集：
-              <strong>{{ versionForm.test_suite_id ?? '未绑定' }}</strong>
+              {{ versionForm.test_suite_id ? '已配置测试数据' : '尚未配置测试数据' }}
             </p>
 
             <el-alert v-if="uploadError" type="error" :closable="false" :title="uploadError" class="error-item" />
@@ -674,7 +583,6 @@ onBeforeUnmount(() => {
                   {{ formatBytes(uploadReport.total_bytes) }}
                 </span>
               </p>
-              <p v-if="uploadReport.content_hash" class="hash">指纹：{{ uploadReport.content_hash }}</p>
               <ul v-if="uploadReport.errors.length" class="report-list errors">
                 <li v-for="(item, index) in uploadReport.errors" :key="`e-${index}`">
                   <strong>{{ item.code }}</strong>：{{ item.message }}
@@ -740,47 +648,6 @@ onBeforeUnmount(() => {
   margin-bottom: 16px;
 }
 
-.block-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.draft-note {
-  margin: 0 0 12px;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.problem-form {
-  max-width: 720px;
-}
-
-.samples {
-  width: 100%;
-}
-
-.sample-row {
-  border: 1px solid #e5e6eb;
-  border-radius: 6px;
-  padding: 10px;
-  margin-bottom: 8px;
-}
-
-.sample-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 8px;
-}
-
-.sample-actions {
-  margin-top: 8px;
-  display: flex;
-  gap: 8px;
-}
-
 .grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -791,13 +658,6 @@ onBeforeUnmount(() => {
 .statement-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .statement-toolbar .el-button + .el-button { margin-left: 0; }
 .preview { padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); }
-
-.markdown :deep(pre) {
-  background: #f6f7f9;
-  padding: 12px;
-  border-radius: 6px;
-  overflow: auto;
-}
 
 .upload-row {
   display: flex;
@@ -833,10 +693,8 @@ onBeforeUnmount(() => {
   color: #4e5969;
 }
 
-.hash {
-  font-size: 12px;
-  color: #4e5969;
-  word-break: break-all;
+.file-name {
+  overflow-wrap: anywhere;
 }
 
 .report-list {
@@ -858,7 +716,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 600px) {
-  .sample-fields,
   .grid {
     grid-template-columns: 1fr;
   }

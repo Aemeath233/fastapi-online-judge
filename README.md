@@ -4,7 +4,7 @@
 
 技术栈：FastAPI / Python 3.12 / Pydantic 2 / SQLAlchemy 2 / Alembic / PostgreSQL 17 / Redis 7 / Celery 5 / Vue 3 + TypeScript + Vite + Element Plus + Monaco / criyle/go-judge v1.14.0 / Nginx 同源入口。
 
-接口契约见 [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md)，业务规则见 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)，验收见 [`docs/ACCEPTANCE_CHECKLIST.md`](docs/ACCEPTANCE_CHECKLIST.md)，运维见 [`docs/OPERATIONS.md`](docs/OPERATIONS.md)，P7 实测见 [`docs/DELIVERY_REPORT.md`](docs/DELIVERY_REPORT.md)。
+开发与部署可从本文开始。更多说明见[接口契约](docs/API_CONTRACT.md)、[运维手册](docs/OPERATIONS.md)和[整题 ZIP 导入规范](docs/PROBLEM_PACKAGE.md)。
 
 ## 1. 依赖
 
@@ -51,7 +51,7 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 ### 整题 ZIP 导入
 
-「管理 → 题目管理 → 导入整题 ZIP」可将配置、Markdown 题面和测试数据一起导入为私有草稿。规范包含可直接交给 AI 的提示词，管理页提供示例 ZIP 下载。 [整题 ZIP 规范 V1](docs/PROBLEM_PACKAGE.md)
+「管理 → 题目管理 → 导入整题 ZIP」会在校验配置、Markdown 题面和测试数据后发布题目，默认公开。配置可指定私有发布。规范包含可直接交给 AI 的提示词，管理页提供示例 ZIP 下载。 [整题 ZIP 规范 V1](docs/PROBLEM_PACKAGE.md)
 
 ### 账号管理与密码恢复
 
@@ -128,7 +128,11 @@ pnpm exec vite preview --host 127.0.0.1 --port 8080   # /api 代理到 :8000
 .\deploy\ecs-update.ps1 -InstanceId i-你的实例ID -Region cn-beijing -PublicOrigin https://oj.example.com
 ```
 
-可通过 `OJ_ECS_INSTANCE_ID` 环境变量提供实例 ID，省略 `-PublicOrigin` 时使用 ECS 内部就绪检查。默认发布当前 Git 提交，也可用 `-Revision` 指定提交。脚本适用于已有 `/opt/fastapi-oj` 布局且数据库版本相同的镜像更新。遇到新迁移时，按下文生产部署步骤安排迁移。
+可通过 `OJ_ECS_INSTANCE_ID` 环境变量提供实例 ID，省略 `-PublicOrigin` 时使用 ECS 内部就绪检查。默认发布当前 Git 提交。指定 `-Revision` 时，运行的 PowerShell 脚本必须与该提交中的脚本一致。镜像、切换脚本和探针同源于 Git 快照，发布目录保留校验清单。
+
+普通更新适用于已有 `/opt/fastapi-oj` 布局。Compose、沙箱镜像输入、挂载文件、备份入口或 Alembic 有变化时，使用下文的生产部署流程。脚本在传包、装载镜像、备份前核查可用空间。成功条件包括 API 就绪、Worker 回复和真实沙箱试运行输出 `42`。探针需要启用 Python、有一名活跃管理员和至少一份已发布的题目快照，归档题目的快照也可用于自定义输入探针。试运行数据会按 TTL 过期。
+
+切换失败时恢复上一版镜像配置，数据库、测试数据和托管卷继续使用当前内容。从备份恢复数据应另开恢复流程，使用新库与新目录演练后切换入口。清理限于本 OJ 已验证归属的托管标签和同目标已完成备份，保留当前及上一次回退引用，每类至少留最近三份，超过 14 天才进入清理范围。
 
 脚本构建并上传镜像，验证 SHA256、备份数据、更新现有 Compose 上的 OJ 镜像并验收。队列服务先更新，随后切换 API 与网页入口。切换后的验收失败会恢复上版镜像配置。终端会打印该次发布目录，里面保留 `deploy.log`、`backup.log` 与 `compose.ecs.rollback.yml`。数据库与沙箱沿用启动时的配置。
 
@@ -227,5 +231,5 @@ Windows 下若临时目录过长，请给 pytest 指定短 `--basetemp`（例如
 backend/   FastAPI、迁移、判题、测试
 frontend/  Vue 3 + TS 前端
 deploy/    Compose、Dockerfile、Nginx、判题镜像、备份脚本
-docs/      契约、方案、验收、运维与交付报告
+docs/      接口契约、OpenAPI、运维与导题规范
 ```

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 
@@ -9,6 +11,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
+from app.models import UserSession
 from app.schemas.auth import (
     ChangePasswordRequest,
     CsrfResponse,
@@ -28,8 +31,23 @@ from app.schemas.user import User as UserSchema
 from app.services import auth_service, email_accounts, smtp_settings
 
 
-def _envelope(user) -> UserEnvelope:
-    return UserEnvelope(user=UserSchema.model_validate(user))
+def _session_binding(session: UserSession) -> str:
+    return hashlib.sha256(f"oj-session-binding:{session.token_hash}".encode()).hexdigest()
+
+
+def _envelope(user, session: UserSession) -> UserEnvelope:
+    return UserEnvelope(
+        user=UserSchema.model_validate(user), session_binding=_session_binding(session)
+    )
+
+
+def _csrf_response(session: UserSession) -> CsrfResponse:
+    return CsrfResponse(
+        csrf_token=session.csrf_token,
+        expires_at=session.expires_at,
+        user_id=session.user_id,
+        session_binding=_session_binding(session),
+    )
 
 
 settings = get_settings()
@@ -89,17 +107,18 @@ async def get_csrf(request: Request, response: Response, db: DbSession) -> CsrfR
     - 有效会话：复用（不轮换 Cookie），同一会话内令牌稳定。
     认证与写请求沿用同一有效性判定（auth_service.evaluate_session）。
     """
+    response.headers["Cache-Control"] = "private, no-store"
     token = request.cookies.get(settings.session_cookie_name)
     session = await auth_service.find_session(db, token) if token else None
     state, _ = await auth_service.evaluate_session(db, session)
     if state == auth_service.SESSION_OK and session is not None:
-        return CsrfResponse(csrf_token=session.csrf_token, expires_at=session.expires_at)
+        return _csrf_response(session)
     if session is not None:
         await db.delete(session)  # 过期/失效会话的持久化清理
     session, raw = await auth_service.create_session(db, pre_session=True)
     await db.commit()
     set_session_cookie(response, raw, pre_session=True)
-    return CsrfResponse(csrf_token=session.csrf_token, expires_at=session.expires_at)
+    return _csrf_response(session)
 
 
 @router.post("/register", response_model=UserEnvelope, status_code=status.HTTP_201_CREATED)
@@ -141,10 +160,10 @@ async def register(
     old_session = await _cookie_session(db, request)
     if old_session is not None:
         await auth_service.delete_session(db, old_session)
-    _, token = await auth_service.create_session(db, user=user)
+    session, token = await auth_service.create_session(db, user=user)
     await db.commit()
     set_session_cookie(response, token)
-    return _envelope(user)
+    return _envelope(user, session)
 
 
 @router.post("/login", response_model=UserEnvelope)
@@ -162,10 +181,10 @@ async def login(
     old_session = await _cookie_session(db, request)
     if old_session is not None:
         await auth_service.delete_session(db, old_session)
-    _, token = await auth_service.create_session(db, user=user)
+    session, token = await auth_service.create_session(db, user=user)
     await db.commit()
     set_session_cookie(response, token)
-    return _envelope(user)
+    return _envelope(user, session)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -178,8 +197,9 @@ async def logout(request: Request, response: Response, db: DbSession, user: Curr
 
 
 @router.get("/me", response_model=UserEnvelope)
-async def auth_me(user: CurrentUser) -> UserEnvelope:
-    return _envelope(user)
+async def auth_me(request: Request, response: Response, user: CurrentUser) -> UserEnvelope:
+    response.headers["Cache-Control"] = "private, no-store"
+    return _envelope(user, request.state.session_row)
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)

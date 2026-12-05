@@ -16,7 +16,6 @@ from zlib import error as ZlibError
 from fastapi import APIRouter, File, Query, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
 
 from app import storage
 from app.api.deps import AdminUser, DbSession
@@ -28,11 +27,16 @@ from app.schemas.problem import (
     AdminVersionDetail,
     CreateProblemRequest,
     CreateVersionRequest,
+    ProblemBatchUpdateRequest,
+    ProblemBatchUpdateResponse,
+    ProblemBatchUpdateResult,
     ProblemImportResponse,
     ProblemPackageConfig,
     ProblemStatus,
     PublishProblemBatchRequest,
     PublishProblemBatchResponse,
+    PublishProblemEditRequest,
+    PublishProblemEditResponse,
     PublishProblemError,
     PublishProblemResult,
     TestSuiteUploadResponse,
@@ -51,8 +55,10 @@ from app.services.problem_service import (
     patch_version,
     problem_detail,
     publish_first_version,
+    publish_problem_edit,
     publish_version,
     tags_for_problems,
+    update_problem_state,
     version_detail,
     version_summary,
 )
@@ -126,15 +132,6 @@ async def _store_suite(db: DbSession, outcome: dict[str, Any], actor_id: int) ->
     return suite
 
 
-def _import_slug_taken() -> AppError:
-    return AppError(
-        "CONFLICT",
-        "题目编号已存在，请修改 problem.json 中的 slug",
-        409,
-        {"fields": [{"field": "problem.json.slug", "message": "编号已存在"}]},
-    )
-
-
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -190,6 +187,7 @@ async def admin_list_problems(
     q: Annotated[str | None, Query(max_length=100)] = None,
     status_: Annotated[ProblemStatus | None, Query(alias="status")] = None,
     visibility: Annotated[Visibility | None, Query()] = None,
+    include_archived: bool = True,
 ) -> Page[AdminProblemDetail]:
     stmt = select(Problem)
     if q:
@@ -199,6 +197,8 @@ async def admin_list_problems(
         )
     if status_ is not None:
         stmt = stmt.where(Problem.status == status_)
+    elif not include_archived:
+        stmt = stmt.where(Problem.status != "archived")
     if visibility is not None:
         stmt = stmt.where(Problem.visibility == visibility)
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
@@ -245,19 +245,9 @@ async def admin_import_problem(
     async with _validated_upload(file, import_problem=True) as outcome:
         config: ProblemPackageConfig = outcome["problem_config"]
         async with storage.storage_write_lock():
-            if await db.scalar(select(Problem.id).where(Problem.slug == config.slug)) is not None:
-                raise _import_slug_taken()
-            try:
-                problem = await create_problem(
-                    db, body=config, actor_id=user.id, request_id=request_id
-                )
-            except IntegrityError as exc:
-                if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != (
-                    "uq_problems_slug"
-                ):
-                    raise
-                await db.rollback()
-                raise _import_slug_taken() from None
+            problem = await create_problem(
+                db, body=config, actor_id=user.id, request_id=request_id, advance_slug=True
+            )
             [version] = await _problem_versions(db, problem.id)
             suite = await _store_suite(db, outcome, user.id)
             await patch_version(
@@ -277,16 +267,30 @@ async def admin_import_problem(
                 actor_id=user.id,
                 request_id=request_id,
             )
+            try:
+                await publish_first_version(
+                    db,
+                    problem_id=problem.id,
+                    version_id=version.id,
+                    visibility=None,
+                    actor_id=user.id,
+                    request_id=request_id,
+                )
+            except AppError:
+                await db.rollback()
+                raise
             await audit.record(
                 db,
                 actor_id=user.id,
                 action="problem.import",
                 object_type="problem",
                 object_id=problem.id,
-                summary=f"导入题目 {problem.slug}（{suite.case_count} 个测试点）",
+                summary=f"导入并发布题目 {problem.slug}（{suite.case_count} 个测试点）",
                 request_id=request_id,
             )
             await db.commit()
+        if problem.visibility == "public":
+            await rankings.invalidate_practice_cache()
         return ProblemImportResponse(
             problem=await _admin_detail(db, problem, include_versions=True),
             report=ValidationReport.model_validate(outcome["report"]),
@@ -335,6 +339,39 @@ async def admin_publish_problem_batch(
     return PublishProblemBatchResponse(items=results)
 
 
+@router.post("/problems/update-batch", response_model=ProblemBatchUpdateResponse)
+async def admin_update_problem_batch(
+    request: Request, body: ProblemBatchUpdateRequest, db: DbSession, user: AdminUser
+) -> ProblemBatchUpdateResponse:
+    actor_id = user.id
+    request_id = getattr(request.state, "request_id", None)
+    results = []
+    updated = False
+    try:
+        for problem_id in body.problem_ids:
+            error = None
+            try:
+                await update_problem_state(
+                    db,
+                    problem_id=problem_id,
+                    action=body.action,
+                    actor_id=actor_id,
+                    request_id=request_id,
+                )
+                await db.commit()
+                updated = True
+            except AppError as exc:
+                await db.rollback()
+                if exc.status_code not in (404, 409):
+                    raise
+                error = PublishProblemError(code=exc.code, message=exc.message, details=exc.details)
+            results.append(ProblemBatchUpdateResult(problem_id=problem_id, error=error))
+    finally:
+        if updated:
+            await rankings.invalidate_practice_cache()
+    return ProblemBatchUpdateResponse(items=results)
+
+
 @router.get("/problems/{problem_id}", response_model=AdminProblemDetail)
 async def admin_get_problem(problem_id: str, db: DbSession) -> AdminProblemDetail:
     problem = await _get_problem(db, problem_id)
@@ -360,6 +397,31 @@ async def admin_patch_problem(
     await db.commit()
     await rankings.invalidate_practice_cache()
     return await _admin_detail(db, problem, include_versions=True)
+
+
+@router.post("/problems/{problem_id}/publish", response_model=PublishProblemEditResponse)
+async def admin_publish_problem_edit(
+    request: Request,
+    problem_id: str,
+    body: PublishProblemEditRequest,
+    db: DbSession,
+    user: AdminUser,
+) -> PublishProblemEditResponse:
+    async with storage.storage_write_lock():
+        problem, version = await publish_problem_edit(
+            db,
+            problem_id=_parse_id(problem_id),
+            body=body,
+            actor_id=user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        response = PublishProblemEditResponse(
+            problem=await _admin_detail(db, problem, include_versions=True),
+            version=version_detail(version, version.id),
+        )
+        await db.commit()
+    await rankings.invalidate_practice_cache()
+    return response
 
 
 @router.delete("/problems/{problem_id}", status_code=status.HTTP_204_NO_CONTENT)

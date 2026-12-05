@@ -272,19 +272,33 @@ def _is_owned_completed_backup(path: Path, root: Path) -> bool:
     return True
 
 
-def prune_backups(root: Path, retention_days: int, keep: Path) -> int:
-    """只清理归属可验证且到期的完成备份；``incomplete``、v1 与无关目录保留。"""
+def prune_backups(
+    root: Path,
+    retention_days: int,
+    keep: Path,
+    *,
+    same_target_only: bool = False,
+    minimum_to_keep: int = 0,
+) -> int:
+    """只清理归属可验证且到期的完成备份；保留显式指定及近期备份。"""
     if retention_days <= 0 or not root.is_dir():
         return 0
+    target = load_manifest(keep)["target"] if same_target_only else None
     cutoff = time.time() - retention_days * 86400
-    removed = 0
+    candidates = []
     for child in root.iterdir():
         if not _is_owned_completed_backup(child, root):
             continue
         try:
-            if child.resolve() == keep.resolve():
+            if target is not None and load_manifest(child)["target"] != target:
                 continue
-            if child.stat().st_mtime >= cutoff:
+            candidates.append((child.stat().st_mtime, child))
+        except (OSError, BackupError, KeyError):
+            continue
+    removed = 0
+    for modified_at, child in sorted(candidates, reverse=True)[minimum_to_keep:]:
+        try:
+            if child.resolve() == keep.resolve() or modified_at >= cutoff:
                 continue
             shutil.rmtree(child)
             removed += 1

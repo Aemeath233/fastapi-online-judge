@@ -2,11 +2,21 @@
 
 import { ref } from 'vue'
 
+import { ApiError } from '@/api/http'
+
+export function isSubmissionTerminal(result: { state: string; current_run?: { state: string } }): boolean {
+  return (result.current_run?.state ?? result.state) === 'FINISHED'
+}
+
+export function isResultAccessError(error: unknown): error is ApiError {
+  return error instanceof ApiError && [401, 403, 404, 410].includes(error.status)
+}
+
 export interface PollingOptions<T> {
   fetcher: (signal: AbortSignal) => Promise<T>
   isTerminal: (value: T) => boolean
   onData?: (value: T) => void
-  onError?: (error: unknown) => void
+  onError?: (error: unknown, willRetry: boolean) => void
   fastMs?: number
   slowMs?: number
   slowAfterMs?: number
@@ -16,6 +26,7 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
   const polling = ref(false)
   let timer: ReturnType<typeof setTimeout> | null = null
   let startedAt = 0
+  let consecutiveErrors = 0
   let disposed = false
   let generation = 0
   // 当前代最多一个在途请求；旧代的在途请求不阻塞新代，但其结果会被代号检查丢弃
@@ -54,6 +65,7 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
       const value = await options.fetcher(request.signal)
       // 旧代/已停止/已卸载：成功响应也失去写入资格
       if (disposed || !polling.value || myGeneration !== generation) return
+      consecutiveErrors = 0
       options.onData?.(value)
       if (options.isTerminal(value)) {
         stop()
@@ -61,7 +73,9 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
       }
     } catch (error) {
       if (disposed || !polling.value || myGeneration !== generation) return
-      options.onError?.(error)
+      const willRetry = !isResultAccessError(error) && ++consecutiveErrors < 3
+      if (!willRetry) stop()
+      options.onError?.(error, willRetry)
     } finally {
       if (controller === request) controller = null
       if (inFlightGeneration === myGeneration) inFlightGeneration = null
@@ -78,6 +92,7 @@ export function useRunPolling<T>(options: PollingOptions<T>) {
     addVisibilityListener()
     polling.value = true
     startedAt = Date.now()
+    consecutiveErrors = 0
     void tick()
   }
 

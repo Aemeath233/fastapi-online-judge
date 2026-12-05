@@ -12,7 +12,7 @@ import {
   type SubmissionDetail,
   type SubmissionSummary,
 } from '@/api/submissions'
-import { useRunPolling } from '@/composables/runPolling'
+import { isResultAccessError, isSubmissionTerminal as isTerminal, useRunPolling } from '@/composables/runPolling'
 
 import { useAuthStore } from '@/stores/auth'
 
@@ -35,9 +35,6 @@ function isDetail(value: SubmissionDetail | SubmissionSummary): value is Submiss
   return 'current_run' in value
 }
 
-function isTerminal(value: SubmissionDetail | SubmissionSummary): boolean {
-  return isDetail(value) ? value.current_run.state === 'FINISHED' : value.state === 'FINISHED'
-}
 
 function isCurrentRoute(id: string, generation: number): boolean {
   return !disposed && ownerSession === auth.sessionGeneration && ownerId === auth.user?.id && generation === loadGeneration && String(route.params.id) === id
@@ -74,6 +71,15 @@ const {
     ) {
       stopPoll()
       errorMessage.value = '登录状态已失效，请重新登录后查看。'
+      return
+    }
+    if (isResultAccessError(error)) {
+      detail.value = null
+      summary.value = null
+      source.value = null
+      loadGeneration += 1
+      loadRequest?.abort()
+      errorMessage.value = error.message
       return
     }
     pollError.value = error instanceof ApiError ? error.message : '网络波动，稍后重试…'
@@ -209,6 +215,7 @@ onBeforeUnmount(() => {
         :title="pollError"
         class="state"
       />
+      <el-button v-if="pollError && !polling" size="small" @click="startPoll()">重试读取评测结果</el-button>
 
       <el-alert
         v-if="detail?.rejudging"

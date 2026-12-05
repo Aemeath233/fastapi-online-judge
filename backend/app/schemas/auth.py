@@ -9,7 +9,7 @@ from uuid import UUID
 from email_validator import EmailNotValidError, validate_email
 from pydantic import AfterValidator, BaseModel, Field
 
-from app.schemas.common import UTCDateTime
+from app.schemas.common import BigId, UTCDateTime
 from app.schemas.user import User
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -36,6 +36,8 @@ EmailCode = Annotated[str, Field(pattern=r"^[0-9]{8}$")]
 class CsrfResponse(BaseModel):
     csrf_token: str
     expires_at: UTCDateTime
+    user_id: BigId | None
+    session_binding: str
 
 
 class RegisterRequest(BaseModel):
@@ -89,6 +91,7 @@ class LoginRequest(BaseModel):
 
 class UserEnvelope(BaseModel):
     user: User
+    session_binding: str
 
 
 class ChangePasswordRequest(BaseModel):

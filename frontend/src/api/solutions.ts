@@ -10,8 +10,8 @@ function endpoint(slug: string) {
   return `/problems/${encodeURIComponent(slug)}/solutions`
 }
 
-export function listSolutions(slug: string, page: number): Promise<SolutionPage> {
-  return apiFetch(endpoint(slug), { query: { page }, notifyUnauthorized: false })
+export function listSolutions(slug: string, page: number, signal?: AbortSignal): Promise<SolutionPage> {
+  return apiFetch(endpoint(slug), { query: { page }, notifyUnauthorized: false, signal })
 }
 
 export function saveSolution(

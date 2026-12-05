@@ -1,6 +1,6 @@
 /** 练习排行榜接口（API_CONTRACT §8）。 */
 
-import { apiFetch } from './http'
+import { apiFetch, type UnauthorizedOptions } from './http'
 import type { components } from './schema'
 
 type S = components['schemas']
@@ -16,8 +16,10 @@ export interface PracticeRankingParams {
 
 export function getPracticeRankings(
   params: PracticeRankingParams = {},
+  options: UnauthorizedOptions = {},
 ): Promise<PracticeRankingResponse> {
   return apiFetch('/rankings/practice', {
+    ...options,
     query: {
       page: params.page,
       page_size: params.page_size,

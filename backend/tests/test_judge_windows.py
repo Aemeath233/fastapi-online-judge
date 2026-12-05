@@ -1,8 +1,7 @@
 """Windows 原生 go-judge：提交 → 真实 Worker → 结果（OJ_WINDOWS_JUDGE=1）。
 
-覆盖 Python/C++ AC、Python 编译错误与超时，以及 exact 非 UTF-8、空输出和
-输出上限。Linux 仍走现有镜像与 `test_judge_real.py`，本文件在非 Windows
-或未显式启用时跳过。
+覆盖 Python 和 C++ 判定矩阵、空白兼容、多测试点汇总，以及 exact 原始字节。
+Linux 仍走现有镜像与 `test_judge_real.py`，本文件在非 Windows 或未显式启用时跳过。
 """
 
 from __future__ import annotations
@@ -18,11 +17,12 @@ import uuid
 import httpx
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from app.core.db import session_scope
 from app.judge import dispatcher
 from app.judge.client import GoJudgeClient
-from app.models import JudgeRun
+from app.models import JudgeCaseResult, JudgeRun
 from tests.conftest import get_csrf, login, register, write
 from tests.test_admin_accounts import make_admin
 from tests.test_admin_problems import ADMIN_PASSWORD, create_problem, publish_flow
@@ -213,9 +213,48 @@ async def test_windows_native_worker_python_cpp_and_errors(admin, alice, worker_
     )
     cases = [
         ("python-ac", "python3", PY_AC, "AC"),
-        ("cpp-ac", "cpp17", CPP_AC, "AC"),
+        ("python-wa", "python3", "print('你好 × ½')", "WA"),
         ("python-ce", "python3", PY_CE, "CE"),
         ("python-tle", "python3", PY_TLE, "TLE"),
+        (
+            "python-mle",
+            "python3",
+            "blocks = [bytearray(8 * 1024 * 1024) for _ in range(36)]",
+            "MLE",
+        ),
+        ("python-ole", "python3", "print('x' * (6 * 1024 * 1024))", "OLE"),
+        ("python-re", "python3", "raise RuntimeError('runtime diagnostic')", "RE"),
+        (
+            "python-spacing",
+            "python3",
+            PY_AC.replace("print(a+b)", "print(' ', a+b, '  '); print()"),
+            "AC",
+        ),
+        ("cpp-ac", "cpp17", CPP_AC, "AC"),
+        ("cpp-wa", "cpp17", "int main() {}", "WA"),
+        ("cpp-ce", "cpp17", "int main(){return missing_identifier;}", "CE"),
+        ("cpp-tle", "cpp17", "int main(){volatile unsigned n=0;while(true){++n;}}", "TLE"),
+        (
+            "cpp-mle",
+            "cpp17",
+            "#include <vector>\nint main(){std::vector<std::vector<char>> v;"
+            "for(int i=0;i<36;++i)v.emplace_back(8*1024*1024, 'x');return v[0][0];}",
+            "MLE",
+        ),
+        (
+            "cpp-ole",
+            "cpp17",
+            "#include <iostream>\n#include <string>\n"
+            "int main(){std::cout<<std::string(6*1024*1024,'x');}",
+            "OLE",
+        ),
+        ("cpp-re", "cpp17", "int main(){return 7;}", "RE"),
+        (
+            "cpp-spacing",
+            "cpp17",
+            CPP_AC.replace("std::cout<<a+b", 'std::cout<<"  "<<a+b<<"  "<<std::endl'),
+            "AC",
+        ),
     ]
     for label, language, source, expected in cases:
         run = await _submit(alice, worker_queue, problem_id, source, language=language, label=label)
@@ -232,6 +271,14 @@ async def test_windows_native_worker_python_cpp_and_errors(admin, alice, worker_
         )
         if expected == "CE":
             assert run.compile_log
+        if expected == "AC":
+            async with session_scope() as db:
+                verdicts = await db.scalars(
+                    select(JudgeCaseResult.verdict)
+                    .where(JudgeCaseResult.run_id == run.id)
+                    .order_by(JudgeCaseResult.ordinal)
+                )
+                assert verdicts.all() == ["AC", "AC"]
 
 
 async def test_windows_native_python_interpreter_path_with_spaces(
@@ -243,7 +290,7 @@ async def test_windows_native_python_interpreter_path_with_spaces(
     problem_id = await _publish_exact(
         admin,
         slug=f"win-space-{uuid.uuid4().hex[:8]}",
-        answer=python_path.encode(),
+        answer=os.path.abspath(python_path).encode(),
         output_bytes=1024,
     )
     source = "import sys\nsys.stdout.write(sys.executable)"
@@ -304,6 +351,18 @@ async def test_windows_native_raw_bytes_exact_and_output_limit(admin, alice, wor
             run.internal_error_code,
             run.compile_log,
         )
+
+    unicode_problem = await _publish_exact(
+        admin, slug=f"win-utf8-{uuid.uuid4().hex[:8]}", answer="你好 × ½\n".encode()
+    )
+    unicode_run = await _submit(
+        alice,
+        worker_queue,
+        unicode_problem,
+        "import sys\nsys.stdout.buffer.write('你好 × ½\\n'.encode())",
+        label="unicode-ac",
+    )
+    assert unicode_run.verdict == "AC"
 
     empty_problem = await _publish_exact(
         admin, slug=f"win-empty-{uuid.uuid4().hex[:8]}", answer=b"", output_bytes=1024

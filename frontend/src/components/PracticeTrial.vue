@@ -5,13 +5,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/http'
 import type { ProblemDetail } from '@/api/problems'
 import { getTrialRun, startTrialRun, type TrialRunRequest, type TrialRunResult } from '@/api/trialRuns'
-import { useRunPolling } from '@/composables/runPolling'
+import { isResultAccessError, useRunPolling } from '@/composables/runPolling'
 import { useAuthStore } from '@/stores/auth'
 
 type TrialSample = Pick<ProblemDetail['samples'][number], 'ordinal' | 'input'>
 
-const props = defineProps<{ slug: string; language: string; source: string; samples: TrialSample[] }>()
-const emit = defineEmits<{ login: [] }>()
+const props = defineProps<{ slug: string; versionId: string; language: string; source: string; samples: TrialSample[]; disabled?: boolean }>()
+const emit = defineEmits<{ login: []; versionChanged: [] }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
@@ -29,6 +29,7 @@ const snapshot = shallowRef<TrialRunRequest | null>(null)
 const runInput = computed<TrialRunRequest>(() => ({
   language_key: props.language,
   source_code: props.source,
+  problem_version_id: props.versionId,
   ...(sampleToRun.value
     ? { mode: 'samples', sample_ordinal: sampleToRun.value.ordinal, custom_input: '' }
     : { mode: 'custom', custom_input: input.value }),
@@ -37,7 +38,7 @@ const stale = computed(() => {
   const previous = snapshot.value
   const current = runInput.value
   return previous !== null && (previous.language_key !== current.language_key ||
-    previous.source_code !== current.source_code || previous.mode !== current.mode ||
+    previous.source_code !== current.source_code || previous.problem_version_id !== current.problem_version_id || previous.mode !== current.mode ||
     previous.sample_ordinal !== current.sample_ordinal || previous.custom_input !== current.custom_input)
 })
 let generation = 0
@@ -62,16 +63,16 @@ const { start, stop, dispose, polling } = useRunPolling<TrialRunResult>({
     error.value = ''
     pollFailed.value = false
   },
-  onError: (cause) => {
-    stop()
+  onError: (cause, willRetry) => {
     if (cause instanceof ApiError && cause.status === 401) {
       auth.expireSession()
       return
     }
-    if (cause instanceof ApiError && [403, 404].includes(cause.status)) {
+    if (isResultAccessError(cause)) {
       activeId.value = ''
+      result.value = null
     } else {
-      pollFailed.value = true
+      pollFailed.value = !willRetry
     }
     error.value = cause instanceof ApiError ? cause.message : '暂时无法获取运行结果'
   },
@@ -93,7 +94,7 @@ function selectSample(event: Event) {
 }
 
 async function run() {
-  if (working.value || inputTooLarge.value || !props.language) return
+  if (props.disabled || working.value || inputTooLarge.value || !props.language) return
   if (!auth.isAuthenticated) {
     emit('login')
     void router.push({ name: 'login', query: { next: route.fullPath } })
@@ -107,9 +108,9 @@ async function run() {
   const user = auth.user?.id
   const session = auth.sessionGeneration
   const slug = props.slug
-  const current = () => ticket === generation && user === auth.user?.id &&
-    session === auth.sessionGeneration && slug === props.slug
   const body = runInput.value
+  const current = () => ticket === generation && user === auth.user?.id &&
+    session === auth.sessionGeneration && slug === props.slug && body.problem_version_id === props.versionId
   submitting.value = true
   snapshot.value = body
   activeId.value = ''
@@ -117,31 +118,42 @@ async function run() {
   error.value = ''
   pollFailed.value = false
   try {
-    const accepted = await auth.write((csrf) => current()
+    const accepted = await auth.write((csrf) => current() && !props.disabled
       ? startTrialRun(slug, body, csrf, { notifyUnauthorized: current })
       : Promise.resolve(null))
     if (!current() || !accepted) return
     activeId.value = accepted.id
     start()
   } catch (cause) {
-    if (current()) error.value = cause instanceof ApiError ? cause.message : '无法运行代码'
+    if (!current()) return
+    if (cause instanceof ApiError && cause.code === 'PROBLEM_VERSION_CHANGED') {
+      emit('versionChanged')
+    } else {
+      error.value = cause instanceof ApiError ? cause.message : '无法运行代码'
+    }
   } finally {
     if (current()) submitting.value = false
   }
 }
 
-watch([() => props.slug, () => props.samples, () => auth.user?.id, () => auth.sessionGeneration], () => {
-  generation += 1
-  stop()
-  selectedOrdinal.value = props.samples[0]?.ordinal
-  restoreSample()
-  activeId.value = ''
-  submitting.value = false
-  result.value = null
-  error.value = ''
-  pollFailed.value = false
-  snapshot.value = null
-}, { flush: 'sync' })
+watch(
+  [() => props.slug, () => props.versionId, () => props.samples, () => auth.user?.id, () => auth.sessionGeneration],
+  ([slug, , , user, session], [oldSlug, , oldSamples, oldUser, oldSession]) => {
+    generation += 1
+    stop()
+    const scopeChanged = slug !== oldSlug || user !== oldUser || session !== oldSession
+    const previousSample = oldSamples.find((sample) => sample.ordinal === selectedOrdinal.value)
+    const usingSample = input.value === (previousSample?.input ?? '')
+    if (scopeChanged || !selectedSample.value) selectedOrdinal.value = props.samples[0]?.ordinal
+    if (scopeChanged || usingSample) restoreSample()
+    activeId.value = ''
+    submitting.value = false
+    result.value = null
+    error.value = ''
+    pollFailed.value = false
+    snapshot.value = null
+  },
+)
 
 onBeforeUnmount(() => { generation += 1; dispose() })
 </script>
@@ -167,7 +179,7 @@ onBeforeUnmount(() => { generation += 1; dispose() })
           type="button"
           @click="restoreSample"
         >恢复样例</button>
-        <button class="oj-button run-button" type="submit" :disabled="working || inputTooLarge || !language">运行</button>
+        <button class="oj-button run-button" type="submit" :disabled="disabled || working || inputTooLarge || !language">运行</button>
       </div>
       <textarea :id="`${id}-input`" v-model="input" rows="2" spellcheck="false" />
       <p class="hint">单个输入最多运行 3 秒，最多输出 64 KiB，也受题目本身的限制。</p>

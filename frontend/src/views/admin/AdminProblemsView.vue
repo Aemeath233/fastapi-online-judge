@@ -10,14 +10,17 @@ import {
   adminListProblems,
   createProblem,
   publishProblemBatch,
+  updateProblemBatch,
   type AdminProblemDetail,
   type Difficulty,
+  type ProblemBatchUpdateRequest,
+  type ProblemBatchUpdateResponse,
   type ProblemStatus,
   type PublishProblemBatchRequest,
-  type PublishProblemBatchResponse,
   type Visibility,
 } from '@/api/problems'
 import ProblemImportDialog from '@/components/ProblemImportDialog.vue'
+import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -27,7 +30,7 @@ const loading = ref(false)
 const errorMessage = ref('')
 const items = ref<Awaited<ReturnType<typeof adminListProblems>>['items']>([])
 const total = ref(0)
-let listSequence = 0
+const listRead = useLatestRead()
 
 const filters = reactive<{
   q: string
@@ -39,53 +42,78 @@ const filters = reactive<{
 const appliedFilters = ref({ q: filters.q, status: filters.status, visibility: filters.visibility })
 
 const batchLimit = 100
-type Target = PublishProblemBatchRequest['items'][number] & { title: string }
+type BatchAction = 'publish' | ProblemBatchUpdateRequest['action']
+const batchLabels: Record<BatchAction, string> = {
+  publish: '发布',
+  public: '设为公开',
+  private: '设为私有',
+  archive: '删除',
+}
+interface Target {
+  problem_id: string
+  title: string
+  status: 'draft' | 'published'
+  version_id: string | null
+}
 const selected = ref(new Map<string, Target>())
 const batchVisible = ref(false)
 const batchPending = ref(false)
 const batchTargets = ref<Target[]>([])
+const batchAction = ref<BatchAction>('publish')
 const batchVisibility = ref<PublishProblemBatchRequest['visibility']>('keep')
-const batchResult = ref<PublishProblemBatchResponse | null>(null)
+const batchResult = ref<ProblemBatchUpdateResponse | null>(null)
 const batchError = ref('')
-const eligibleOnPage = computed(() => items.value.filter((row) => Boolean(draftTarget(row))))
+const eligibleOnPage = computed(() => items.value.filter((row) => row.status !== 'archived'))
 const selectedOnPage = computed(
   () => eligibleOnPage.value.filter((row) => selected.value.has(row.id)).length,
 )
 const allOnPage = computed(
   () => selectedOnPage.value > 0 && selectedOnPage.value === eligibleOnPage.value.length,
 )
-const publishFailures = computed(() => batchResult.value?.items.filter((item) => item.error) ?? [])
-const publishSuccesses = computed(
-  () => (batchResult.value?.items.length ?? 0) - publishFailures.value.length,
+const publishTargets = computed(() => [...selected.value.values()].filter(
+  (target) => target.status === 'draft' && target.version_id !== null,
+))
+const batchFailures = computed(() => batchResult.value?.items.filter((item) => item.error) ?? [])
+const batchSuccesses = computed(
+  () => (batchResult.value?.items.length ?? 0) - batchFailures.value.length,
 )
 let active = true
 
-function draftTarget(row: AdminProblemDetail): Target | undefined {
-  if (row.status !== 'draft' || !row.draft_version) return
-  return { problem_id: row.id, version_id: row.draft_version.id, title: row.title }
+function selectableTarget(row: AdminProblemDetail): Target | undefined {
+  if (row.status === 'archived') return
+  return {
+    problem_id: row.id,
+    title: row.title,
+    status: row.status,
+    version_id: row.draft_version?.id ?? null,
+  }
 }
 
 function setSelected(row: AdminProblemDetail, checked: boolean) {
-  const target = draftTarget(row)
+  const target = selectableTarget(row)
   if (!target || loading.value || batchPending.value) return
   if (!checked) selected.value.delete(row.id)
   else if (selected.value.size < batchLimit) selected.value.set(row.id, target)
 }
 
 function selectPage(checked: boolean) {
-  for (const row of eligibleOnPage.value) setSelected(row, checked)
+  const select = checked && selected.value.size < batchLimit
+  for (const row of eligibleOnPage.value) setSelected(row, select)
 }
 
-function openBatch() {
+function openBatch(action: BatchAction) {
   if (!selected.value.size || batchPending.value || loading.value) return
-  batchTargets.value = [...selected.value.values()]
+  const targets = action === 'publish' ? publishTargets.value : [...selected.value.values()]
+  if (!targets.length) return
+  batchTargets.value = targets
+  batchAction.value = action
   batchVisibility.value = 'keep'
   batchResult.value = null
   batchError.value = ''
   batchVisible.value = true
 }
 
-function batchFailureMessage(error: PublishProblemBatchResponse['items'][number]['error']) {
+function batchFailureMessage(error: ProblemBatchUpdateResponse['items'][number]['error']) {
   const details = error?.details as { errors?: Array<{ message: string }> } | null
   return details?.errors?.[0]?.message ?? error?.message
 }
@@ -95,16 +123,24 @@ async function submitBatch() {
   const sessionGeneration = store.sessionGeneration
   const actor = store.user?.id
   const current = () =>
-    active && store.isAdmin && store.user?.id === actor && store.sessionGeneration === sessionGeneration
-  const body: PublishProblemBatchRequest = {
-    items: batchTargets.value.map(({ problem_id, version_id }) => ({ problem_id, version_id })),
-    visibility: batchVisibility.value,
-  }
+    active && batchVisible.value && store.isAdmin && store.user?.id === actor &&
+    store.sessionGeneration === sessionGeneration
+  const action = batchAction.value
+  const targets = batchTargets.value
+  const visibility = batchVisibility.value
   batchPending.value = true
   try {
-    const result = await store.write((csrf) =>
-      current() ? publishProblemBatch(body, csrf, { notifyUnauthorized: current }) : Promise.resolve(null),
-    )
+    const result = await store.write<ProblemBatchUpdateResponse | null>((csrf) => {
+      if (!current()) return Promise.resolve(null)
+      const options = { notifyUnauthorized: current }
+      if (action === 'publish') {
+        return publishProblemBatch({
+          items: targets.flatMap(({ problem_id, version_id }) => version_id ? [{ problem_id, version_id }] : []),
+          visibility,
+        }, csrf, options)
+      }
+      return updateProblemBatch({ action, problem_ids: targets.map(({ problem_id }) => problem_id) }, csrf, options)
+    })
     if (!current() || !result) return
     batchResult.value = result
     for (const item of result.items) {
@@ -115,15 +151,15 @@ async function submitBatch() {
     if (!current()) return
     batchError.value = error instanceof ApiError && error.status < 500
       ? error.message
-      : '未收到完整发布结果。请刷新列表核对状态，再处理剩余草稿。'
+      : '未收到完整操作结果，请核对列表后再试。'
     await load()
   } finally {
-    if (current()) batchPending.value = false
+    if (active && store.sessionGeneration === sessionGeneration) batchPending.value = false
   }
 }
 
 watch(() => [store.sessionGeneration, store.user?.id, store.isAdmin], () => {
-  listSequence += 1
+  listRead.cancel()
   items.value = []
   total.value = 0
   selected.value.clear()
@@ -136,7 +172,7 @@ watch(() => [store.sessionGeneration, store.user?.id, store.isAdmin], () => {
 }, { flush: 'sync' })
 onBeforeUnmount(() => {
   active = false
-  listSequence += 1
+  listRead.cancel()
 })
 
 const dialogVisible = ref(false)
@@ -155,16 +191,17 @@ const tagNames = ref<string[]>([])
 const newTag = ref('')
 
 async function load() {
-  const sequence = ++listSequence
-  const current = () => sequence === listSequence
+  const generation = store.sessionGeneration
+  const { current, options } = listRead.begin(() => active && generation === store.sessionGeneration)
   loading.value = true
   errorMessage.value = ''
   try {
     const data = await adminListProblems({
       ...appliedFilters.value,
+      include_archived: false,
       page: filters.page,
       page_size: filters.pageSize,
-    })
+    }, options)
     if (!current()) return
     const lastPage = Math.max(1, Math.ceil(data.total / filters.pageSize))
     if (filters.page > lastPage) {
@@ -175,8 +212,15 @@ async function load() {
     items.value = data.items
     total.value = data.total
     for (const row of data.items) {
-      const target = selected.value.get(row.id)
-      if (target && target.version_id !== draftTarget(row)?.version_id) selected.value.delete(row.id)
+      const previous = selected.value.get(row.id)
+      if (!previous) continue
+      const target = selectableTarget(row)
+      if (!target || (previous.status === 'draft' && target.status === 'draft' &&
+        previous.version_id !== target.version_id)) {
+        selected.value.delete(row.id)
+      } else {
+        selected.value.set(row.id, target)
+      }
     }
   } catch (error) {
     if (!current()) return
@@ -309,9 +353,12 @@ onMounted(load)
     </div>
 
     <div class="batch-actions">
-      <el-button type="primary" plain :disabled="!selected.size || loading || batchPending" @click="openBatch">
+      <el-button type="primary" plain :disabled="!publishTargets.length || loading || batchPending" @click="openBatch('publish')">
         批量发布
       </el-button>
+      <el-button :disabled="!selected.size || loading || batchPending" @click="openBatch('public')">设为公开</el-button>
+      <el-button :disabled="!selected.size || loading || batchPending" @click="openBatch('private')">设为私有</el-button>
+      <el-button type="danger" plain :disabled="!selected.size || loading || batchPending" @click="openBatch('archive')">删除</el-button>
       <template v-if="selected.size">
         <span class="selection-count">已选 {{ selected.size }} 道题{{ selected.size === batchLimit ? '，已达单次上限' : '' }}</span>
         <el-button link :disabled="batchPending" @click="selected.clear()">清空选择</el-button>
@@ -340,7 +387,7 @@ onMounted(load)
       <el-table-column width="48" align="center">
         <template #header>
           <el-checkbox
-            aria-label="全选本页草稿"
+            aria-label="全选本页题目"
             :model-value="allOnPage"
             :indeterminate="selectedOnPage > 0 && !allOnPage"
             :disabled="!eligibleOnPage.length || loading || batchPending || (!selectedOnPage && selected.size === batchLimit)"
@@ -348,7 +395,7 @@ onMounted(load)
           />
         </template>
         <template #default="{ row }">
-          <div v-if="draftTarget(row)" @click.stop>
+          <div v-if="row.status !== 'archived'" @click.stop>
             <el-checkbox
               :aria-label="`选择 ${row.title}`"
               :model-value="selected.has(row.id)"
@@ -394,16 +441,16 @@ onMounted(load)
 
     <el-dialog
       v-model="batchVisible"
-      title="批量发布题目"
+      :title="'批量' + batchLabels[batchAction]"
       width="min(520px, calc(100% - 32px))"
       :show-close="!batchPending"
       :close-on-click-modal="!batchPending"
       :close-on-press-escape="!batchPending"
     >
       <template v-if="batchResult">
-        <p>已发布 {{ publishSuccesses }} 道，失败 {{ publishFailures.length }} 道。</p>
-        <ul v-if="publishFailures.length" class="batch-failures">
-          <li v-for="item in publishFailures" :key="item.problem_id">
+        <p>成功 {{ batchSuccesses }} 道，失败 {{ batchFailures.length }} 道。</p>
+        <ul v-if="batchFailures.length" class="batch-failures">
+          <li v-for="item in batchFailures" :key="item.problem_id">
             <RouterLink :to="`/admin/problems/${item.problem_id}`">
               {{ batchTargets.find((target) => target.problem_id === item.problem_id)?.title ?? item.problem_id }}
             </RouterLink>
@@ -412,8 +459,8 @@ onMounted(load)
         </ul>
       </template>
       <el-alert v-else-if="batchError" type="error" :closable="false" :title="batchError" />
-      <template v-else>
-        <p>发布选中的 {{ batchTargets.length }} 道草稿。</p>
+      <template v-else-if="batchAction === 'publish'">
+        <p>发布 {{ batchTargets.length }} 道选中的草稿。</p>
         <el-radio-group v-model="batchVisibility" aria-label="发布后的可见性" :disabled="batchPending">
           <el-radio value="keep">保留原可见性</el-radio>
           <el-radio value="public">全部公开</el-radio>
@@ -422,17 +469,22 @@ onMounted(load)
         <p v-if="batchVisibility === 'public'">发布成功的题目会出现在公开题库。</p>
         <p v-else-if="batchVisibility === 'keep'">私有草稿发布后仍是私有题。</p>
       </template>
+      <template v-else>
+        <p>对选中的 {{ batchTargets.length }} 道题执行「{{ batchLabels[batchAction] }}」。</p>
+        <p v-if="batchAction === 'archive'">删除会将题目归档。它们将从题库移除，历史提交和比赛记录继续保留，可在「已归档」筛选中查看。</p>
+        <p v-else-if="batchTargets.some((target) => target.status === 'draft')">草稿会更新可见性设置，发布后生效。</p>
+      </template>
       <template #footer>
         <el-button :disabled="batchPending" @click="batchVisible = false">
           {{ batchResult || batchError ? '关闭' : '取消' }}
         </el-button>
         <el-button
           v-if="!batchResult && !batchError"
-          type="primary"
+          :type="batchAction === 'archive' ? 'danger' : 'primary'"
           :loading="batchPending"
           :disabled="batchPending"
           @click="submitBatch"
-        >确认发布</el-button>
+        >确认{{ batchLabels[batchAction] }}</el-button>
       </template>
     </el-dialog>
 
@@ -532,6 +584,10 @@ onMounted(load)
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.batch-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .batch-failures {

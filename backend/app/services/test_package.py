@@ -25,10 +25,13 @@ from pydantic import ValidationError
 from app.core.config import get_settings
 from app.schemas.problem import ProblemPackageConfig
 from app.services.manifest_schema import MANIFEST_SCHEMA
+from app.services.statement_layout import embedded_samples, sample_marker_error
 
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _IMPORT_CASE_PATH = re.compile(r"tests/([0-9]{3})\.(in|out)")
 _IMPORT_TEXT_LIMIT = 256 * 1024
+_IMPORT_DOCUMENTS = ("problem.json", "statement.md")
+_IMPORT_README = "README.md"
 _CHUNK = 65536
 #: 未引用文件告警上限（避免报告体失控）
 _MAX_WARNINGS = 100
@@ -207,7 +210,6 @@ def _read_import_package(
     limits: PackageLimits,
     counters: dict[str, int],
 ) -> tuple[ProblemPackageConfig, str, bytes]:
-    required = ("problem.json", "statement.md")
     cases: set[str] = set()
     for name, entry in entries.items():
         if entry.orig_filename != name:
@@ -221,7 +223,7 @@ def _read_import_package(
             zipfile.ZIP_DEFLATED,
         ):
             _raise(_invalid("FILE_TYPE_INVALID", "仅支持普通未加密的 ZIP 条目", name))
-        if name in required:
+        if name in _IMPORT_DOCUMENTS or name == _IMPORT_README:
             continue
         match = _IMPORT_CASE_PATH.fullmatch(name)
         if match is None or match[1] == "000":
@@ -229,9 +231,11 @@ def _read_import_package(
         cases.add(match[1])
 
     documents: dict[str, str] = {}
-    for name in required:
+    for name in (*_IMPORT_DOCUMENTS, _IMPORT_README):
         info = entries.get(name)
         if info is None:
+            if name == _IMPORT_README:
+                continue
             _raise(_invalid("SCHEMA_VIOLATION", "ZIP 根目录缺少必需文件", name))
         if info.file_size > _IMPORT_TEXT_LIMIT:
             _raise(_too_large(f"{name} 超过 256 KiB 上限"))
@@ -360,6 +364,20 @@ def validate_package(
             config, statement, manifest_bytes = _read_import_package(
                 zf, by_name, extract_dir, limits, counters
             )
+            if marker_error := sample_marker_error(statement):
+                _raise(_invalid("SAMPLE_MARKER_INVALID", marker_error, "statement.md"))
+            try:
+                inline = embedded_samples(statement)
+            except ValueError as exc:
+                _raise(_invalid("SAMPLE_BLOCK_INVALID", str(exc), "statement.md"))
+            if inline:
+                if config.samples:
+                    _raise(
+                        _invalid("SAMPLE_BLOCK_INVALID", "样例仅填写一处", "problem.json.samples")
+                    )
+                config.samples = inline
+            elif not config.samples:
+                _raise(_invalid("SCHEMA_VIOLATION", "至少需要一组样例", "problem.json.samples"))
             metadata = {"problem_config": config, "statement_md": statement}
             (extract_dir / "manifest.json").write_bytes(manifest_bytes)
         else:
@@ -521,7 +539,7 @@ def validate_package(
         warnings: list[dict[str, str]] = []
         referenced = set(ref_norm)
         if import_problem:
-            referenced.update(("problem.json", "statement.md"))
+            referenced.update((*_IMPORT_DOCUMENTS, _IMPORT_README))
         overflow = 0
         for info in infos:
             if info.is_dir() or info.filename == "manifest.json" or info.filename in referenced:

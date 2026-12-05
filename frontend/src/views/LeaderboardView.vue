@@ -4,6 +4,8 @@ import { onMounted, ref } from 'vue'
 import { ApiError } from '@/api/http'
 import { getPracticeRankings, type PracticeRankingEntry } from '@/api/rankings'
 
+import { useLatestRead } from '@/composables/latestRead'
+
 const loading = ref(false)
 const errorMessage = ref('')
 const items = ref<PracticeRankingEntry[]>([])
@@ -18,7 +20,10 @@ function formatTime(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const listRequest = useLatestRead()
+
 async function load(): Promise<void> {
+  const { current, options } = listRequest.begin()
   loading.value = true
   errorMessage.value = ''
   try {
@@ -26,13 +31,15 @@ async function load(): Promise<void> {
       page: page.value,
       page_size: pageSize.value,
       include_zero: includeZero.value,
-    })
+    }, options)
+    if (!current()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
+    if (!current()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 

@@ -14,9 +14,12 @@ import {
 } from '@/api/adminOps'
 import { ApiError } from '@/api/http'
 import { IdempotentSubmitter } from '@/composables/submission'
+import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
+const overviewRead = useLatestRead()
+const auditRead = useLatestRead()
 
 const loading = ref(false)
 const errorMessage = ref('')
@@ -34,7 +37,14 @@ const batchError = ref('')
 const batchResult = ref<BatchRejudgeResponse | null>(null)
 const batchSubmitter = new IdempotentSubmitter()
 let pageActive = true
-watch(() => store.sessionGeneration, () => {
+watch([() => store.sessionGeneration, () => store.user?.id], () => {
+  overviewRead.cancel()
+  auditRead.cancel()
+  overview.value = null
+  auditItems.value = []
+  auditTotal.value = 0
+  auditPage.value = 1
+  if (store.isAdmin) void refreshAll()
   batchSubmitter.reset()
   batchSubmitting.value = false
   batchResult.value = null
@@ -58,27 +68,34 @@ function formatWait(seconds: number | null): string {
 }
 
 async function loadOverview(): Promise<void> {
+  const generation = store.sessionGeneration
+  const { current, options } = overviewRead.begin(() => generation === store.sessionGeneration)
   loading.value = true
   errorMessage.value = ''
   try {
-    overview.value = await getAdminOverview()
+    const next = await getAdminOverview(options)
+    if (current()) overview.value = next
   } catch (error) {
+    if (!current()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 async function loadAudit(): Promise<void> {
+  const generation = store.sessionGeneration
+  const { current, options } = auditRead.begin(() => generation === store.sessionGeneration)
   auditLoading.value = true
   try {
-    const data = await listAuditLogs({ page: auditPage.value, page_size: auditPageSize })
+    const data = await listAuditLogs({ page: auditPage.value, page_size: auditPageSize }, options)
+    if (!current()) return
     auditItems.value = data.items
     auditTotal.value = data.total
   } catch (error) {
-    errorMessage.value = error instanceof ApiError ? error.message : '审计日志加载失败'
+    if (current()) errorMessage.value = error instanceof ApiError ? error.message : '审计日志加载失败'
   } finally {
-    auditLoading.value = false
+    if (current()) auditLoading.value = false
   }
 }
 

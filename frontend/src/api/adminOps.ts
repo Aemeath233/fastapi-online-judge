@@ -1,6 +1,6 @@
 /** P6 管理运维 API：概览、审计、批量重判与榜单重建。 */
 
-import { apiFetch } from './http'
+import { apiFetch, type UnauthorizedOptions } from './http'
 
 export interface OverviewQueue {
   pending_runs: number
@@ -99,8 +99,8 @@ export interface Page<T> {
   total: number
 }
 
-export function getAdminOverview(): Promise<AdminOverview> {
-  return apiFetch('/admin/overview')
+export function getAdminOverview(options: UnauthorizedOptions = {}): Promise<AdminOverview> {
+  return apiFetch('/admin/overview', options)
 }
 
 export function listAuditLogs(params: {
@@ -108,8 +108,8 @@ export function listAuditLogs(params: {
   page_size?: number
   action?: string
   object_type?: string
-}): Promise<Page<AuditLogItem>> {
-  return apiFetch('/admin/audit-logs', { query: params })
+}, options: UnauthorizedOptions = {}): Promise<Page<AuditLogItem>> {
+  return apiFetch('/admin/audit-logs', { ...options, query: params })
 }
 
 export function listJudgeRuns(params: {

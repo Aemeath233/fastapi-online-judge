@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import {
@@ -11,8 +11,13 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 
+import { useLatestRead } from '@/composables/latestRead'
+
 const router = useRouter()
 
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
 const loading = ref(false)
 const errorMessage = ref('')
 const items = ref<ContestListItem[]>([])
@@ -35,7 +40,11 @@ function registrationType(row: ContestListItem): 'success' | 'info' | 'warning' 
   return row.registration.registered ? 'success' : 'info'
 }
 
+const listRequest = useLatestRead()
+
 async function load(): Promise<void> {
+  const generation = auth.sessionGeneration
+  const { current, options } = listRequest.begin(() => auth.sessionGeneration === generation)
   loading.value = true
   errorMessage.value = ''
   try {
@@ -43,13 +52,15 @@ async function load(): Promise<void> {
       phase: filters.phase || undefined,
       page: filters.page,
       page_size: filters.pageSize,
-    })
+    }, options)
+    if (!current()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
+    if (!current()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -63,7 +74,12 @@ function onPageChange(page: number): void {
   void load()
 }
 
-onMounted(load)
+watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
+  items.value = []
+  total.value = 0
+  filters.page = 1
+  void load()
+}, { immediate: true })
 </script>
 
 <template>

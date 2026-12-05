@@ -13,7 +13,7 @@ from app.api.deps import AdminUser, DbSession
 from app.core.errors import AppError
 from app.models.user import User
 from app.schemas.auth import AdminResetCredentialsResponse, AdminUserActionResponse
-from app.schemas.common import Page
+from app.schemas.common import Page, parse_positive_big_id
 from app.schemas.user import User as UserDTO
 from app.services import auth_service, contest_standings, rankings
 
@@ -49,9 +49,11 @@ async def list_users(
 
 
 async def _get_user(db: DbSession, user_id: str) -> User:
-    if not user_id.isdigit():
-        raise AppError("NOT_FOUND", "用户不存在", 404)
-    user = await db.get(User, int(user_id))
+    try:
+        target_id = parse_positive_big_id(user_id)
+    except ValueError:
+        raise AppError("NOT_FOUND", "用户不存在", 404) from None
+    user = await db.get(User, target_id)
     if user is None:
         raise AppError("NOT_FOUND", "用户不存在", 404)
     return user

@@ -22,9 +22,17 @@ deploy/.env.prod
 !/backend/.env.test
 *.local
 
-# 本机 AI 助手配置与技能
+# 本机 AI 助手配置与内部项目记录
 .agents/
 .codex/
+AGENTS.md
+/spec.md
+/tasks.md
+/docs/*
+!/docs/API_CONTRACT.md
+!/docs/OPERATIONS.md
+!/docs/PROBLEM_PACKAGE.md
+!/docs/openapi.json
 
 # 编辑器 / 系统
 .idea/

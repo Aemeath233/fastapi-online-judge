@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import {
@@ -25,6 +25,8 @@ import {
   type ContestBindingRow,
 } from '@/components/contestBindings'
 import { useAuthStore } from '@/stores/auth'
+
+import { useLatestRead } from '@/composables/latestRead'
 
 const store = useAuthStore()
 const router = useRouter()
@@ -73,7 +75,11 @@ function formatTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
+const listRequest = useLatestRead()
+
 async function load(): Promise<void> {
+  const generation = store.sessionGeneration
+  const { current, options } = listRequest.begin(() => store.sessionGeneration === generation)
   loading.value = true
   errorMessage.value = ''
   try {
@@ -81,13 +87,15 @@ async function load(): Promise<void> {
       status: filters.status || undefined,
       page: filters.page,
       page_size: filters.pageSize,
-    })
+    }, options)
+    if (!current()) return
     items.value = data.items
     total.value = data.total
   } catch (error) {
+    if (!current()) return
     errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -193,7 +201,12 @@ async function publish(row: AdminContestSummary): Promise<void> {
   }
 }
 
-onMounted(load)
+watch([() => store.user?.id, () => store.sessionGeneration], () => {
+  items.value = []
+  total.value = 0
+  filters.page = 1
+  void load()
+}, { immediate: true })
 </script>
 
 <template>

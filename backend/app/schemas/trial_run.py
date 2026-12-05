@@ -5,13 +5,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.common import PositiveBigId
+
 TrialMode = Literal["samples", "custom"]
 TrialState = Literal["QUEUED", "RUNNING", "FINISHED", "COMPILE_ERROR", "FAILED"]
 
 
 class TrialRunRequest(BaseModel):
     language_key: str = Field(min_length=1, max_length=32)
-    source_code: str = Field(min_length=1, max_length=65536)
+    source_code: str
+    problem_version_id: PositiveBigId | None = None
     mode: TrialMode
     custom_input: str = Field(default="", max_length=16384)
     sample_ordinal: int | None = Field(default=None, ge=1, strict=True)

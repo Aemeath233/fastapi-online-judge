@@ -4,21 +4,25 @@ import { useRouter } from 'vue-router'
 
 import AppNav from '@/components/AppNav.vue'
 import { sessionRedirect } from '@/router/sessionAccess'
-import { useAuthStore } from '@/stores/auth'
+import { SESSION_CHANGE_KEY, useAuthStore } from '@/stores/auth'
 import '@/assets/ui.css'
 
 const router = useRouter()
 const auth = useAuthStore()
 
-async function syncSession(): Promise<void> {
+async function syncSession(external = false): Promise<void> {
   try {
-    await auth.refreshSession()
+    await (external ? auth.syncExternalSession() : auth.refreshSession())
   } catch {
     return
   }
   const route = router.currentRoute.value
   const target = sessionRedirect(route, auth)
   if (target) await router.replace(target)
+}
+
+function onStorage(event: StorageEvent): void {
+  if (event.key === SESSION_CHANGE_KEY) void syncSession(true)
 }
 
 function onPageShow(event: PageTransitionEvent): void {
@@ -31,11 +35,13 @@ function onVisibilityChange(): void {
 
 onMounted(() => {
   window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('storage', onStorage)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onUnmounted(() => {
   window.removeEventListener('pageshow', onPageShow)
+  window.removeEventListener('storage', onStorage)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>

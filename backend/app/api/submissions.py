@@ -14,7 +14,7 @@ from app.api.deps import CurrentUser, DbSession, get_optional_user
 from app.core.errors import AppError
 from app.judge.execution import supports_language
 from app.models import JudgeRun, LanguageProfile, Problem, Submission, User
-from app.schemas.common import Page
+from app.schemas.common import Page, parse_positive_big_id
 from app.schemas.submission import (
     Language,
     LanguageListResponse,
@@ -63,6 +63,7 @@ async def create_submission(
         db,
         user,
         problem_id=payload.problem_id,
+        problem_version_id=payload.problem_version_id,
         language_key=payload.language_key,
         source_code=payload.source_code,
         idempotency_key=key,
@@ -102,12 +103,12 @@ async def list_submissions(
             stmt = stmt.where(or_(public, Submission.user_id == viewer.id) if viewer else public)
     if problem_id:
         try:
-            stmt = stmt.where(Submission.problem_id == int(problem_id))
+            stmt = stmt.where(Submission.problem_id == parse_positive_big_id(problem_id))
         except ValueError:
             raise AppError("VALIDATION_ERROR", "题目编号格式无效", 422) from None
     if user_id:
         try:
-            stmt = stmt.where(Submission.user_id == int(user_id))
+            stmt = stmt.where(Submission.user_id == parse_positive_big_id(user_id))
         except ValueError:
             raise AppError("VALIDATION_ERROR", "用户编号格式无效", 422) from None
     if username:
@@ -162,11 +163,11 @@ def _can_read_detail(viewer: User | None, submission: Submission) -> bool:
 
 async def _load_or_404(db: DbSession, submission_id: str) -> Submission:
     try:
-        sid = int(submission_id)
+        sid = parse_positive_big_id(submission_id)
     except ValueError:
         raise AppError("NOT_FOUND", "提交不存在", 404) from None
     submission = await submission_service.load_submission(db, sid)
-    if submission is None:
+    if submission is None or submission.context != "practice":
         raise AppError("NOT_FOUND", "提交不存在", 404)
     return submission
 
@@ -177,8 +178,6 @@ async def get_submission(
 ) -> SubmissionSummary | SubmissionDetail:
     viewer = await get_optional_user(request, db)
     submission = await _load_or_404(db, submission_id)
-    if submission.context != "practice":
-        raise AppError("NOT_FOUND", "提交不存在", 404)
     current = (
         await db.get(JudgeRun, submission.current_run_id) if submission.current_run_id else None
     )

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { ApiError } from '@/api/http'
@@ -13,6 +13,8 @@ import {
 import { getLanguages, type Language } from '@/api/users'
 import { useAuthStore } from '@/stores/auth'
 
+import { useLatestRead } from '@/composables/latestRead'
+
 const loading = ref(false)
 const route = useRoute()
 const auth = useAuthStore()
@@ -21,7 +23,8 @@ const errorMessage = ref('')
 const items = ref<SubmissionSummary[]>([])
 const total = ref(0)
 const languages = ref<Language[]>([])
-let loadSeq = 0
+const listRequest = useLatestRead()
+const languagesRequest = useLatestRead()
 
 const filters = reactive({
   problemId: '',
@@ -32,20 +35,23 @@ const filters = reactive({
   pageSize: 20,
 })
 
+let appliedFilters = { problemId: '', username: '', language: '', verdict: '' }
+
 const verdictOptions = ['AC', 'WA', 'CE', 'TLE', 'MLE', 'OLE', 'RE', 'SE']
 
 async function loadLanguages(): Promise<void> {
+  const { current, options } = languagesRequest.begin()
   try {
-    languages.value = (await getLanguages()).items
+    const data = await getLanguages(options)
+    if (current()) languages.value = data.items
   } catch {
-    languages.value = []
+    if (current()) languages.value = []
   }
 }
 
 async function load(): Promise<void> {
-  const seq = ++loadSeq
   const session = auth.sessionGeneration
-  const isCurrent = () => seq === loadSeq && session === auth.sessionGeneration
+  const { current: isCurrent, options } = listRequest.begin(() => session === auth.sessionGeneration)
   if (mine.value && !auth.isAuthenticated) {
     loading.value = false
     errorMessage.value = '登录后可查看自己的提交。'
@@ -56,15 +62,15 @@ async function load(): Promise<void> {
   try {
     const data = await listSubmissions(
       {
-        problem_id: filters.problemId.trim() || undefined,
-        username: mine.value ? undefined : filters.username.trim() || undefined,
-        language_key: filters.language || undefined,
-        verdict: filters.verdict || undefined,
+        problem_id: appliedFilters.problemId.trim() || undefined,
+        username: mine.value ? undefined : appliedFilters.username.trim() || undefined,
+        language_key: appliedFilters.language || undefined,
+        verdict: appliedFilters.verdict || undefined,
         page: filters.page,
         page_size: filters.pageSize,
         mine: mine.value,
       },
-      { notifyUnauthorized: isCurrent },
+      options,
     )
     if (!isCurrent()) return
     items.value = data.items
@@ -79,6 +85,8 @@ async function load(): Promise<void> {
 }
 
 function search(): void {
+  const { problemId, username, language, verdict } = filters
+  appliedFilters = { problemId, username, language, verdict }
   filters.page = 1
   void load()
 }
@@ -111,12 +119,11 @@ watch(
     filters.page = 1
     filters.username = typeof route.query.username === 'string' ? route.query.username : ''
     filters.problemId = typeof route.query.problem_id === 'string' ? route.query.problem_id : ''
-    void load()
+    search()
   },
   { immediate: true },
 )
 onMounted(loadLanguages)
-onBeforeUnmount(() => { loadSeq += 1 })
 </script>
 
 <template>

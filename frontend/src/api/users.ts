@@ -12,16 +12,16 @@ export type SolvedProblemItem = S['SolvedProblemItem']
 export type SolvedProblemsResponse = S['SolvedProblemsResponse']
 export type SubmissionActivityResponse = S['SubmissionActivityResponse']
 
-export function getLanguages(): Promise<LanguageListResponse> {
-  return apiFetch('/languages')
+export function getLanguages(options: Pick<RequestOptions, "signal" | "notifyUnauthorized"> = {}): Promise<LanguageListResponse> {
+  return apiFetch('/languages', options)
 }
 
-export function getPublicProfile(username: string): Promise<PublicProfile> {
-  return apiFetch(`/users/${encodeURIComponent(username)}`)
+export function getPublicProfile(username: string, options: Pick<RequestOptions, "signal" | "notifyUnauthorized"> = {}): Promise<PublicProfile> {
+  return apiFetch(`/users/${encodeURIComponent(username)}`, options)
 }
 
-export function getSolvedProblems(username: string): Promise<SolvedProblemsResponse> {
-  return apiFetch(`/users/${encodeURIComponent(username)}/solved`)
+export function getSolvedProblems(username: string, options: Pick<RequestOptions, "signal" | "notifyUnauthorized"> = {}): Promise<SolvedProblemsResponse> {
+  return apiFetch(`/users/${encodeURIComponent(username)}/solved`, options)
 }
 
 export function getMySubmissionActivity(

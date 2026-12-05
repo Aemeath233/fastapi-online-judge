@@ -15,7 +15,7 @@ import {
   type SubmissionSummary,
   type Verdict,
 } from '@/api/submissions'
-import { useRunPolling } from '@/composables/runPolling'
+import { isResultAccessError, isSubmissionTerminal as isTerminal, useRunPolling } from '@/composables/runPolling'
 import { useAuthStore } from '@/stores/auth'
 
 type View = SubmissionDetail | SubmissionSummary
@@ -47,9 +47,6 @@ function isDetail(value: View): value is SubmissionDetail {
   return 'current_run' in value
 }
 
-function isTerminal(value: View): boolean {
-  return isDetail(value) ? value.current_run.state === 'FINISHED' : value.state === 'FINISHED'
-}
 
 function ownsResult(): boolean {
   return (
@@ -102,12 +99,11 @@ const { start, stop, dispose, polling } = useRunPolling<View>({
       return
     }
     loading.value = false
-    if (
-      error instanceof ApiError &&
-      (error.status === 403 || error.status === 404)
-    ) {
+    if (isResultAccessError(error) && error.status !== 401) {
       // 无权限或资源不存在是终态：保留可展示文案并停止自动刷新
       stop()
+      detail.value = null
+      summary.value = null
       errorMessage.value = error.message
       return
     }

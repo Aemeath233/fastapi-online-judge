@@ -2,11 +2,15 @@
 import { ElMessage } from 'element-plus'
 import { computed } from 'vue'
 
-import { renderProblemStatement } from '@/api/markdown'
+import { renderProblemStatement, renderSolutionMarkdown } from '@/api/markdown'
 import type { ProblemDetail } from '@/api/problems'
 
 const props = defineProps<{ markdown: string; samples: ProblemDetail['samples'] }>()
-const body = computed(() => renderProblemStatement(props.markdown))
+const body = computed(() => renderProblemStatement(props.markdown).map((block) => {
+  if ('html' in block) return block
+  const legacy = block.sampleOrdinal === null
+  return { legacy, samples: legacy ? props.samples : props.samples.filter(({ ordinal }) => ordinal === block.sampleOrdinal) }
+}))
 
 async function copy(text: string, label: string): Promise<void> {
   try {
@@ -20,25 +24,26 @@ async function copy(text: string, label: string): Promise<void> {
 
 <template>
   <div class="problem-statement">
-    <div v-if="body.beforeSamples" class="markdown" v-html="body.beforeSamples" />
-    <section v-if="samples.length" class="sample-section" aria-label="样例">
-      <h2>样例</h2>
-      <el-card v-for="sample in samples" :key="sample.ordinal" class="sample" shadow="never">
-        <div class="sample-head">
-          <strong>样例 {{ sample.ordinal }}</strong>
-          <div class="sample-actions">
-            <el-button size="small" @click="copy(sample.input, '输入')">复制输入</el-button>
-            <el-button size="small" @click="copy(sample.output, '输出')">复制输出</el-button>
+    <template v-for="(block, index) in body" :key="index">
+      <div v-if="'html' in block" v-show="block.html" class="markdown" v-html="block.html" />
+      <section v-else-if="block.samples.length" class="sample-section" aria-label="样例">
+        <h2 v-if="block.legacy">样例</h2>
+        <el-card v-for="sample in block.samples" :key="sample.ordinal" class="sample" shadow="never">
+          <div class="sample-head">
+            <strong>样例 {{ sample.ordinal }}</strong>
+            <div class="sample-actions">
+              <el-button size="small" @click="copy(sample.input, '输入')">复制输入</el-button>
+              <el-button size="small" @click="copy(sample.output, '输出')">复制输出</el-button>
+            </div>
           </div>
-        </div>
-        <div class="sample-body">
-          <div><p class="caption">输入</p><pre>{{ sample.input }}</pre></div>
-          <div><p class="caption">输出</p><pre>{{ sample.output }}</pre></div>
-        </div>
-        <p v-if="sample.explanation" class="explanation">{{ sample.explanation }}</p>
-      </el-card>
-    </section>
-    <div v-if="body.afterSamples" class="markdown" v-html="body.afterSamples" />
+          <div class="sample-body">
+            <div><p class="caption">输入</p><pre>{{ sample.input }}</pre></div>
+            <div><p class="caption">输出</p><pre>{{ sample.output }}</pre></div>
+          </div>
+          <div v-if="sample.explanation" class="markdown explanation" v-html="renderSolutionMarkdown(sample.explanation)" />
+        </el-card>
+      </section>
+    </template>
   </div>
 </template>
 
@@ -50,7 +55,18 @@ async function copy(text: string, label: string): Promise<void> {
 .markdown :deep(h2) { font-size: 1.08rem; }
 .markdown :deep(h3) { font-size: 1rem; }
 .markdown :deep(p) { margin: 8px 0; }
-.markdown :deep(img) { max-width: 100%; height: auto; }
+.markdown :deep(img) { max-width: 100%; height: auto; vertical-align: middle; }
+.markdown :deep(:is(ol, ul)) { margin-block: 8px; padding-inline-start: 1.5em; }
+.markdown :deep(li + li) { margin-top: 3px; }
+.markdown :deep(blockquote) {
+  margin: 12px 0; padding: 4px 14px; border-inline-start: 3px solid var(--line);
+  background: var(--subtle); color: var(--muted);
+}
+.markdown :deep(.markdown-table) { max-width: 100%; overflow-x: auto; margin-block: 12px; }
+.markdown :deep(table) { border-collapse: collapse; min-width: 100%; overflow-wrap: normal; }
+.markdown :deep(:is(th, td)) { min-width: 6ch; padding: 6px 10px; border: 1px solid var(--line); }
+.markdown :deep(th) { background: var(--subtle); text-align: start; }
+.markdown :deep(:not(pre) > code) { border-radius: 4px; background: var(--subtle); padding: 0.1em 0.3em; }
 .markdown :deep(.katex-display) { overflow-x: auto; overflow-y: hidden; padding-block: 0.15em; }
 .markdown :deep(pre), .sample-body pre {
   max-width: 100%; margin: 0; padding: 10px; overflow: auto;

@@ -127,7 +127,7 @@ describe('AdminUsersView 首屏', () => {
     await flushPromises()
 
     expect(mocks.list).toHaveBeenCalledTimes(1)
-    expect(mocks.list).toHaveBeenCalledWith({ page: 1, page_size: 20, q: undefined })
+    expect(mocks.list).toHaveBeenCalledWith({ page: 1, page_size: 20, q: undefined }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(wrapper.text()).toContain('alice')
     wrapper.unmount()
   })
@@ -180,7 +180,7 @@ describe('AdminUsersView 首屏', () => {
     await search!.trigger('click')
     await flushPromises()
     expect(mocks.list).toHaveBeenCalledTimes(2)
-    expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, q: 'alice' })
+    expect(mocks.list).toHaveBeenLastCalledWith({ page: 1, page_size: 20, q: 'alice' }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
 
     const disable = wrapper.findAll('button').find((item) => item.text() === '禁用')
     expect(disable).toBeTruthy()

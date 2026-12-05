@@ -26,6 +26,7 @@ from app.models import (
     TestCase,
     User,
 )
+from app.schemas.common import parse_positive_big_id
 from app.schemas.contest import SystemErrorAckResponse
 from app.schemas.submission import (
     CaseResult,
@@ -38,6 +39,7 @@ from app.schemas.submission import (
     SubmissionUser,
 )
 from app.services import audit, contest_standings
+from app.services.source_validation import encode_source, require_problem_version, validate_source
 
 settings = get_settings()
 
@@ -51,9 +53,11 @@ def _field_error(field: str, message: str) -> AppError:
     )
 
 
-def submission_request_hash(problem_id: str, language_key: str, source_code: str) -> str:
+def submission_request_hash(
+    problem_id: str, language_key: str, source_code: str, problem_version_id: int | None = None
+) -> str:
     """规范请求哈希：scope + 路由模板 + 全部请求字段 + 源码原始字节摘要（§1.7）。"""
-    source_digest = hashlib.sha256(source_code.encode("utf-8")).hexdigest()
+    source_digest = hashlib.sha256(encode_source(source_code)).hexdigest()
     canonical = "|".join(
         [
             SCOPE_SUBMIT,
@@ -63,6 +67,8 @@ def submission_request_hash(problem_id: str, language_key: str, source_code: str
             f"source_sha256={source_digest}",
         ]
     )
+    if problem_version_id is not None:
+        canonical += f"|problem_version_id={problem_version_id}"
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -143,8 +149,12 @@ async def accept_practice_submission(
     language_key: str,
     source_code: str,
     idempotency_key: str,
+    problem_version_id: int | None = None,
 ) -> SubmissionAccepted:
-    request_hash = submission_request_hash(problem_id, language_key, source_code)
+    user_id = user.id
+    request_hash = submission_request_hash(
+        problem_id, language_key, source_code, problem_version_id
+    )
     replay = await _find_record(db, user.id, SCOPE_SUBMIT, idempotency_key)
     if replay is not None:
         _record_conflict(replay, request_hash)
@@ -157,7 +167,7 @@ async def accept_practice_submission(
         return SubmissionAccepted.model_validate(replay.response)
 
     try:
-        problem_id_int = int(problem_id)
+        problem_id_int = parse_positive_big_id(problem_id)
     except ValueError:
         raise _field_error("problem_id", "题目编号格式无效") from None
 
@@ -184,6 +194,7 @@ async def accept_practice_submission(
     if version is None:
         raise AppError("PROBLEM_NOT_PUBLISHED", "题目不存在或未发布", 404)
 
+    require_problem_version(problem_version_id, version.id)
     if not supports_language(language_key) or language_key not in (version.allowed_languages or []):
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言不在题目允许范围内", 422)
     profile = (
@@ -196,9 +207,7 @@ async def accept_practice_submission(
     ).scalar_one_or_none()
     if profile is None:
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用", 422)
-    source_bytes = len(source_code.encode("utf-8"))
-    if source_bytes > profile.source_max_bytes:
-        raise AppError("SOURCE_TOO_LARGE", "源码超出大小限制", 413)
+    validate_source(source_code, profile.source_max_bytes)
 
     await enforce_rate_limit(f"submit:u:{user.id}:minute", settings.submit_rate_per_minute, 60)
     if settings.submit_min_interval_ms > 0:
@@ -252,7 +261,7 @@ async def accept_practice_submission(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        existing = await _find_record(db, user.id, SCOPE_SUBMIT, idempotency_key)
+        existing = await _find_record(db, user_id, SCOPE_SUBMIT, idempotency_key)
         if existing is not None:
             _record_conflict(existing, request_hash)
             return SubmissionAccepted.model_validate(existing.response)

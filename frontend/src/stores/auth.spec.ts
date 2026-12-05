@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as authApi from '@/api/auth'
-import type { User } from '@/api/auth'
+import type { UserEnvelope } from '@/api/auth'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
@@ -13,8 +13,9 @@ vi.mock('@/api/auth', () => ({
   getMe: vi.fn(),
 }))
 
-const csrfOk = { csrf_token: 'csrf-token-1', expires_at: '2026-11-07T00:00:00.000Z' }
-const meOk: { user: User } = {
+const csrfOk = { csrf_token: 'csrf-token-1', expires_at: '2026-11-07T00:00:00.000Z', user_id: '1', session_binding: 'one' }
+const meOk: UserEnvelope = {
+  session_binding: 'one',
   user: {
     id: '1',
     username: 'alice',

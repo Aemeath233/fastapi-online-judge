@@ -18,7 +18,7 @@ import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import ProblemStatement from '@/components/ProblemStatement.vue'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
-  consumeAnonymousDraft,
+  claimAnonymousDraft,
   loadPreferredLanguage,
   savePreferredLanguage,
   stageAnonymousDraft,
@@ -38,6 +38,7 @@ const notFound = ref(false)
 const contest = ref<ContestDetail | null>(null)
 const problem = ref<ContestProblemDetail | null>(null)
 const languages = ref<Language[]>([])
+const languageError = ref(false)
 const language = ref('')
 const source = ref('')
 const submitting = ref(false)
@@ -50,6 +51,7 @@ const submitter = new IdempotentSubmitter()
 let submitEpoch = 0
 let disposed = false
 let loadGeneration = 0
+let loadRequest: AbortController | undefined
 
 const contestId = computed(() => String(route.params.id ?? ''))
 const label = computed(() => String(route.params.label ?? ''))
@@ -86,15 +88,16 @@ function limitRows(p: ContestProblemDetail) {
 }
 
 const {
-  draftError, undoSource, recoverable, flushDraft, loadSource, undoRestore, restoreCandidate,
+  draftError, conflict, resolveConflict, undoSource, recoverable, flushDraft, loadSource, undoRestore, restoreCandidate,
 } = useProblemDraft(source, () => problem.value && language.value ? draftKey.value : null)
 
-function restoreDraft(): void {
+function restoreDraft(followLoginLanguage = true): void {
   if (!problem.value) return
-  const staged = store.isAuthenticated
-    ? consumeAnonymousDraft(problem.value.id, draftKey.value.context)
+  const staged = store.user
+    ? claimAnonymousDraft(store.user.id, problem.value.id, draftKey.value.context)
     : undefined
-  if (staged && availableLanguages.value.some((item) => item.key === staged.language)) {
+  if (staged && (followLoginLanguage || staged.language === language.value) &&
+    availableLanguages.value.some((item) => item.key === staged.language)) {
     language.value = staged.language
     loadSource(problem.value.slug, staged.source, `contest:${problem.value.contest_id}`)
   } else {
@@ -114,45 +117,57 @@ function onLanguageChange(value: string): void {
   flushDraft()
   savePreferredLanguage(store.user?.id ?? null, value)
   language.value = value
-  restoreDraft()
+  restoreDraft(false)
 }
 
 async function load(id: string, problemLabel: string): Promise<void> {
   const generation = ++loadGeneration
+  loadRequest?.abort()
+  const request = new AbortController()
+  loadRequest = request
+  const session = store.sessionGeneration
+  const userId = store.user?.id
+  const current = () => !disposed && !request.signal.aborted && generation === loadGeneration &&
+    session === store.sessionGeneration && userId === store.user?.id &&
+    String(route.params.id) === id && String(route.params.label) === problemLabel
   submitEpoch += 1
   submitting.value = false
+  submitError.value = ''
   activeSubmission.value = null
   submitter.reset()
   if (problem.value) flushDraft()
   loading.value = true
   errorMessage.value = ''
   notFound.value = false
+  languageError.value = false
   contest.value = null
   problem.value = null
+  source.value = ''
   try {
+    const options = { signal: request.signal, notifyUnauthorized: current }
     const [contestDetail, problemDetail, languageList] = await Promise.all([
-      getContest(id),
-      getContestProblem(id, problemLabel),
-      getLanguages().catch(() => ({ items: [] as Language[] })),
+      getContest(id, options),
+      getContestProblem(id, problemLabel, options),
+      getLanguages().catch(() => null),
     ])
-    if (disposed || generation !== loadGeneration) return
-    if (String(route.params.id) !== id || String(route.params.label) !== problemLabel) return
+    if (!current()) return
     contest.value = contestDetail
     problem.value = problemDetail
-    languages.value = languageList.items
+    languageError.value = languageList === null
+    languages.value = languageList?.items ?? []
     const allowed = availableLanguages.value.map((item) => item.key)
     const preferred = loadPreferredLanguage(store.user?.id ?? null)
     language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? ''
     restoreDraft()
   } catch (error) {
-    if (disposed || generation !== loadGeneration) return
+    if (!current()) return
     if (error instanceof ApiError && error.code === 'NOT_FOUND') {
       notFound.value = true
     } else {
       errorMessage.value = error instanceof ApiError ? error.message : '网络错误，请稍后重试'
     }
   } finally {
-    if (!disposed && generation === loadGeneration) loading.value = false
+    if (current()) loading.value = false
   }
 }
 
@@ -229,7 +244,7 @@ async function onSubmit(): Promise<void> {
 }
 
 watch(
-  () => [route.params.id, route.params.label] as const,
+  [() => route.params.id, () => route.params.label, () => store.user?.id, () => store.sessionGeneration],
   ([id, problemLabel]) => {
     if (typeof id === 'string' && id && typeof problemLabel === 'string' && problemLabel) {
       void load(id, problemLabel)
@@ -238,22 +253,9 @@ watch(
   { immediate: true },
 )
 
-watch(
-  [() => store.user?.id, () => store.sessionGeneration],
-  ([id], [oldId]) => {
-    submitEpoch += 1
-    submitting.value = false
-    submitError.value = ''
-    activeSubmission.value = null
-    submitter.reset()
-    if (id === oldId || !problem.value) return
-    flushDraft()
-    restoreDraft()
-  },
-)
-
 onBeforeUnmount(() => {
   disposed = true
+  loadRequest?.abort()
   loadGeneration += 1
   submitEpoch += 1
   activeSubmission.value = null
@@ -348,16 +350,24 @@ onBeforeUnmount(() => {
         <p v-if="availableLanguages.length > 1" class="env-hint">
           {{ availableLanguages.find((item) => item.key === language)?.environment }}
         </p>
+        <el-alert v-if="languageError" type="error" :closable="false" title="语言列表读取失败">
+          <el-button size="small" @click="load(contestId, label)">重试</el-button>
+        </el-alert>
         <el-alert
-          v-if="availableLanguages.length === 0"
+          v-else-if="availableLanguages.length === 0"
           type="warning"
           :closable="false"
           title="当前比赛与题目没有共同允许的语言"
         />
-        <CodeEditor v-model="source" :language="language" :height="392" />
+        <CodeEditor v-if="language" v-model="source" :language="language" :height="392" />
         <div class="editor-footer">
           <p v-if="draftError" class="draft-hint" role="alert">{{ draftError }}</p>
+          <div v-if="conflict" class="draft-recovery">
+            <el-button size="small" @click="resolveConflict(true)">保留此页代码</el-button>
+            <el-button size="small" @click="resolveConflict(false)">使用另一页的代码</el-button>
+          </div>
           <div class="editor-actions">
+            <router-link v-if="store.isAuthenticated" :to="{ name: 'contest-submissions', params: { id: contestId }, query: { problem_label: label } }">本题提交记录</router-link>
             <el-button v-if="recoverable" size="small" text
               :disabled="submitting" @click="restoreCandidate">恢复{{ recoverable.label }}</el-button>
             <el-button v-if="undoSource !== null" size="small" text @click="undoRestore">撤销恢复</el-button>

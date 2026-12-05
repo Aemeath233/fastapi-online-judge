@@ -871,6 +871,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/problems/update-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Update Problem Batch */
+        post: operations["admin_update_problem_batch_api_v1_admin_problems_update_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/problems/{problem_id}": {
         parameters: {
             query?: never;
@@ -888,6 +905,23 @@ export interface paths {
         head?: never;
         /** Admin Patch Problem */
         patch: operations["admin_patch_problem_api_v1_admin_problems__problem_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/problems/{problem_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin Publish Problem Edit */
+        post: operations["admin_publish_problem_edit_api_v1_admin_problems__problem_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/problems/{problem_id}/versions": {
@@ -1991,6 +2025,10 @@ export interface components {
             csrf_token: string;
             /** Expires At */
             expires_at: string;
+            /** User Id */
+            user_id: string | null;
+            /** Session Binding */
+            session_binding: string;
         };
         /** EmailBindRequest */
         EmailBindRequest: {
@@ -2343,6 +2381,27 @@ export interface components {
             /** Cache Hit */
             cache_hit: boolean;
         };
+        /** ProblemBatchUpdateRequest */
+        ProblemBatchUpdateRequest: {
+            /** Problem Ids */
+            problem_ids: string[];
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "public" | "private" | "archive";
+        };
+        /** ProblemBatchUpdateResponse */
+        ProblemBatchUpdateResponse: {
+            /** Items */
+            items: components["schemas"]["ProblemBatchUpdateResult"][];
+        };
+        /** ProblemBatchUpdateResult */
+        ProblemBatchUpdateResult: {
+            /** Problem Id */
+            problem_id: string;
+            error: components["schemas"]["PublishProblemError"] | null;
+        };
         /** ProblemDetail */
         ProblemDetail: {
             /** Id */
@@ -2449,6 +2508,26 @@ export interface components {
         PublishProblemBatchResponse: {
             /** Items */
             items: components["schemas"]["PublishProblemResult"][];
+        };
+        /** PublishProblemEditRequest */
+        PublishProblemEditRequest: {
+            /**
+             * Base Version Id
+             * @description 十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807
+             */
+            base_version_id: string;
+            /**
+             * Base Version Status
+             * @enum {string}
+             */
+            base_version_status: "draft" | "published";
+            problem: components["schemas"]["UpdateProblemRequest"];
+            version: components["schemas"]["UpdateVersionRequest"];
+        };
+        /** PublishProblemEditResponse */
+        PublishProblemEditResponse: {
+            problem: components["schemas"]["AdminProblemDetail"];
+            version: components["schemas"]["AdminVersionDetail"];
         };
         /** PublishProblemError */
         PublishProblemError: {
@@ -2906,6 +2985,8 @@ export interface components {
         SubmissionCreate: {
             /** Problem Id */
             problem_id: string;
+            /** Problem Version Id */
+            problem_version_id?: string | null;
             /** Language Key */
             language_key: string;
             /** Source Code */
@@ -3084,6 +3165,8 @@ export interface components {
             language_key: string;
             /** Source Code */
             source_code: string;
+            /** Problem Version Id */
+            problem_version_id?: string | null;
             /**
              * Mode
              * @enum {string}
@@ -3186,6 +3269,8 @@ export interface components {
         /** UserEnvelope */
         UserEnvelope: {
             user: components["schemas"]["User"];
+            /** Session Binding */
+            session_binding: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -4365,6 +4450,7 @@ export interface operations {
                 page?: number;
                 page_size?: number;
                 username?: string | null;
+                problem_label?: string | null;
             };
             header?: never;
             path: {
@@ -4918,6 +5004,7 @@ export interface operations {
                 q?: string | null;
                 status?: ("draft" | "published" | "archived") | null;
                 visibility?: ("private" | "public") | null;
+                include_archived?: boolean;
             };
             header?: never;
             path?: never;
@@ -5044,6 +5131,39 @@ export interface operations {
             };
         };
     };
+    admin_update_problem_batch_api_v1_admin_problems_update_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProblemBatchUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemBatchUpdateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_get_problem_api_v1_admin_problems__problem_id__get: {
         parameters: {
             query?: never;
@@ -5126,6 +5246,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminProblemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_publish_problem_edit_api_v1_admin_problems__problem_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishProblemEditRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishProblemEditResponse"];
                 };
             };
             /** @description Validation Error */

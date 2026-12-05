@@ -6,10 +6,14 @@
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from itertools import count, islice
 from typing import Any
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +39,8 @@ from app.schemas.problem import (
     CreateVersionRequest,
     Difficulty,
     Limits,
+    ProblemBatchAction,
+    PublishProblemEditRequest,
     Sample,
     SampleInput,
     UpdateProblemRequest,
@@ -45,6 +51,7 @@ from app.schemas.problem import (
     Tag as TagDto,
 )
 from app.services import audit
+from app.services.statement_layout import embedded_samples, sample_marker_error
 
 #: V1 固定语言（§2 language_key）
 AVAILABLE_LANGUAGES = ("cpp17", "python3", "java21")
@@ -58,6 +65,7 @@ LIMIT_RANGES: dict[str, tuple[int, int]] = {
 DEFAULT_LIMITS = Limits()
 DEFAULT_LANGUAGES = ["cpp17", "python3"]
 DEFAULT_SAMPLES: list[dict[str, Any]] = []
+_SLUG_MAX_LENGTH = 64
 
 
 def _now() -> datetime:
@@ -165,26 +173,67 @@ async def _replace_tags(db: AsyncSession, problem: Problem, names: list[str]) ->
         db.add(ProblemTag(problem_id=problem.id, tag_id=tag.id))
 
 
+def import_slug_candidates(slug: str) -> Iterator[str]:
+    """Generate alternatives in order, starting immediately after the requested slug."""
+    match = re.search(r"[0-9]+$", slug)
+    if match is not None:
+        prefix = slug[: match.start()]
+        digits = match.group()
+        for number in count(int(digits) + 1):
+            suffix = str(number).zfill(len(digits))
+            if len(suffix) > _SLUG_MAX_LENGTH:
+                break
+            yield prefix[: _SLUG_MAX_LENGTH - len(suffix)] + suffix
+    for number in count(2):
+        suffix = f"-{number}"
+        yield slug[: _SLUG_MAX_LENGTH - len(suffix)] + suffix
+
+
+async def _insert_problem(
+    db: AsyncSession, body: CreateProblemRequest, slug: str, actor_id: int | None
+) -> Problem | None:
+    return await db.scalar(
+        insert(Problem)
+        .values(
+            slug=slug,
+            title=body.title,
+            difficulty=body.difficulty,
+            visibility=body.visibility,
+            status="draft",
+            created_by=actor_id,
+        )
+        .on_conflict_do_nothing(constraint="uq_problems_slug")
+        .returning(Problem)
+    )
+
+
+async def _insert_with_next_slug(
+    db: AsyncSession, body: CreateProblemRequest, actor_id: int | None
+) -> Problem:
+    candidates = import_slug_candidates(body.slug)
+    while True:
+        group = tuple(islice(candidates, 64))
+        occupied = set(await db.scalars(select(Problem.slug).where(Problem.slug.in_(group))))
+        for slug in group:
+            if slug not in occupied:
+                problem = await _insert_problem(db, body, slug, actor_id)
+                if problem is not None:
+                    return problem
+
+
 async def create_problem(
     db: AsyncSession,
     *,
     body: CreateProblemRequest,
     actor_id: int | None,
     request_id: str | None,
+    advance_slug: bool = False,
 ) -> Problem:
-    exists = await db.execute(select(Problem.id).where(Problem.slug == body.slug))
-    if exists.scalar_one_or_none() is not None:
-        raise _field_error("slug", "slug 已存在")
-    problem = Problem(
-        slug=body.slug,
-        title=body.title,
-        difficulty=body.difficulty,
-        visibility=body.visibility,
-        status="draft",
-        created_by=actor_id,
-    )
-    db.add(problem)
-    await db.flush()
+    problem = await _insert_problem(db, body, body.slug, actor_id)
+    if problem is None:
+        if not advance_slug:
+            raise _field_error("slug", "slug 已存在")
+        problem = await _insert_with_next_slug(db, body, actor_id)
     version = ProblemVersion(
         problem_id=problem.id,
         version_no=1,
@@ -227,6 +276,19 @@ async def patch_problem(
 ) -> Problem:
     # 行锁 + populate_existing：并发修改/归档以数据库当前值为准
     problem = await _lock_problem(db, problem.id)
+    return await _patch_problem_locked(
+        db, problem=problem, body=body, actor_id=actor_id, request_id=request_id
+    )
+
+
+async def _patch_problem_locked(
+    db: AsyncSession,
+    *,
+    problem: Problem,
+    body: UpdateProblemRequest,
+    actor_id: int | None,
+    request_id: str | None,
+) -> Problem:
     fields = body.model_fields_set
     if "slug" in fields and body.slug is not None and body.slug != problem.slug:
         taken = await db.execute(
@@ -254,6 +316,29 @@ async def patch_problem(
     )
     await db.flush()
     return problem
+
+
+async def update_problem_state(
+    db: AsyncSession,
+    *,
+    problem_id: int,
+    action: ProblemBatchAction,
+    actor_id: int,
+    request_id: str | None,
+) -> None:
+    problem = await _lock_problem(db, problem_id)
+    if action == "archive":
+        await _archive_problem_locked(db, problem=problem, actor_id=actor_id, request_id=request_id)
+    elif problem.status == "archived":
+        raise _conflict("PROBLEM_ARCHIVED", "该题目已归档")
+    elif problem.visibility != action:
+        await _patch_problem_locked(
+            db,
+            problem=problem,
+            body=UpdateProblemRequest(visibility=action),
+            actor_id=actor_id,
+            request_id=request_id,
+        )
 
 
 async def create_version(
@@ -374,9 +459,25 @@ async def _patch_version_locked(
     if version.status != "draft":
         raise _conflict("VERSION_NOT_DRAFT", "已发布版本不可编辑")
     fields = body.model_fields_set
+    samples = body.samples
+    if fields & {"statement_md", "samples"}:
+        statement = body.statement_md if body.statement_md is not None else version.statement_md
+        try:
+            inline = embedded_samples(statement)
+            if inline:
+                if samples is not None and samples != inline:
+                    raise ValueError("样例已在题面定义，请直接修改题面中的样例")
+                samples = inline
+            elif samples is None and statement != version.statement_md:
+                if embedded_samples(version.statement_md):
+                    samples = []
+        except ValueError as exc:
+            raise _field_error("statement_md", str(exc)) from exc
 
     # R4：Markdown 字段保存原始源文，HTML 清洗由前端统一渲染入口完成
     if "statement_md" in fields and body.statement_md is not None:
+        if error := sample_marker_error(body.statement_md):
+            raise _field_error("statement_md", error)
         version.statement_md = body.statement_md
     if "input_spec_md" in fields and body.input_spec_md is not None:
         version.input_spec_md = body.input_spec_md
@@ -384,8 +485,8 @@ async def _patch_version_locked(
         version.output_spec_md = body.output_spec_md
     if "hint_md" in fields:
         version.hint_md = body.hint_md
-    if "samples" in fields and body.samples is not None:
-        version.samples = _dump_samples(body.samples)
+    if samples is not None:
+        version.samples = _dump_samples(samples)
     if "limits" in fields and body.limits is not None:
         version.limits = body.limits.model_dump()
     if "checker" in fields and body.checker is not None:
@@ -432,6 +533,15 @@ def collect_publish_errors(version: ProblemVersion) -> list[dict[str, str]]:
 
     if not version.statement_md.strip():
         add("STATEMENT_EMPTY", "题面不能为空", "statement_md")
+    elif marker_error := sample_marker_error(version.statement_md):
+        add("SAMPLE_MARKER_INVALID", marker_error, "statement_md")
+    else:
+        try:
+            inline = embedded_samples(version.statement_md)
+            if inline and version.samples != _dump_samples(inline):
+                add("SAMPLE_BLOCK_INVALID", "题面样例待同步，请重新编辑并发布", "statement_md")
+        except ValueError as exc:
+            add("SAMPLE_BLOCK_INVALID", str(exc), "statement_md")
     if version.test_suite_id is None:
         add("TEST_SUITE_REQUIRED", "发布前必须绑定测试数据包", "test_suite_id")
     langs = version.allowed_languages or []
@@ -465,6 +575,49 @@ async def publish_version(
         return await _publish_version_locked(
             db, version=version, actor_id=actor_id, request_id=request_id
         )
+
+
+async def publish_problem_edit(
+    db: AsyncSession,
+    *,
+    problem_id: int,
+    body: PublishProblemEditRequest,
+    actor_id: int,
+    request_id: str | None,
+) -> tuple[Problem, ProblemVersion]:
+    """应用整页编辑，调用方持有存储写锁直至事务提交。"""
+    problem = await _lock_problem(db, problem_id)
+    if problem.status == "archived":
+        raise _conflict("PROBLEM_ARCHIVED", "该题目已归档")
+
+    draft_id = await db.scalar(
+        select(ProblemVersion.id).where(
+            ProblemVersion.problem_id == problem.id, ProblemVersion.status == "draft"
+        )
+    )
+    base_id = draft_id if draft_id is not None else problem.published_version_id
+    base_status = "draft" if draft_id is not None else "published"
+    if body.base_version_id != base_id or body.base_version_status != base_status:
+        raise _conflict("PROBLEM_EDIT_CONFLICT", "题目已被更新，请对照最新内容后再发布")
+
+    problem = await patch_problem(
+        db, problem=problem, body=body.problem, actor_id=actor_id, request_id=request_id
+    )
+    if draft_id is None:
+        version = await _create_version_locked(
+            db,
+            problem=problem,
+            body=CreateVersionRequest(),
+            actor_id=actor_id,
+            request_id=request_id,
+        )
+    else:
+        version = await _lock_version(db, draft_id, problem_id=problem_id)
+    await _patch_version_locked(
+        db, version=version, body=body.version, actor_id=actor_id, request_id=request_id
+    )
+    await _publish_version_locked(db, version=version, actor_id=actor_id, request_id=request_id)
+    return problem, version
 
 
 async def publish_first_version(
@@ -562,7 +715,10 @@ async def _publish_version_locked(
         if estimate.total_seconds > settings.judge_total_budget_seconds:
             raise AppError(
                 "BUDGET_EXCEEDED",
-                "最坏运行预算超出单次评测总预算，请下调限制或受控提高预算",
+                f"评测预算超限：{estimate.case_count} 个测试点 × "
+                f"{estimate.wall_ms / 1000:g} 秒 + 编译 {estimate.compile_seconds:g} 秒 + "
+                f"余量 {estimate.overhead_seconds:g} 秒 = {estimate.total_seconds:g} 秒，"
+                f"上限 {settings.judge_total_budget_seconds} 秒。请减少测试点或调整单点总耗时。",
                 422,
                 details={
                     **estimate.as_details(),
@@ -602,6 +758,16 @@ async def archive_problem(
     request_id: str | None,
 ) -> None:
     problem = await _lock_problem(db, problem.id)
+    await _archive_problem_locked(db, problem=problem, actor_id=actor_id, request_id=request_id)
+
+
+async def _archive_problem_locked(
+    db: AsyncSession,
+    *,
+    problem: Problem,
+    actor_id: int | None,
+    request_id: str | None,
+) -> None:
     if problem.status == "archived":
         return
     problem.status = "archived"

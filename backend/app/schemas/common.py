@@ -18,7 +18,7 @@ BigId = Annotated[
 MAX_BIG_ID = 9223372036854775807
 
 
-def _parse_positive_big_id(value: object) -> int:
+def parse_positive_big_id(value: object) -> int:
     if isinstance(value, bool):
         raise ValueError("必须为十进制整数")
     if isinstance(value, int):
@@ -40,7 +40,7 @@ def _parse_positive_big_id(value: object) -> int:
 
 PositiveBigId = Annotated[
     BigId,
-    BeforeValidator(_parse_positive_big_id),
+    BeforeValidator(parse_positive_big_id),
     WithJsonSchema(
         {
             "type": "string",

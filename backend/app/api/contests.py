@@ -9,8 +9,8 @@ from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
 from app.core.errors import AppError
-from app.models import Contest, JudgeRun, LanguageProfile, Submission, User
-from app.schemas.common import Page
+from app.models import Contest, ContestProblem, JudgeRun, LanguageProfile, Submission, User
+from app.schemas.common import Page, parse_positive_big_id
 from app.schemas.contest import (
     ContestDetail,
     ContestListItem,
@@ -132,6 +132,7 @@ async def list_contest_submissions(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
     username: Annotated[str | None, Query(max_length=32)] = None,
+    problem_label: Annotated[str | None, Query(pattern=r"^[A-Z0-9]{1,8}$")] = None,
 ) -> Page[SubmissionSummary]:
     viewer = await get_optional_user(request, db)
     contest = await _load_contest(db, contest_id)
@@ -145,6 +146,11 @@ async def list_contest_submissions(
     stmt = select(Submission).where(
         Submission.context == "contest", Submission.contest_id == contest.id
     )
+    if problem_label is not None:
+        binding = select(ContestProblem.id).where(
+            ContestProblem.contest_id == contest.id, ContestProblem.label == problem_label
+        )
+        stmt = stmt.where(Submission.contest_problem_id == binding.scalar_subquery())
     if viewer.role != "admin":
         stmt = stmt.where(Submission.user_id == viewer.id)
     elif username:
@@ -192,7 +198,7 @@ async def _load_contest_submission(
     db: DbSession, contest: Contest, submission_id: str, viewer: User | None
 ) -> Submission:
     try:
-        sid = int(submission_id)
+        sid = parse_positive_big_id(submission_id)
     except ValueError:
         raise AppError("NOT_FOUND", "提交不存在", 404) from None
     submission = await submission_service.load_submission(db, sid)

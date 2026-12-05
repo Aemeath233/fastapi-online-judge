@@ -20,7 +20,7 @@ import PracticeTrial from '@/components/PracticeTrial.vue'
 import ProblemStatement from '@/components/ProblemStatement.vue'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
-  consumeAnonymousDraft,
+  claimAnonymousDraft,
   loadPreferredLanguage,
   savePreferredLanguage,
   stageAnonymousDraft,
@@ -39,10 +39,14 @@ const errorMessage = ref('')
 const notFound = ref(false)
 const problem = ref<ProblemDetail | null>(null)
 const languages = ref<Language[]>([])
+const languageError = ref(false)
 const language = ref('')
 const source = ref('')
 const submitting = ref(false)
 const submitError = ref('')
+const versionStale = ref(false)
+const refreshingStatement = ref(false)
+const refreshError = ref('')
 const activeSubmission = ref<SubmissionAccepted | null>(null)
 const solutionRefresh = ref(0)
 
@@ -63,6 +67,8 @@ const availableLanguages = computed(() => {
   })
 })
 
+const languageAllowed = computed(() => availableLanguages.value.some((item) => item.key === language.value))
+
 const draftKey = computed(() => ({
   userId: store.user?.id ?? null,
   problemId: problem.value?.id ?? '',
@@ -80,15 +86,16 @@ function limitRows(p: ProblemDetail) {
 }
 
 const {
-  draftError, undoSource, recoverable, flushDraft, loadSource, undoRestore, restoreCandidate,
+  draftError, conflict, resolveConflict, undoSource, recoverable, flushDraft, loadSource, undoRestore, restoreCandidate,
 } = useProblemDraft(source, () => problem.value && language.value ? draftKey.value : null)
 
-function restoreDraft(): void {
+function restoreDraft(followLoginLanguage = true): void {
   if (!problem.value) return
-  const staged = store.isAuthenticated
-    ? consumeAnonymousDraft(problem.value.id, draftKey.value.context)
+  const staged = store.user
+    ? claimAnonymousDraft(store.user.id, problem.value.id, draftKey.value.context)
     : undefined
-  if (staged && availableLanguages.value.some((item) => item.key === staged.language)) {
+  if (staged && (followLoginLanguage || staged.language === language.value) &&
+    availableLanguages.value.some((item) => item.key === staged.language)) {
     language.value = staged.language
     loadSource(problem.value.slug, staged.source)
   } else {
@@ -108,7 +115,7 @@ function onLanguageChange(value: string): void {
   flushDraft()
   savePreferredLanguage(store.user?.id ?? null, value)
   language.value = value
-  restoreDraft()
+  restoreDraft(false)
 }
 
 async function load(slug: string): Promise<void> {
@@ -121,14 +128,20 @@ async function load(slug: string): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   notFound.value = false
+  languageError.value = false
+  versionStale.value = false
+  refreshingStatement.value = false
+  refreshError.value = ''
+  submitError.value = ''
   problem.value = null
   try {
     const detail = await getProblem(slug)
     if (generation !== loadGeneration || String(route.params.slug) !== slug) return
-    const langs = await getLanguages().catch(() => ({ items: [] as Language[] }))
+    const langs = await getLanguages().catch(() => null)
     if (generation !== loadGeneration || String(route.params.slug) !== slug) return
     problem.value = detail
-    languages.value = langs.items
+    languageError.value = langs === null
+    languages.value = langs?.items ?? []
     const allowed = availableLanguages.value.map((item) => item.key)
     const requested = typeof route.query?.lang === 'string' ? route.query.lang : ''
     const preferred = allowed.includes(requested) ? requested : loadPreferredLanguage(store.user?.id ?? null)
@@ -148,9 +161,41 @@ async function load(slug: string): Promise<void> {
   }
 }
 
+function requireStatementRefresh(): void {
+  versionStale.value = true
+  submitError.value = ''
+}
+
+async function refreshStatement(): Promise<void> {
+  const current = problem.value
+  if (!versionStale.value || refreshingStatement.value || !current) return
+  const generation = loadGeneration
+  const ownsRefresh = () => generation === loadGeneration && route.params.slug === current.slug
+
+  refreshingStatement.value = true
+  refreshError.value = ''
+  try {
+    const detail = await getProblem(current.slug)
+    if (!ownsRefresh()) return
+    if (detail.id !== current.id || detail.version.id === current.version.id) {
+      refreshError.value = '暂时无法取得这道题的最新题面。'
+      return
+    }
+    problem.value = detail
+    versionStale.value = false
+    submitter.reset()
+  } catch (error) {
+    if (ownsRefresh()) {
+      refreshError.value = error instanceof ApiError ? error.message : '更新题面失败，请重试。'
+    }
+  } finally {
+    if (ownsRefresh()) refreshingStatement.value = false
+  }
+}
+
 async function onSubmit(): Promise<void> {
-  if (!problem.value || submitting.value) return
-  if (!language.value) {
+  if (!problem.value || submitting.value || versionStale.value) return
+  if (!languageAllowed.value) {
     submitError.value = '当前没有可用的语言，可刷新页面重试。'
     return
   }
@@ -169,11 +214,13 @@ async function onSubmit(): Promise<void> {
     session: store.sessionGeneration,
     slug: problem.value.slug,
     problemId: problem.value.id,
+    versionId: problem.value.version.id,
     language: language.value,
     source: source.value,
   }
   const payload = {
     problem_id: attempt.problemId,
+    problem_version_id: attempt.versionId,
     language_key: attempt.language,
     source_code: attempt.source,
   }
@@ -183,7 +230,7 @@ async function onSubmit(): Promise<void> {
     store.sessionGeneration === attempt.session &&
     store.user?.id === attempt.userId &&
     String(route.params.slug) === attempt.slug &&
-    problem.value?.id === attempt.problemId
+    problem.value?.id === attempt.problemId && problem.value.version.id === attempt.versionId
 
   submitting.value = true
   submitError.value = ''
@@ -209,6 +256,10 @@ async function onSubmit(): Promise<void> {
     ) {
       store.expireSession()
       await router.push({ name: 'login', query: { next: route.fullPath } })
+      return
+    }
+    if (error instanceof ApiError && error.code === 'PROBLEM_VERSION_CHANGED') {
+      requireStatementRefresh()
       return
     }
     submitError.value = error instanceof ApiError ? error.message : '网络错误，提交未受理'
@@ -339,17 +390,26 @@ onBeforeUnmount(() => {
         <p v-if="availableLanguages.length > 1" class="env-hint">
           {{ availableLanguages.find((item) => item.key === language)?.environment }}
         </p>
-        <CodeEditor v-model="source" :language="language" :height="392" />
+        <el-alert v-if="languageError" type="error" :closable="false" title="语言列表读取失败">
+          <el-button size="small" @click="load(String(route.params.slug))">重试</el-button>
+        </el-alert>
+        <el-alert v-else-if="!language" type="warning" :closable="false" title="此题当前没有可用的语言" />
+        <CodeEditor v-if="language" v-model="source" :language="language" :height="392" />
         <div class="editor-footer">
           <p v-if="draftError" class="draft-hint" role="alert">{{ draftError }}</p>
+          <div v-if="conflict" class="draft-recovery">
+            <el-button size="small" @click="resolveConflict(true)">保留此页代码</el-button>
+            <el-button size="small" @click="resolveConflict(false)">使用另一页的代码</el-button>
+          </div>
           <div class="editor-actions">
+            <router-link v-if="store.isAuthenticated" :to="{ name: 'submissions', query: { mine: '1', problem_id: problem.id } }">本题提交记录</router-link>
             <el-button v-if="recoverable" size="small" text
               :disabled="submitting" @click="restoreCandidate">恢复{{ recoverable.label }}</el-button>
             <el-button v-if="undoSource !== null" size="small" text @click="undoRestore">撤销恢复</el-button>
             <el-button
               type="primary"
               :loading="submitting"
-              :disabled="submitting || !language"
+              :disabled="submitting || versionStale || !languageAllowed"
               @click="onSubmit"
             >
               提交
@@ -360,6 +420,11 @@ onBeforeUnmount(() => {
               登录后提交
             </router-link>
           </p>
+          <div v-if="versionStale" class="submit-error" role="status">
+            <p>{{ refreshError || '题目已更新，代码会保留。请更新题面后再运行或提交。' }}</p>
+            <el-button size="small" :loading="refreshingStatement" @click="refreshStatement">更新题面</el-button>
+          </div>
+          <p v-else-if="language && !languageAllowed" class="submit-error">题目已停用当前语言，请选择其他语言。原代码仍可复制。</p>
           <el-alert
             v-if="submitError"
             type="error"
@@ -370,10 +435,12 @@ onBeforeUnmount(() => {
         </div>
         <PracticeTrial
           v-if="language"
-          :slug="problem.slug" :language="language" :source="source" :samples="problem.samples"
+          :slug="problem.slug" :version-id="problem.version.id" :language="language" :source="source" :samples="problem.samples"
+          :disabled="versionStale || !languageAllowed"
           @login="prepareAnonymousDraft"
+          @version-changed="requireStatementRefresh"
         />
-        <el-alert v-else type="warning" :closable="false" title="当前没有可用的语言，可刷新页面重试。" />
+
       </template>
 
       <template #result>

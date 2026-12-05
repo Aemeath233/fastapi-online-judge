@@ -13,6 +13,7 @@ from app.models import LanguageProfile, Problem, ProblemVersion
 from app.schemas.trial_run import TrialRunAccepted, TrialRunRequest, TrialRunResult
 from app.services import trial_runs
 from app.services.practice_queries import public_problem_filter
+from app.services.source_validation import require_problem_version, validate_source
 
 router = APIRouter(tags=["trial-runs"])
 
@@ -32,6 +33,7 @@ async def start_trial(
     )
     if version is None:
         raise AppError("PROBLEM_NOT_PUBLISHED", "题目不存在或未发布", 404)
+    require_problem_version(body.problem_version_id, version.id)
     profile = await db.scalar(
         select(LanguageProfile).where(
             LanguageProfile.language_key == body.language_key, LanguageProfile.enabled.is_(True)
@@ -43,10 +45,7 @@ async def start_trial(
         or body.language_key not in version.allowed_languages
     ):
         raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用于此题", 422)
-    if len(body.source_code.encode()) > min(65536, profile.source_max_bytes):
-        raise AppError("SOURCE_TOO_LARGE", "源码超出大小限制", 413)
-    if not body.source_code.strip():
-        raise AppError("VALIDATION_ERROR", "请先填写代码", 422)
+    validate_source(body.source_code, profile.source_max_bytes)
     if len(body.custom_input.encode()) > 16384:
         raise AppError("VALIDATION_ERROR", "自定义输入限 16 KiB", 422)
     if body.mode == "samples" and not version.samples:

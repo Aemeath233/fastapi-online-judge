@@ -183,8 +183,8 @@ describe('ProfileView 公开资格', () => {
     const view = mountView(aliceUser)
     await flushPromises()
 
-    expect(mocks.getPublicProfile).toHaveBeenCalledWith('alice')
-    expect(mocks.getSolvedProblems).toHaveBeenCalledWith('alice')
+    expect(mocks.getPublicProfile).toHaveBeenCalledWith('alice', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(mocks.getSolvedProblems).toHaveBeenCalledWith('alice', expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(mocks.getMyProfile).toHaveBeenCalledTimes(1)
     expect(view.text()).toContain('公开练习统计')
     expect(view.text()).toContain('我的全部提交')
@@ -221,8 +221,8 @@ describe('ProfileView 公开资格', () => {
     const view = mountView(aliceUser)
     await flushPromises()
 
-    expect(mocks.getPublicProfile).toHaveBeenCalledWith('bob')
-    expect(mocks.getSolvedProblems).toHaveBeenCalledWith('bob')
+    expect(mocks.getPublicProfile).toHaveBeenCalledWith('bob', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(mocks.getSolvedProblems).toHaveBeenCalledWith('bob', expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(mocks.getMyProfile).not.toHaveBeenCalled()
     expect(view.text()).toContain('Bob')
     expect(view.text()).toContain('公开练习统计')
@@ -235,8 +235,8 @@ describe('ProfileView 公开资格', () => {
     const view = mountView(adminUser)
     await flushPromises()
 
-    expect(mocks.getPublicProfile).toHaveBeenCalledWith('alice')
-    expect(mocks.getSolvedProblems).toHaveBeenCalledWith('alice')
+    expect(mocks.getPublicProfile).toHaveBeenCalledWith('alice', expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    expect(mocks.getSolvedProblems).toHaveBeenCalledWith('alice', expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(mocks.getMyProfile).not.toHaveBeenCalled()
     expect(view.text()).toContain('Alice')
     expect(view.text()).toContain('公开练习统计')
@@ -251,7 +251,7 @@ describe('ProfileView 公开资格', () => {
     const view = mountView(adminUser)
     await flushPromises()
 
-    expect(mocks.getPublicProfile).toHaveBeenCalledWith('root')
+    expect(mocks.getPublicProfile).toHaveBeenCalledWith('root', expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(mocks.getMyProfile).not.toHaveBeenCalled()
     expect(view.text()).toContain('用户不存在')
   })
