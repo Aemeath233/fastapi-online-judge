@@ -11,6 +11,7 @@ import {
 } from '@/api/problems'
 import { createSubmission, type SubmissionAccepted } from '@/api/submissions'
 import { getLanguages, type Language } from '@/api/users'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import ProblemSolutions from '@/components/ProblemSolutions.vue'
@@ -49,6 +50,13 @@ const refreshingStatement = ref(false)
 const refreshError = ref('')
 const activeSubmission = ref<SubmissionAccepted | null>(null)
 const solutionRefresh = ref(0)
+const workspace = ref<InstanceType<typeof ProblemWorkspace> | null>(null)
+const trial = ref<InstanceType<typeof PracticeTrial> | null>(null)
+function runCode(): void {
+  if (versionStale.value || !languageAllowed.value) return
+  workspace.value?.showConsole('trial')
+  void trial.value?.run()
+}
 
 class StaleSubmissionError extends Error {}
 
@@ -299,9 +307,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-loading="loading" class="detail">
+  <section class="detail" :aria-busy="loading">
+    <LoadingSkeleton v-if="loading && !problem" label="正在加载题面" :rows="5" />
     <el-result
-      v-if="notFound"
+      v-else-if="notFound"
       icon="warning"
       title="题目不存在或未发布"
       sub-title="该题目可能已归档，或尚未公开。"
@@ -321,7 +330,7 @@ onBeforeUnmount(() => {
       <el-button size="small" @click="load(String(route.params.slug))">重试</el-button>
     </el-alert>
 
-    <ProblemWorkspace v-else-if="problem" :submission-id="activeSubmission?.submission_id">
+    <ProblemWorkspace v-else-if="problem" ref="workspace" :submission-id="activeSubmission?.submission_id">
       <template #heading>
         <header class="work-heading practice-heading">
           <h1 class="page-title">{{ problem.title }}</h1>
@@ -384,7 +393,7 @@ onBeforeUnmount(() => {
           <el-button size="small" @click="load(String(route.params.slug))">重试</el-button>
         </el-alert>
         <el-alert v-else-if="!language" type="warning" :closable="false" title="此题当前没有可用的语言" />
-        <CodeEditor v-if="language" v-model="source" :language="language" :height="392" />
+        <CodeEditor v-if="language" v-model="source" :language="language" :height="392" @run="runCode" @submit="onSubmit" />
         <div class="editor-footer">
           <p v-if="draftError" class="draft-hint" role="alert">{{ draftError }}</p>
           <div v-if="conflict" class="draft-recovery">
@@ -396,6 +405,7 @@ onBeforeUnmount(() => {
             <el-button v-if="recoverable" size="small" text
               :disabled="submitting" @click="restoreCandidate">恢复{{ recoverable.label }}</el-button>
             <el-button v-if="undoSource !== null" size="small" text @click="undoRestore">撤销恢复</el-button>
+            <el-button :disabled="versionStale || !languageAllowed" @click="runCode">运行代码</el-button>
             <el-button
               type="primary"
               :loading="submitting"
@@ -423,8 +433,11 @@ onBeforeUnmount(() => {
             class="submit-error"
           />
         </div>
+      </template>
+
+      <template #trial>
         <PracticeTrial
-          v-if="language"
+          v-if="language" ref="trial"
           :slug="problem.slug" :version-id="problem.version.id" :language="language" :source="source" :samples="problem.samples"
           :disabled="versionStale || !languageAllowed"
           @login="prepareAnonymousDraft"

@@ -26,6 +26,7 @@ const router = createRouter({
       path: '/problems/:slug',
       name: 'problem-detail',
       component: () => import('@/views/ProblemDetailView.vue'),
+      meta: { fullWidth: true },
     },
     {
       path: '/problems/featured/lists/:listId?',
@@ -61,6 +62,7 @@ const router = createRouter({
       path: '/contests/:id/problems/:label',
       name: 'contest-problem',
       component: () => import('@/views/ContestProblemView.vue'),
+      meta: { fullWidth: true },
     },
     {
       path: '/contests/:id/standings',

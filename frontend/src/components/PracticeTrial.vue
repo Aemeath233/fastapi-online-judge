@@ -136,6 +136,8 @@ async function run() {
   }
 }
 
+defineExpose({ run })
+
 watch(
   [() => props.slug, () => props.versionId, () => props.samples, () => auth.user?.id, () => auth.sessionGeneration],
   ([slug, , , user, session], [oldSlug, , oldSamples, oldUser, oldSession]) => {

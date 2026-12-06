@@ -27,6 +27,22 @@ monaco.editor.defineTheme('oj-editor', {
   },
 })
 
+monaco.editor.defineTheme('oj-editor-light', {
+  base: 'vs',
+  inherit: true,
+  rules: [],
+  colors: {
+    'editor.background': '#fcfdfa',
+    'editor.foreground': '#182c27',
+    'editor.lineHighlightBackground': '#eef3ed',
+    'editorLineNumber.foreground': '#567369',
+    'editorLineNumber.activeForeground': '#182c27',
+    'editorIndentGuide.background1': '#d8e2d9',
+    'editor.selectionBackground': '#cfebdd',
+    'editorCursor.foreground': '#15634d',
+  },
+})
+
 export { monaco }
 
 export function languageId(key: string): string {

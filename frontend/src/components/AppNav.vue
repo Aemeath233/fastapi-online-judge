@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
+import { setTheme, siteTheme, type SiteTheme } from '@/composables/theme'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -63,6 +64,12 @@ async function onLogout(): Promise<void> {
       </nav>
 
       <div class="account">
+        <select class="theme-select" aria-label="外观" :value="siteTheme"
+          @change="setTheme(($event.currentTarget as HTMLSelectElement).value as SiteTheme)">
+          <option value="system">随系统</option>
+          <option value="light">浅色</option>
+          <option value="dark">深色</option>
+        </select>
         <template v-if="store.isAuthenticated">
           <details v-if="store.isAdmin" ref="adminMenu" class="menu" @keydown.esc="closeMenus">
             <summary class="menu-trigger">管理</summary>
@@ -282,5 +289,14 @@ async function onLogout(): Promise<void> {
     grid-area: 1 / 3;
     gap: 14px;
   }
+}
+.theme-select {
+  min-height: 32px;
+  padding-inline: 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .75rem;
 }
 </style>

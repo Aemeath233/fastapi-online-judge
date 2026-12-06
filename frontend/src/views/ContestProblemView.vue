@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
           :closable="false"
           title="当前比赛与题目没有共同允许的语言"
         />
-        <CodeEditor v-if="language" v-model="source" :language="language" :height="392" />
+        <CodeEditor v-if="language" v-model="source" :language="language" :height="392" @submit="onSubmit" />
         <div class="editor-footer">
           <p v-if="draftError" class="draft-hint" role="alert">{{ draftError }}</p>
           <div v-if="conflict" class="draft-recovery">

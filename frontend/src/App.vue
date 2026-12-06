@@ -49,7 +49,7 @@ onUnmounted(() => {
 <template>
   <div class="app-shell">
     <AppNav />
-    <main id="main-content" class="app-main">
+    <main id="main-content" class="app-main" :class="{ 'app-main--workspace': $route.meta.fullWidth }">
       <router-view />
     </main>
   </div>
@@ -69,5 +69,17 @@ onUnmounted(() => {
   box-sizing: border-box;
   margin: 0 auto;
   padding: clamp(24px, 4vw, 48px) var(--page-gutter) 56px;
+}
+.app-main--workspace {
+  max-width: none;
+  padding: 16px clamp(12px, 2vw, 28px);
+}
+
+@media (min-width: 820px) and (min-height: 540px) {
+  .app-main--workspace {
+    flex: 0 0 auto;
+    height: calc(100dvh - 65px);
+    overflow: hidden;
+  }
 }
 </style>
