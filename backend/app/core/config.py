@@ -91,6 +91,7 @@ class Settings(BaseSettings):
     judge_compile_proc_limit: int = 64
     judge_run_proc_limit: int = 16
     judge_stderr_bytes: int = 262144
+    judge_linux_native_stdio: bool = False
     judge_compile_log_bytes: int = 262144
     judge_budget_overhead_seconds: int = 5
     # 平台执行配置：默认连接 Linux 沙箱；Windows 原生判题须显式启用

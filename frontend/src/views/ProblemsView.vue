@@ -579,7 +579,7 @@ onBeforeUnmount(() => {
 
 .difficulty.hard {
   color: var(--danger);
-  background: #fae8e8;
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
 }
 
 .pager {

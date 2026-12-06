@@ -7,14 +7,13 @@ from uuid import UUID
 from app.core.config import get_settings
 from app.judge.client import GoJudgeClient, create_client
 from app.judge.compare import ns_to_ms
-from app.judge.execution import get_execution_profile
+from app.judge.execution import build_linux_stdio, get_execution_profile
 from app.judge.runner import (
     InfrastructureError,
     _has_size_error,
     _map_run_result,
     _merge_limits,
     _pick_file_id,
-    _shell_wrapper,
     compile_source,
 )
 from app.models import LanguageProfile, ProblemVersion
@@ -59,13 +58,12 @@ async def _run_trial_case(
             ]
             output_names, error_names = (output_path,), (error_path,)
         else:
-            blocks = max(2, output_limit * 3 // 1024)
-            args = [*execution.shell, _shell_wrapper(blocks), *spec.run_argv]
-            files = [{"fileId": input_id}]
-            output_names, error_names = (
-                (output_path, ".out", "w/.out"),
-                (error_path, ".err", "w/.err"),
+            stdio = build_linux_stdio(
+                execution, spec, input_id, output_limit, settings.judge_stderr_bytes,
+                native=settings.judge_linux_native_stdio,
             )
+            args, files = stdio.args, stdio.files
+            output_names, error_names = stdio.stdout_names, stdio.stderr_names
 
         destination = execution.artifact_destination(spec)
         copy_in = (
@@ -81,7 +79,7 @@ async def _run_trial_case(
                         "env": list(execution.run_env),
                         "files": files,
                         "copyIn": copy_in,
-                        "copyOutCached": [output_path, error_path],
+                        "copyOutCached": [output_names[0], error_names[0]],
                         "copyOutMax": output_limit * 2 + 65536,
                         "cpuLimit": limits["cpu_ms"] * 1_000_000,
                         "clockLimit": limits["wall_ms"] * 1_000_000,

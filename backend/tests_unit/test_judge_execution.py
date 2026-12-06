@@ -244,3 +244,36 @@ async def test_windows_downloads_only_stdout_and_deletes_stderr_cache(
     assert "/s" not in run_request["args"]
     assert run_request["args"][3:5] == [WINDOWS_PYTHON, "main.py"]
     assert run_request["copyOutCached"] == ["__oj_stdout.bin", "__oj_stderr.bin"]
+
+
+async def test_opt_in_native_linux_stdio_preserves_raw_output_and_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner.settings, "judge_linux_native_stdio", True)
+    monkeypatch.setattr(
+        runner, "execution_profile", build_execution_profile("linux", Settings(_env_file=None))
+    )
+    monkeypatch.setattr(runner, "_read_case_file", lambda storage_key, path: b"ok\n")
+
+    class NativeClient(_RecordingClient):
+        async def run(self, request: dict[str, Any]) -> JudgeResult:
+            self.requests.append(request)
+            return JudgeResult(status="Accepted", file_ids={"stdout": "out-1", "stderr": "err-1"})
+
+    client = NativeClient()
+    limits = {"cpu_ms": 1000, "wall_ms": 2000, "memory_bytes": 65536, "output_bytes": 1024}
+    argv = ["/usr/bin/python3", "main.py"]
+    ctx = SimpleNamespace(
+        profile=_profile("python3", source_filename="main.py", run_argv=argv),
+        version=SimpleNamespace(checker="exact"), limits=limits, storage_key="suite",
+    )
+    case = SimpleNamespace(id=1, input_key="001.in", answer_key="001.out", ordinal=1)
+    verdict, *_ = await runner._run_case(client, ctx, None, "print('ok')", case)
+    assert verdict == "AC"
+    cmd = client.requests[0]["cmd"][0]
+    assert cmd["args"] == argv
+    assert cmd["files"][:2] == [{"fileId": "input-1"}, {"name": "stdout", "max": 1025}]
+    assert cmd["copyOutCached"] == ["stdout", "stderr"]
+    assert cmd["cpuLimit"] == 1_000_000_000 and cmd["clockLimit"] == 2_000_000_000
+    assert cmd["memoryLimit"] == 65536 and cmd["procLimit"] > 0
+    assert sorted(client.deleted) == ["err-1", "input-1", "out-1"]

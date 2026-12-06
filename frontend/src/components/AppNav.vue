@@ -142,7 +142,7 @@ async function onLogout(): Promise<void> {
   place-items: center;
   border-radius: 8px;
   background: var(--accent-strong);
-  color: #e4f2df;
+  color: var(--on-accent);
   font: 600 0.85rem/1 var(--mono);
 }
 

@@ -1,7 +1,7 @@
 """平台执行配置：把编译/运行命令、工作路径、环境、产物与输出收集集中到两套配置。
 
-Linux 使用提交绑定的 language_profile 命令，由本配置提供 `/w` 沙箱环境、
-shell 输出重定向与 ulimit；Windows 原生模式使用平台专用 C++17/Python 命令，
+Linux 使用提交绑定的 language_profile 命令与 /w，并支持可选的原生文件描述符收集；
+Windows 原生模式使用平台专用 C++17/Python 命令，
 通过 cmd 重定向到文件后以 copyOutCached 取回原始字节。
 """
 
@@ -122,6 +122,46 @@ def build_execution_profile(
         output_paths=("/w/.out", "/w/.err"),
         # Linux 不在平台配置中内置语言命令，全部来自提交绑定的 language_profile。
         languages={},
+    )
+
+
+@dataclass(slots=True)
+class LinuxStdio:
+    args: list[str]
+    files: list[dict[str, int | str]]
+    stdout_names: tuple[str, ...]
+    stderr_names: tuple[str, ...]
+
+
+def build_linux_stdio(
+    execution: ExecutionProfile,
+    spec: LanguageSpec,
+    input_id: str,
+    output_limit: int,
+    stderr_limit: int,
+    *,
+    native: bool,
+) -> LinuxStdio:
+    """v1.14.0 named fd collectors can be returned as cached binary files."""
+    if native:
+        return LinuxStdio(
+            list(spec.run_argv),
+            [
+                {"fileId": input_id},
+                {"name": "stdout", "max": output_limit + 1},
+                {"name": "stderr", "max": max(stderr_limit, output_limit * 3)},
+            ],
+            ("stdout",),
+            ("stderr",),
+        )
+    out, err = execution.output_paths
+    blocks = max(2, output_limit * 3 // 1024)
+    wrapper = f'ulimit -f {blocks}; exec "$0" "$@" >/w/.out 2>/w/.err'
+    return LinuxStdio(
+        [*execution.shell, wrapper, *spec.run_argv],
+        [{"fileId": input_id}],
+        (out, ".out", "w/.out"),
+        (err, ".err", "w/.err"),
     )
 
 
