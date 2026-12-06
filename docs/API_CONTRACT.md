@@ -321,11 +321,13 @@ Verdict 语义与方案 §8.1 一致：
 | 方法 | 路由 | 查询/请求 | 成功 | 权限 |
 | --- | --- | --- | --- | --- |
 | GET | `/tags` | — | 200 `{items: Tag[]}` | 公开 |
-| GET | `/problems` | `page, page_size, q, difficulty[], tag[], practice_status?` | 200 分页 `ProblemListItem` | 公开，仅 `public+published`；`practice_status` 需登录 |
+| GET | `/problems` | `page, page_size, q, difficulty[], tag[], practice_status?, sort?, pick?` | 200 分页 `ProblemListItem` | 公开，仅 `public+published`；`practice_status` 需登录 |
 | GET | `/problems/{slug}` | — | 200 `ProblemDetail` / 404 | 公开；私有/草稿/归档 → 404 |
 | GET | `/languages` | — | 200 `{items: Language[]}` | 公开 |
 
 `practice_status` 仅允许 `solved`、`attempted`、`unattempted`，与 `q`、`difficulty[]`、`tag[]` 取交集并在分页前过滤。匿名或预会话传合法值返回 401 `AUTH_REQUIRED`；失效会话返回 401 `SESSION_EXPIRED`；非法枚举返回 422 `VALIDATION_ERROR`。`GET /problems` 的 200 响应统一发送 `Cache-Control: private, no-store`。
+
+`sort` 可选 `id_asc`（默认）、`id_desc`、`difficulty_asc`、`difficulty_desc`、`acceptance_asc`、`acceptance_desc`。在分页前排序；难度从简单到困难，暂无有效评测的题目按通过率排序时排在最后，同值按编号升序。`pick=true` 在过滤后的全集随机选一题，已登录时排除本人已通过的题，匿名时不检查个人进度。忽略页码与排序，返回至多一题（`page=page_size=1`），`total` 是候选总数。
 
 **Language**（`GET /languages`）
 
@@ -484,6 +486,10 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 轮询约定（前端）：每 2 秒，持续 60 秒后退避到 5 秒；`state=FINISHED` 终止；离开页面/隐藏/401 时停止。
 
 ---
+
+### 5.4 练习评测进度流
+
+`GET /submissions/{submission_id}/stream` 仅作者或管理员可读；匿名、其他账号、非练习提交或不存在统一 404。返回不缓存的 `text/event-stream`；每个 `progress` 事件的 JSON 为 `{ state, generation, completed, total }`。只统计当前运行已执行的测试点（不算 SKIPPED），无源码、用例数据、判定详情或内部 ID。客户端收到终态后通过既有详情接口读取判定；流不可用或超时则继续轮询。事件不持久化，数据库是唯一真相。比赛不使用该流。
 
 ## 6. 评测语义（current / effective / attempt / generation）
 

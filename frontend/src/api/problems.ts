@@ -54,7 +54,11 @@ export const PROBLEM_STATUS_LABELS: Record<ProblemStatus, string> = {
   archived: '已归档',
 }
 
+export type ProblemSort = 'id_asc' | 'id_desc' | 'difficulty_asc' | 'difficulty_desc' | 'acceptance_asc' | 'acceptance_desc'
+
 export interface PublicListParams {
+  sort?: ProblemSort
+  pick?: boolean
   q?: string
   difficulty?: Difficulty | null
   slugs?: string[]
@@ -79,6 +83,8 @@ export function listProblems(
   return apiFetch('/problems', {
     query: {
       q: params.q || undefined,
+      sort: params.sort,
+      pick: params.pick === true ? 'true' : undefined,
       difficulty: params.difficulty ?? undefined,
       slugs: params.slugs,
       ids: params.ids,

@@ -9,8 +9,10 @@ import {
   type Difficulty,
   type PracticeStatus,
   type ProblemListItem,
+  type ProblemSort,
   type Tag,
 } from '@/api/problems'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import { ApiError } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 
@@ -36,6 +38,55 @@ const errorMessage = ref('')
 const items = ref<ProblemListItem[]>([])
 const tags = ref<Tag[]>([])
 const total = ref(0)
+const sort = ref<ProblemSort | undefined>()
+const sortKeys = new Set<ProblemSort>([
+  'id_asc', 'id_desc', 'difficulty_asc', 'difficulty_desc', 'acceptance_asc', 'acceptance_desc',
+])
+const picking = ref(false)
+const pickMessage = ref('')
+let pickRequest: AbortController | undefined
+function cancelPick() {
+  pickRequest?.abort()
+  pickRequest = undefined
+  picking.value = false
+  pickMessage.value = ''
+}
+async function pickProblem() {
+  if (picking.value || applied.practiceStatus === 'solved') return
+  const request = new AbortController()
+  pickRequest = request
+  picking.value = true
+  pickMessage.value = ''
+  try {
+    const result = await listProblems({
+      q: applied.q || undefined, difficulty: applied.difficulty, tag: applied.tag,
+      practice_status: applied.practiceStatus, page_size: 1, pick: true,
+    }, { notifyUnauthorized: false, signal: request.signal })
+    if (request.signal.aborted) return
+    const match = result.items[0]
+    if (match) await router.push({ name: 'problem-detail', params: { slug: match.slug } })
+    else pickMessage.value = '当前筛选下没有未通过的题目。'
+  } catch {
+    if (!request.signal.aborted) pickMessage.value = '暂时无法随机选题，请重试。'
+  } finally {
+    if (!request.signal.aborted) picking.value = false
+  }
+}
+function toggleSort(key: 'id' | 'difficulty' | 'acceptance') {
+  cancelPick()
+  sort.value = sort.value === `${key}_asc` ? `${key}_desc`
+    : sort.value === `${key}_desc` ? undefined : `${key}_asc`
+  filters.page = 1
+  persistQuery()
+  void loadProblems()
+}
+function sortState(key: string) {
+  return sort.value === `${key}_asc` ? 'ascending' : sort.value === `${key}_desc` ? 'descending' : 'none'
+}
+function toggleTag(tag: string) {
+  filters.tag = applied.tag === tag ? null : tag
+  search()
+}
 
 const filters = reactive<{
   q: string
@@ -91,6 +142,7 @@ async function loadProblems() {
         practice_status: applied.practiceStatus,
         page: filters.page,
         page_size: filters.pageSize,
+        ...(sort.value ? { sort: sort.value } : {}),
       },
       // 401 交本页按请求有效性判断，避免旧请求提前清空当前账号
       { notifyUnauthorized: false, signal: request.signal },
@@ -132,6 +184,7 @@ function persistQuery(replace = false) {
     progress: applied.practiceStatus ?? undefined,
     page: filters.page > 1 ? String(filters.page) : undefined,
     size: filters.pageSize !== 20 ? String(filters.pageSize) : undefined,
+    sort: sort.value,
   }
   void (replace ? router.replace({ query }) : router.push({ query }))
 }
@@ -153,14 +206,19 @@ function restoreQuery(query: LocationQuery): boolean {
   const page = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1
   const requestedSize = Number(query.size)
   const pageSize = [20, 50, 100].includes(requestedSize) ? requestedSize : 20
-  if (JSON.stringify(next) === JSON.stringify(applied) &&
+  const nextSort = typeof query.sort === 'string' && sortKeys.has(query.sort as ProblemSort)
+    ? query.sort as ProblemSort : undefined
+  if (nextSort === sort.value && JSON.stringify(next) === JSON.stringify(applied) &&
     page === filters.page && pageSize === filters.pageSize) return false
+  cancelPick()
+  sort.value = nextSort
   applied = next
   Object.assign(filters, next, { page, pageSize })
   return true
 }
 
 function search() {
+  cancelPick()
   applied = {
     q: filters.q.trim(),
     difficulty: filters.difficulty,
@@ -174,6 +232,7 @@ function search() {
 }
 
 function reset() {
+  sort.value = undefined
   filters.q = ''
   filters.difficulty = null
   filters.tag = null
@@ -202,6 +261,7 @@ function acceptance(row: ProblemListItem): string {
 
 // 身份变化（登录/退出/换号/会话失效）：旧账号的列表与个人筛选立即作废，再按新身份重载。
 watch([currentIdentity, () => auth.sessionGeneration], () => {
+  cancelPick()
   requestSeq += 1 // 丢弃在途响应（成功、失败与 finally 均不得回填）
   applied = { ...applied, practiceStatus: null }
   filters.practiceStatus = null
@@ -226,6 +286,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelPick()
   requestSeq += 1 // 离页作废在途响应
   listRequest?.abort()
 })
@@ -275,8 +336,15 @@ onBeforeUnmount(() => {
       <div class="filter-actions">
         <el-button type="primary" native-type="submit">搜索</el-button>
         <el-button native-type="button" @click="reset">重置</el-button>
+        <el-button native-type="button" :loading="picking" :disabled="applied.practiceStatus === 'solved'"
+          @click="pickProblem">随机一题</el-button>
       </div>
     </form>
+    <p v-if="pickMessage" role="status" class="pick-message">{{ pickMessage }}</p>
+    <div v-if="tags.length" class="quick-tags" role="group" aria-label="快速选择标签">
+      <button v-for="tag in tags.slice(0, 12)" :key="tag.id" type="button"
+        :aria-pressed="filters.tag === tag.id" @click="toggleTag(tag.id)">{{ tag.name }}</button>
+    </div>
 
     <el-alert
       v-if="errorMessage"
@@ -296,10 +364,22 @@ onBeforeUnmount(() => {
       <table v-if="items.length" class="problem-table" aria-label="练习题目">
         <thead>
           <tr>
-            <th scope="col">题目</th>
-            <th scope="col">难度</th>
+            <th scope="col" :aria-sort="sortState('id')">
+              <button class="sort-button" type="button" @click="toggleSort('id')">
+                题目<span aria-hidden="true">{{ sortState('id') === 'ascending' ? ' ↑' : sortState('id') === 'descending' ? ' ↓' : ' ↕' }}</span>
+              </button>
+            </th>
+            <th scope="col" :aria-sort="sortState('difficulty')">
+              <button class="sort-button" type="button" @click="toggleSort('difficulty')">
+                难度<span aria-hidden="true">{{ sortState('difficulty') === 'ascending' ? ' ↑' : sortState('difficulty') === 'descending' ? ' ↓' : ' ↕' }}</span>
+              </button>
+            </th>
             <th v-if="isAuthenticated" scope="col">练习状态</th>
-            <th scope="col">通过率</th>
+            <th scope="col" :aria-sort="sortState('acceptance')">
+              <button class="sort-button" type="button" @click="toggleSort('acceptance')">
+                通过率<span aria-hidden="true">{{ sortState('acceptance') === 'ascending' ? ' ↑' : sortState('acceptance') === 'descending' ? ' ↓' : ' ↕' }}</span>
+              </button>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -330,7 +410,7 @@ onBeforeUnmount(() => {
           </tr>
         </tbody>
       </table>
-      <p v-else-if="loading" class="empty" role="status">正在加载题目…</p>
+      <LoadingSkeleton v-else-if="loading" label="正在加载题目" :rows="5" />
       <p v-else class="empty">没有符合条件的题目。试试修改或重置筛选。</p>
       <div v-if="total" class="pager">
         <el-pagination
@@ -439,7 +519,7 @@ onBeforeUnmount(() => {
 }
 
 .problem-table tbody tr:hover {
-  background: #f5f9f3;
+  background: var(--subtle);
 }
 
 .problem-link {
@@ -494,7 +574,7 @@ onBeforeUnmount(() => {
 .difficulty.medium,
 .practice-status.warning {
   color: var(--amber);
-  background: #f8ecd4;
+  background: color-mix(in srgb, var(--amber) 12%, var(--surface));
 }
 
 .difficulty.hard {
@@ -561,4 +641,14 @@ onBeforeUnmount(() => {
     overflow-wrap: anywhere;
   }
 }
+.sort-button, .quick-tags button {
+  border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.sort-button { padding: 0; white-space: nowrap; }
+.quick-tags { display: flex; gap: 8px; overflow-x: auto; padding: 5px 3px 12px; }
+.quick-tags button {
+  white-space: nowrap; border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px;
+}
+.quick-tags button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-strong); }
+.pick-message { color: var(--muted); }
 </style>

@@ -1306,6 +1306,34 @@
               ],
               "title": "Practice Status"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "id_asc",
+                "id_desc",
+                "difficulty_asc",
+                "difficulty_desc",
+                "acceptance_asc",
+                "acceptance_desc"
+              ],
+              "type": "string",
+              "default": "id_asc",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "pick",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Pick"
+            }
           }
         ],
         "responses": {
@@ -2442,6 +2470,49 @@
                     }
                   ],
                   "title": "Response Get Submission Api V1 Submissions  Submission Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{submission_id}/stream": {
+      "get": {
+        "tags": [
+          "submissions"
+        ],
+        "summary": "Stream Submission",
+        "description": "Practice progress for the submission owner or an administrator.",
+        "operationId": "stream_submission_api_v1_submissions__submission_id__stream_get",
+        "parameters": [
+          {
+            "name": "submission_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Submission Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }

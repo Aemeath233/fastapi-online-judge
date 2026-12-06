@@ -17,6 +17,7 @@ import {
 } from '@/api/submissions'
 import { isResultAccessError, isSubmissionTerminal as isTerminal, useRunPolling } from '@/composables/runPolling'
 import { useAuthStore } from '@/stores/auth'
+import { watchSubmissionProgress, type SubmissionProgress } from '@/composables/submissionProgress'
 
 type View = SubmissionDetail | SubmissionSummary
 
@@ -37,6 +38,8 @@ const detail = ref<SubmissionDetail | null>(null)
 const summary = ref<SubmissionSummary | null>(null)
 const errorMessage = ref('')
 const loading = ref(true)
+const liveProgress = ref<SubmissionProgress | null>(null)
+let closeLive: (() => void) | undefined
 let disposed = false
 
 class StaleResultError extends Error {}
@@ -123,7 +126,7 @@ const { start, stop, dispose, polling } = useRunPolling<View>({
 const current = computed(() => detail.value?.current_run ?? null)
 const effective = computed(() => detail.value?.effective_run ?? null)
 const state = computed<RunState>(
-  () => current.value?.state ?? summary.value?.state ?? props.initialState,
+  () => current.value?.state ?? summary.value?.state ?? liveProgress.value?.state ?? props.initialState,
 )
 const verdict = computed<Verdict | null>(
   () => current.value?.verdict ?? summary.value?.verdict ?? props.initialVerdict ?? null,
@@ -144,6 +147,9 @@ const acceptedCases = computed(
 )
 const passedText = computed(() => {
   if (!finished.value) {
+    if (liveProgress.value?.state === 'RUNNING' && liveProgress.value.total > 0) {
+      return `已评测 ${liveProgress.value.completed} / ${liveProgress.value.total} 个测试点`
+    }
     return acceptedCases.value > 0 ? `已通过 ${acceptedCases.value} 个测试点` : ''
   }
   if (caseResults.value.length === 0) return ''
@@ -185,18 +191,39 @@ function retry(): void {
   start()
 }
 
-onMounted(start)
+onMounted(() => {
+  if (props.context !== 'practice' || props.initialState === 'FINISHED' || !ownsResult()) {
+    start()
+    return
+  }
+  closeLive = watchSubmissionProgress(props.submissionId, {
+    progress(value) {
+      if (!ownsResult()) return
+      liveProgress.value = value
+      loading.value = false
+    },
+    fallback() {
+      if (!ownsResult()) return
+      liveProgress.value = null
+      start()
+    },
+  })
+})
 watch(ownsResult, (owned) => {
-  if (!owned) stop()
+  if (!owned) {
+    closeLive?.()
+    stop()
+  }
 })
 onBeforeUnmount(() => {
   disposed = true
+  closeLive?.()
   dispose()
 })
 </script>
 
 <template>
-  <section v-if="ownsResult()" class="inline-result" aria-live="polite">
+  <section v-if="ownsResult()" class="inline-result" :data-verdict="finished ? verdict : null" aria-live="polite">
     <div class="result-head">
       <span class="result-title">本次提交 #{{ submissionId }}</span>
       <el-tag :type="statusType" size="small">{{ statusLabel }}</el-tag>
@@ -214,6 +241,11 @@ onBeforeUnmount(() => {
       <span v-if="passedText">{{ passedText }}</span>
       <span v-if="loading">正在读取评测详情…</span>
     </p>
+    <div v-if="!finished" class="judge-progress">
+      <progress v-if="liveProgress?.state === 'RUNNING' && liveProgress.total > 0"
+        :value="liveProgress.completed" :max="liveProgress.total" aria-label="测试点进度" />
+      <progress v-else aria-label="等待评测" />
+    </div>
 
     <p v-if="errorMessage" class="result-error">
       {{ errorMessage }}
@@ -227,7 +259,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .inline-result {
   padding: 16px;
+  border-inline-start: 3px solid transparent;
 }
+
+.inline-result[data-verdict='AC'] { border-inline-start-color: var(--accent); }
+.inline-result[data-verdict='TLE'], .inline-result[data-verdict='MLE'] { border-inline-start-color: var(--amber); }
+.inline-result[data-verdict]:not([data-verdict='AC']):not([data-verdict='TLE']):not([data-verdict='MLE']) {
+  border-inline-start-color: var(--danger);
+}
+.judge-progress { margin-block-start: 9px; }
+.judge-progress progress { display: block; width: min(100%, 220px); height: 5px; accent-color: var(--accent); }
 
 .result-head {
   display: flex;

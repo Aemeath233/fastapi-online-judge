@@ -1,0 +1,31 @@
+name: API contract drift
+on:
+  push:
+    paths: ["backend/**", "frontend/**", "docs/openapi.json", ".github/workflows/api-contract.yml"]
+  pull_request:
+    paths: ["backend/**", "frontend/**", "docs/openapi.json", ".github/workflows/api-contract.yml"]
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.19"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: uv sync --frozen --python 3.12
+        working-directory: backend
+      - run: uv run --no-sync python tools/generate_openapi.py --check
+        working-directory: backend
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm gen:api
+        working-directory: frontend
+      - run: git diff --exit-code -- frontend/src/api/schema.d.ts

@@ -9,8 +9,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request
 from sqlalchemy import and_, func, or_, select
+from starlette.responses import StreamingResponse
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
+from app.api.submission_stream import submission_progress_response
 from app.core.errors import AppError
 from app.models import JudgeRun, LanguageProfile, Problem, Submission, User
 from app.schemas.common import Page, parse_positive_big_id
@@ -192,6 +194,16 @@ async def get_submission(
     if problem is None or problem.visibility != "public" or problem.status != "published":
         raise AppError("NOT_FOUND", "提交不存在", 404)
     return await submission_service.summary_for(db, submission, current)
+
+
+@router.get(
+    "/{submission_id}/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
+async def stream_submission(submission_id: str, request: Request) -> StreamingResponse:
+    """Practice progress for the submission owner or an administrator."""
+    return await submission_progress_response(request, submission_id)
 
 
 @router.get("/{submission_id}/source", response_model=SubmissionSource)

@@ -10,6 +10,7 @@ interface Row extends RecentDraft {
   slug: string
 }
 
+const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
 const auth = useAuthStore()
 const rows = shallowRef<Row[]>([])
 const loading = ref(false)
@@ -27,7 +28,7 @@ async function load() {
   failed.value = false
   loading.value = false
   const recent = id ? recentPracticeDrafts(id) : []
-  legacy.value = id ? legacyPracticeDrafts(id) : []
+  legacy.value = id && !props.compact ? legacyPracticeDrafts(id) : []
   if (!recent.length) return
   loading.value = true
   try {
@@ -38,8 +39,9 @@ async function load() {
     const problems = new Map(result.items.map((item) => [String(item.id), item]))
     rows.value = recent.flatMap((draft) => {
       const problem = problems.get(draft.problemId)
-      return problem ? [{ ...draft, title: problem.title, slug: problem.slug }] : []
-    }).slice(0, 5)
+      return problem && (!props.compact || problem.my_practice_status !== 'solved')
+        ? [{ ...draft, title: problem.title, slug: problem.slug }] : []
+    }).slice(0, props.compact ? 2 : 5)
   } catch {
     if (current()) failed.value = true
   } finally {
@@ -52,7 +54,7 @@ onBeforeUnmount(() => { sequence += 1 })
 </script>
 
 <template>
-  <section class="recent" aria-labelledby="recent-practice-title">
+  <section class="recent" :class="{ 'is-compact': compact }" aria-labelledby="recent-practice-title">
     <h2 id="recent-practice-title">继续做题</h2>
     <p v-if="loading" role="status">正在读取草稿对应的题目…</p>
     <p v-else-if="failed" role="alert">
@@ -89,6 +91,7 @@ onBeforeUnmount(() => { sequence += 1 })
   border-radius: var(--radius);
   background: var(--surface);
 }
+.recent.is-compact { margin: 0; color: var(--ink); box-shadow: var(--shadow-sm); }
 .recent h2 { margin: 0; font-size: 17px; }
 .recent p, .recent li span { color: var(--muted); font-size: .8125rem; }
 .recent ul { padding: 0; margin: 10px 0 0; list-style: none; }

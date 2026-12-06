@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
+import RecentPractice from '@/components/RecentPractice.vue'
+import PracticeProgress from '@/components/PracticeProgress.vue'
+import SubmissionActivity from '@/components/SubmissionActivity.vue'
+import { useAuthStore } from '@/stores/auth'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import { listContests, type ContestListItem } from '@/api/contests'
 import { listProblems, type ProblemListItem } from '@/api/problems'
 
+const auth = useAuthStore()
 const starterProblems = ref<ProblemListItem[]>([])
 const contests = ref<ContestListItem[]>([])
 const readingProblems = ref(true)
@@ -59,12 +65,13 @@ onMounted(() => {
         </div>
       </div>
 
-      <section class="starter" aria-labelledby="starter-title" :aria-busy="readingProblems">
+      <RecentPractice v-if="auth.isAuthenticated" compact />
+      <section v-else class="starter" aria-labelledby="starter-title" :aria-busy="readingProblems">
         <div class="starter-head">
           <h2 id="starter-title">入门练习</h2>
           <span>简单</span>
         </div>
-        <p v-if="readingProblems" class="starter-state" role="status">正在加载题目…</p>
+        <LoadingSkeleton v-if="readingProblems" label="正在加载题目" />
         <div v-else-if="problemsFailed" class="starter-state" role="status">
           <span>暂时无法读取题目。</span>
           <button type="button" class="text-button" @click="loadStarterProblems">重试</button>
@@ -82,13 +89,18 @@ onMounted(() => {
       </section>
     </section>
 
+    <div v-if="auth.isAuthenticated" class="home-practice">
+      <PracticeProgress />
+      <SubmissionActivity />
+    </div>
+
     <section class="home-contests" aria-labelledby="recent-contests" :aria-busy="readingContests">
       <div class="contests-head">
         <h2 id="recent-contests">近期比赛</h2>
         <router-link to="/contests">全部比赛</router-link>
       </div>
       <div class="contest-content">
-        <p v-if="readingContests" class="contest-state" role="status">正在加载比赛…</p>
+        <LoadingSkeleton v-if="readingContests" label="正在加载比赛" />
         <template v-else>
           <ul v-if="contests.length" class="contest-list">
             <li v-for="contest in contests" :key="contest.id">
@@ -118,6 +130,8 @@ onMounted(() => {
   gap: clamp(32px, 5vw, 56px);
 }
 
+.home-practice { display: grid; gap: 12px; min-width: 0; }
+.home-practice > * { min-width: 0; }
 .home-hero {
   display: grid;
   gap: 28px 40px;
@@ -152,7 +166,7 @@ onMounted(() => {
 .hero-primary {
   --accent: #d6ebcc;
   --accent-strong: #eaf5e5;
-  color: #183b30;
+  --on-accent: #183b30;
 }
 
 .hero-link {
@@ -166,6 +180,7 @@ onMounted(() => {
   border-radius: 12px;
   background: var(--surface);
   color: var(--ink);
+  box-shadow: var(--shadow-sm);
 }
 
 .starter-head,

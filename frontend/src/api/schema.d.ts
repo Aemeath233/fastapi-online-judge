@@ -734,6 +734,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/submissions/{submission_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Submission
+         * @description Practice progress for the submission owner or an administrator.
+         */
+        get: operations["stream_submission_api_v1_submissions__submission_id__stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/submissions/{submission_id}/source": {
         parameters: {
             query?: never;
@@ -4426,6 +4446,8 @@ export interface operations {
                 slugs?: string[] | null;
                 ids?: string[] | null;
                 practice_status?: ("solved" | "attempted" | "unattempted") | null;
+                sort?: "id_asc" | "id_desc" | "difficulty_asc" | "difficulty_desc" | "acceptance_asc" | "acceptance_desc";
+                pick?: boolean;
             };
             header?: never;
             path?: never;
@@ -5030,6 +5052,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SubmissionSummary"] | components["schemas"]["SubmissionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_submission_api_v1_submissions__submission_id__stream_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
             /** @description Validation Error */

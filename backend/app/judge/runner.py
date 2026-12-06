@@ -44,6 +44,7 @@ from app.judge.locks import (
 from app.judge.locks import (
     submission_id_for_run as _submission_id_for_run,
 )
+from app.judge.progress import signal_progress
 from app.models import (
     JudgeCaseResult,
     JudgeRun,
@@ -766,6 +767,7 @@ async def execute_run(run_id: int) -> str:
     heartbeat = asyncio.create_task(_heartbeat_loop(run_id, token, stop, lost))
     started = time.monotonic()
     try:
+        await signal_progress(run_id)
         outcome = await _execute_attempt(run_id, token, lost, started)
         if outcome == "published":
             await _invalidate_after_commit(run_id)
@@ -805,6 +807,7 @@ async def execute_run(run_id: int) -> str:
     finally:
         stop.set()
         await heartbeat
+        await signal_progress(run_id)
 
 
 async def _execute_attempt(run_id: int, token: str, lost: asyncio.Event, started: float) -> str:
@@ -851,6 +854,7 @@ async def _execute_attempt(run_id: int, token: str, lost: asyncio.Event, started
                     signal,
                 ):
                     raise InfrastructureError("LEASE_LOST", "测试点写入被拒绝")
+                await signal_progress(run_id)
                 if verdict != "AC":
                     final_verdict = verdict
                     remaining = ctx.cases[index + 1 :]

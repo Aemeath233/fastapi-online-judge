@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from random import randrange
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import Field
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
@@ -58,6 +59,31 @@ def _escape_like(value: str) -> str:
 
 
 _COMPLETED_VERDICTS = ("AC", "WA", "CE", "TLE", "MLE", "OLE", "RE")
+ProblemSort = Literal[
+    "id_asc", "id_desc", "difficulty_asc", "difficulty_desc", "acceptance_asc", "acceptance_desc"
+]
+
+
+def _public_practice_counts():
+    return (
+        select(
+            Submission.problem_id,
+            func.count(Submission.id).label("submission_count"),
+            func.count(JudgeRun.id).filter(JudgeRun.verdict == "AC").label("accepted_count"),
+        )
+        .join(JudgeRun, JudgeRun.id == Submission.effective_run_id)
+        .join(User, User.id == Submission.user_id)
+        .join(Problem, Problem.id == Submission.problem_id)
+        .where(
+            Submission.context == "practice",
+            JudgeRun.verdict.in_(_COMPLETED_VERDICTS),
+            User.role == "user",
+            User.status == "active",
+            Problem.visibility == "public",
+            Problem.status == "published",
+        )
+        .group_by(Submission.problem_id)
+    )
 
 
 async def _solution_problem_id(db: DbSession, slug: str) -> int:
@@ -214,6 +240,8 @@ async def list_problems(
     ] = None,
     ids: Annotated[list[PositiveBigId] | None, Query(max_length=20)] = None,
     practice_status: Annotated[PracticeStatus | None, Query()] = None,
+    sort: ProblemSort = "id_asc",
+    pick: bool = False,
 ) -> Page[ProblemListItem]:
     response.headers["Cache-Control"] = "private, no-store"
     if practice_status is not None and user is None:
@@ -262,16 +290,34 @@ async def list_problems(
         else:
             stmt = stmt.where(~has_practice)
 
+    if pick and user is not None:
+        stmt = stmt.where(~_practice_ac_exists(user.id))
+
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-    rows = (
-        (
-            await db.execute(
-                stmt.order_by(Problem.id).offset((page - 1) * page_size).limit(page_size)
+    if pick:
+        # Select a random offset within the same snapshot, without sorting the catalogue by random.
+        page = page_size = 1
+        if not total:
+            return Page(items=[], total=0, page=page, page_size=page_size)
+        stmt = stmt.order_by(Problem.id).offset(randrange(total)).limit(1)
+    else:
+        if sort.startswith("difficulty_"):
+            difficulty_rank = case(
+                {"easy": 0, "medium": 1, "hard": 2}, value=Problem.difficulty, else_=3
             )
-        )
-        .scalars()
-        .all()
-    )
+            order = difficulty_rank.desc() if sort.endswith("_desc") else difficulty_rank.asc()
+        elif sort.startswith("acceptance_"):
+            candidates = stmt.with_only_columns(Problem.id)
+            counts = (
+                _public_practice_counts().where(Submission.problem_id.in_(candidates)).subquery()
+            )
+            stmt = stmt.outerjoin(counts, counts.c.problem_id == Problem.id)
+            rate = counts.c.accepted_count / func.nullif(counts.c.submission_count, 0)
+            order = (rate.desc() if sort.endswith("_desc") else rate.asc()).nulls_last()
+        else:
+            order = Problem.id.desc() if sort == "id_desc" else Problem.id.asc()
+        stmt = stmt.order_by(order, Problem.id).offset((page - 1) * page_size).limit(page_size)
+    rows = (await db.execute(stmt)).scalars().all()
     problem_ids = [p.id for p in rows]
     tag_map = await tags_for_problems(db, problem_ids)
 
@@ -280,26 +326,7 @@ async def list_problems(
     if problem_ids:
         count_rows = (
             await db.execute(
-                select(
-                    Submission.problem_id,
-                    func.count(Submission.id).label("submission_count"),
-                    func.count(JudgeRun.id)
-                    .filter(JudgeRun.verdict == "AC")
-                    .label("accepted_count"),
-                )
-                .join(JudgeRun, JudgeRun.id == Submission.effective_run_id)
-                .join(User, User.id == Submission.user_id)
-                .join(Problem, Problem.id == Submission.problem_id)
-                .where(
-                    Submission.problem_id.in_(problem_ids),
-                    Submission.context == "practice",
-                    JudgeRun.verdict.in_(_COMPLETED_VERDICTS),
-                    User.role == "user",
-                    User.status == "active",
-                    Problem.visibility == "public",
-                    Problem.status == "published",
-                )
-                .group_by(Submission.problem_id)
+                _public_practice_counts().where(Submission.problem_id.in_(problem_ids))
             )
         ).all()
         public_counts = {
