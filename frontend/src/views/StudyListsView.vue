@@ -8,6 +8,8 @@ import {
   createStudyList, deleteStudyList, getStudyList, getStudyLists, renameStudyList,
   setStudyMembership, type StudyListDetail, type StudyListSummary,
 } from '@/api/studyLists'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
+import OjIcon, { type OjIconName } from '@/components/OjIcon.vue'
 import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
@@ -28,7 +30,17 @@ let generation = 0
 const studyRead = useLatestRead()
 
 const captions = { solved: '已通过', attempted: '已尝试', unattempted: '未开始' }
+const captionIcons: Record<keyof typeof captions, OjIconName> = {
+  solved: 'check-circle',
+  attempted: 'clock',
+  unattempted: 'circle',
+}
 const pages = computed(() => Math.ceil((detail.value?.total ?? 0) / (detail.value?.page_size ?? 20)))
+
+const progressPercent = computed(() => {
+  if (!detail.value || !detail.value.list.total) return 0
+  return Math.min(100, Math.round((detail.value.list.solved / detail.value.list.total) * 100))
+})
 
 function scope() {
   const ticket = generation
@@ -169,20 +181,26 @@ onBeforeUnmount(() => { generation += 1 })
 
 <template>
   <section class="study-lists">
-    <header class="page-head lists-head">
+    <header class="page-head lists-head oj-stagger" style="--stagger: 0">
       <div>
-        <router-link class="parent-link" :to="{ name: 'profile' }">个人中心</router-link>
+        <router-link class="parent-link" :to="{ name: 'profile' }">← 个人中心</router-link>
         <h1 class="page-title">我的题单</h1>
       </div>
-      <button type="button" class="oj-button oj-button--primary" :disabled="busy"
-        @click="openName('create')">新建题单</button>
+      <button type="button" class="oj-button oj-button--primary" :disabled="busy" @click="openName('create')">
+        <OjIcon name="bookmark" :size="15" />
+        <span>新建题单</span>
+      </button>
     </header>
 
-    <div class="layout">
+    <div class="layout oj-stagger" style="--stagger: 1">
       <nav v-if="summaries.length" class="list-nav" aria-label="题单">
-        <router-link v-for="item in summaries" :key="item.id" class="list-link"
+        <router-link
+          v-for="item in summaries"
+          :key="item.id"
+          class="list-link"
           :aria-current="item.id === listId ? 'page' : undefined"
-          :to="listLocation(item.id)">
+          :to="listLocation(item.id)"
+        >
           <span>{{ item.name }}</span><span class="numbers">{{ item.solved }}/{{ item.total }}</span>
         </router-link>
       </nav>
@@ -195,7 +213,7 @@ onBeforeUnmount(() => { generation += 1 })
       </label>
 
       <div class="list-body">
-        <p v-if="loading && !detail" role="status">正在读取题单…</p>
+        <LoadingSkeleton v-if="loading && !detail" label="正在读取题单…" :rows="4" />
         <div v-if="loadError" class="feedback">
           <p class="error" role="alert">{{ loadError }}</p>
           <button type="button" class="oj-button" @click="load(detail?.page)">重试</button>
@@ -206,11 +224,25 @@ onBeforeUnmount(() => { generation += 1 })
             <div>
               <h2>{{ detail.list.name }}</h2>
               <p class="progress-label">已通过 <strong>{{ detail.list.solved }} / {{ detail.list.total }}</strong></p>
-              <progress :value="detail.list.solved" :max="detail.list.total || 1" aria-label="题单通过进度" />
+              <div
+                class="oj-progress-track progress-track"
+                role="progressbar"
+                aria-label="题单通过进度"
+                :aria-valuenow="detail.list.solved"
+                :aria-valuemax="detail.list.total || 1"
+              >
+                <div class="oj-progress-fill" :style="{ width: `${progressPercent}%` }" />
+              </div>
             </div>
             <div class="actions">
-              <router-link v-if="detail.next_problem" class="oj-button oj-button--primary"
-                :to="`/problems/${detail.next_problem.slug}`">做下一题</router-link>
+              <router-link
+                v-if="detail.next_problem"
+                class="oj-button oj-button--primary"
+                :to="`/problems/${detail.next_problem.slug}`"
+              >
+                <span>做下一题</span>
+                <OjIcon name="arrow-up-right" :size="14" />
+              </router-link>
               <button v-if="listId !== 'favorites'" type="button" class="oj-button" :disabled="busy"
                 @click="openName('rename')">改名</button>
               <button v-if="listId !== 'favorites'" type="button" class="oj-button danger" :disabled="busy"
@@ -221,11 +253,17 @@ onBeforeUnmount(() => { generation += 1 })
             <p>题单里还没有可练习的题目。</p>
             <router-link :to="{ name: 'problems' }">去题库挑题</router-link>
           </div>
-          <p v-else-if="!detail.next_problem" class="completed">这份题单已全部通过。</p>
+          <p v-else-if="!detail.next_problem" class="completed">
+            <OjIcon name="check-circle" :size="15" />
+            <span>这份题单已全部通过。</span>
+          </p>
           <ul v-if="detail.items.length" class="problem-rows">
-            <li v-for="problem in detail.items" :key="problem.id" class="problem-row">
+            <li v-for="(problem, index) in detail.items" :key="problem.id" class="problem-row oj-stagger" :style="{ '--stagger': Math.min(index, 12) }">
               <router-link class="problem-link" :to="`/problems/${problem.slug}`">{{ problem.title }}</router-link>
-              <span class="progress-status" :data-status="problem.practice_status">{{ captions[problem.practice_status] }}</span>
+              <span class="progress-status" :data-status="problem.practice_status">
+                <OjIcon :name="captionIcons[problem.practice_status]" :size="13" />
+                <span>{{ captions[problem.practice_status] }}</span>
+              </span>
               <button type="button" class="oj-button remove" :disabled="busy || loading"
                 :aria-label="`移除 ${problem.title}`" @click="removeProblem(problem.id)">移除</button>
             </li>
@@ -241,8 +279,11 @@ onBeforeUnmount(() => { generation += 1 })
       </div>
     </div>
 
-    <el-dialog v-model="nameDialog" :title="dialogMode === 'create' ? '新建题单' : '重命名题单'"
-      width="min(430px, calc(100vw - 32px))">
+    <el-dialog
+      v-model="nameDialog"
+      :title="dialogMode === 'create' ? '新建题单' : '重命名题单'"
+      width="min(430px, calc(100vw - 32px))"
+    >
       <form class="name-form" @submit.prevent="saveName">
         <label>题单名称 <input v-model="name" maxlength="40" required :disabled="busy" /></label>
         <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
@@ -268,13 +309,21 @@ onBeforeUnmount(() => { generation += 1 })
 }
 
 .parent-link {
-  font-size: .8125rem;
+  display: inline-block;
+  margin-bottom: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.parent-link:hover {
+  text-decoration: underline;
   text-underline-offset: 3px;
 }
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(180px, 235px) minmax(0, 1fr);
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
   align-items: start;
   gap: 18px;
 }
@@ -284,10 +333,11 @@ onBeforeUnmount(() => { generation += 1 })
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
-.list-nav { padding: 6px; }
-.list-body { padding: clamp(14px, 3vw, 24px); }
+.list-nav { padding: 8px; }
+.list-body { padding: clamp(16px, 3vw, 24px); }
 .mobile-select { display: none; }
 
 .list-link {
@@ -296,12 +346,13 @@ onBeforeUnmount(() => { generation += 1 })
   gap: 9px;
   min-height: 43px;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: 7px;
+  padding: 6px 11px;
+  border-radius: 9px;
   box-sizing: border-box;
   overflow-wrap: anywhere;
   color: var(--ink);
   text-decoration: none;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .list-link:hover { background: var(--subtle); }
@@ -309,12 +360,12 @@ onBeforeUnmount(() => { generation += 1 })
 .list-link[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--accent-strong);
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .numbers, .progress-label, .pagination {
   color: var(--muted);
-  font-size: .8125rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -323,38 +374,88 @@ onBeforeUnmount(() => { generation += 1 })
 .detail-head h2 {
   margin: 0;
   font-size: clamp(1.25rem, 2.6vw, 1.6rem);
+  font-weight: 800;
   overflow-wrap: anywhere;
 }
 
 .detail-head > div:first-child { min-width: 0; }
-.progress-label { margin: 3px 0; }
-progress { display: block; width: min(205px, 100%); accent-color: var(--accent); }
+.progress-label { margin: 5px 0 6px; }
+.progress-label strong { color: var(--accent-strong); font-family: var(--mono); }
+.progress-track { width: min(220px, 100%); }
 
 .problem-rows {
-  margin: 17px 0 0;
+  margin: 18px 0 0;
   padding: 0;
   list-style: none;
 }
 
 .problem-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(68px, auto) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px 14px;
   align-items: center;
-  padding: 11px 0;
+  padding: 12px 0;
   border-top: 1px solid var(--line);
 }
 
-.problem-link { color: var(--ink); overflow-wrap: anywhere; text-underline-offset: 3px; }
-.problem-link:hover { color: var(--accent); }
-.progress-status { color: var(--muted); font-size: .8125rem; white-space: nowrap; }
-.progress-status[data-status='solved'], .completed { color: var(--accent); }
-.progress-status[data-status='attempted'] { color: var(--amber); }
-.remove { min-height: 34px; padding: 3px 10px; }
-.empty { margin-top: 15px; border-top: 1px solid var(--line); }
+.problem-link {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.problem-link:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.progress-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.progress-status[data-status='solved'] {
+  color: var(--easy);
+  background: var(--easy-bg);
+  border-color: var(--easy-border);
+}
+
+.progress-status[data-status='attempted'] {
+  color: var(--medium);
+  background: var(--medium-bg);
+  border-color: var(--medium-border);
+}
+
+.completed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--easy-bg);
+  border: 1px solid var(--easy-border);
+  color: var(--easy);
+  font-size: 0.85rem;
+  font-weight: 650;
+}
+
+.remove { min-height: 34px; padding: 4px 11px; font-size: 0.8rem; }
+.empty { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .empty p { color: var(--muted); }
 .error, .danger { color: var(--danger); }
-.pagination { justify-content: flex-end; margin-top: 12px; }
+.pagination { justify-content: flex-end; margin-top: 14px; }
 .name-form, .name-form label { display: grid; gap: 8px; }
 .name-form .actions { justify-content: flex-end; }
 
@@ -362,18 +463,16 @@ progress { display: block; width: min(205px, 100%); accent-color: var(--accent);
   box-sizing: border-box;
   width: 100%;
   min-height: 42px;
-  padding: 6px 9px;
+  padding: 6px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--ink);
 }
 
-.oj-button:disabled { opacity: .55; }
-
 @media (max-width: 710px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .list-nav { display: none; }
-  .mobile-select { display: grid; gap: 4px; font-size: .875rem; }
+  .mobile-select { display: grid; gap: 4px; font-size: 0.875rem; }
 }
 </style>

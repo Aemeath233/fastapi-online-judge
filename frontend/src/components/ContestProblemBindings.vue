@@ -413,6 +413,7 @@ onBeforeUnmount(() => {
         :data="pickerItems"
         size="small"
         empty-text="没有匹配的已发布题目"
+        class="oj-table"
       >
         <el-table-column prop="title" label="标题" min-width="180" />
         <el-table-column prop="slug" label="编号" min-width="140" />
@@ -454,8 +455,16 @@ onBeforeUnmount(() => {
 }
 
 .binding-row {
-  padding: 8px 0;
-  border-bottom: 1px dashed #e5e6eb;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  transition: border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
+}
+
+.binding-row:hover {
+  border-color: var(--line-strong);
 }
 
 .binding-line {
@@ -469,6 +478,12 @@ onBeforeUnmount(() => {
   width: 84px;
 }
 
+.binding-label :deep(input) {
+  font-family: var(--mono);
+  font-weight: 600;
+  text-align: center;
+}
+
 .problem-cell {
   display: flex;
   flex-direction: column;
@@ -478,13 +493,18 @@ onBeforeUnmount(() => {
 
 .problem-title {
   font-size: 14px;
-  color: #1f2329;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .problem-slug,
 .muted {
   font-size: 12px;
-  color: #86909c;
+  color: var(--muted);
+}
+
+.problem-slug {
+  font-family: var(--mono);
 }
 
 .binding-version {

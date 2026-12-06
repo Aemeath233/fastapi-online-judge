@@ -13,6 +13,8 @@ import {
   type BatchRejudgeResponse,
 } from '@/api/adminOps'
 import { ApiError } from '@/api/http'
+import AnimatedNumber from '@/components/AnimatedNumber.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { IdempotentSubmitter } from '@/composables/submission'
 import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
@@ -189,17 +191,17 @@ onMounted(() => {
 </script>
 
 <template>
-  <section v-loading="loading" class="ops-view">
+  <section v-loading="loading" class="ops-view oj-fade-up">
     <header class="head">
       <div>
-        <h2>运维概览</h2>
+        <h2><OjIcon name="sliders" :size="20" />运维概览</h2>
         <p class="meta">
-          生成时间：{{ formatTime(overview?.generated_at) }}
+          生成时间：<span class="tabular-time">{{ formatTime(overview?.generated_at) }}</span>
           <span class="divider">·</span>
           队列、SE 与沙箱健康
         </p>
       </div>
-      <el-button @click="refreshAll">刷新</el-button>
+      <el-button class="oj-pressable" @click="refreshAll"><OjIcon name="rotate" :size="14" />刷新</el-button>
     </header>
 
     <el-alert
@@ -211,61 +213,62 @@ onMounted(() => {
     />
 
     <template v-if="overview">
-      <div class="cards">
-        <div class="card">
+      <div class="cards oj-stagger">
+        <div class="card oj-card-interactive">
           <span class="label">待判提交</span>
-          <strong>{{ overview.queue.pending_runs }}</strong>
+          <strong class="metric"><AnimatedNumber :value="overview.queue.pending_runs" /></strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive">
           <span class="label">排队中</span>
-          <strong>{{ overview.queue.queued_runs }}</strong>
+          <strong class="metric"><AnimatedNumber :value="overview.queue.queued_runs" /></strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive">
           <span class="label">评测中</span>
-          <strong>{{ overview.queue.running_runs }}</strong>
+          <strong class="metric"><AnimatedNumber :value="overview.queue.running_runs" /></strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive" :class="{ 'card--warn': overview.queue.retrying_runs > 0 }">
           <span class="label">重试中</span>
-          <strong>{{ overview.queue.retrying_runs }}</strong>
+          <strong class="metric"><AnimatedNumber :value="overview.queue.retrying_runs" /></strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive">
           <span class="label">未投递消息</span>
-          <strong>{{ overview.queue.unpublished_outbox }}</strong>
+          <strong class="metric"><AnimatedNumber :value="overview.queue.unpublished_outbox" /></strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive" :class="{ 'card--danger': overview.queue.unacknowledged_system_errors > 0 }">
           <span class="label">未确认 SE</span>
-          <strong>{{ overview.queue.unacknowledged_system_errors }}</strong>
+          <strong class="metric"><AnimatedNumber :value="overview.queue.unacknowledged_system_errors" /></strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive">
           <span class="label">最久排队</span>
-          <strong>{{ formatWait(overview.queue.oldest_queued_seconds) }}</strong>
+          <strong class="metric">{{ formatWait(overview.queue.oldest_queued_seconds) }}</strong>
         </div>
-        <div class="card">
+        <div class="card oj-card-interactive" :class="overview.judge.status === 'ok' ? 'card--ok' : 'card--danger'">
           <span class="label">go-judge</span>
-          <el-tag :type="overview.judge.status === 'ok' ? 'success' : 'danger'" size="small">
-            {{ overview.judge.status === 'ok' ? overview.judge.version : '不可用' }}
-          </el-tag>
-          <span class="hint">
+          <div class="judge-pill" :class="overview.judge.status === 'ok' ? 'judge-pill--ok' : 'judge-pill--down'">
+            <span class="health-dot" :class="{ 'oj-pulse-ring': overview.judge.status === 'ok' }" aria-hidden="true" />
+            <span>{{ overview.judge.status === 'ok' ? overview.judge.version : '不可用' }}</span>
+          </div>
+          <span class="hint tabular-time">
             {{ overview.judge.latency_ms ?? '—' }} ms
             {{ overview.judge.error ? `· ${overview.judge.error}` : '' }}
           </span>
         </div>
       </div>
 
-      <section class="block">
+      <section class="block oj-fade-up">
         <h3>最近系统错误</h3>
-        <el-table :data="overview.recent_system_errors" size="small" empty-text="暂无 SE">
+        <el-table :data="overview.recent_system_errors" size="small" class="oj-table" empty-text="暂无 SE">
           <el-table-column prop="run_id" label="Run" width="110" />
           <el-table-column prop="submission_id" label="提交" width="110" />
           <el-table-column prop="internal_error_code" label="错误码" />
           <el-table-column label="完成时间">
-            <template #default="{ row }">{{ formatTime(row.finished_at) }}</template>
+            <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.finished_at) }}</span></template>
           </el-table-column>
         </el-table>
       </section>
     </template>
 
-    <section class="block">
+    <section class="block oj-fade-up">
       <h3>受限批量重判</h3>
       <p class="hint">
         每行或逗号分隔提交编号，单次上限由服务端配置。失败项逐条返回，成功项创建新 generation。
@@ -278,12 +281,12 @@ onMounted(() => {
       />
       <el-input v-model="batchReason" class="reason" maxlength="200" placeholder="原因（可选，1–200 字）" />
       <div class="actions">
-        <el-button type="primary" :loading="batchSubmitting" :disabled="batchSubmitting" @click="submitBatch">
+        <el-button type="primary" class="oj-pressable" :loading="batchSubmitting" :disabled="batchSubmitting" @click="submitBatch">
           提批重判
         </el-button>
         <span v-if="batchError" class="error">{{ batchError }}</span>
       </div>
-      <el-table v-if="batchResult" :data="batchResult.items" size="small" class="result">
+      <el-table v-if="batchResult" :data="batchResult.items" size="small" class="result oj-table">
         <el-table-column prop="submission_id" label="提交" width="110" />
         <el-table-column prop="status" label="结果" width="100" />
         <el-table-column prop="generation" label="Generation" width="110" />
@@ -292,21 +295,21 @@ onMounted(() => {
       </el-table>
     </section>
 
-    <section class="block">
+    <section class="block oj-fade-up">
       <h3>榜单重建</h3>
       <div class="actions">
-        <el-button :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildPractice">重建练习榜</el-button>
+        <el-button class="oj-pressable" :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildPractice">重建练习榜</el-button>
         <el-input v-model="contestId" class="contest-input" placeholder="比赛编号" />
-        <el-button :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildContest">重建比赛榜</el-button>
+        <el-button class="oj-pressable" :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildContest">重建比赛榜</el-button>
       </div>
       <p v-if="rebuildMessage" class="hint">{{ rebuildMessage }}</p>
     </section>
 
-    <section class="block">
+    <section class="block oj-fade-up">
       <h3>审计日志</h3>
-      <el-table v-loading="auditLoading" :data="auditItems" size="small" empty-text="暂无记录">
+      <el-table v-loading="auditLoading" :data="auditItems" size="small" class="oj-table" empty-text="暂无记录">
         <el-table-column prop="created_at" label="时间" width="180">
-          <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.created_at) }}</span></template>
         </el-table-column>
         <el-table-column prop="actor_username" label="操作者" width="110" />
         <el-table-column prop="action" label="动作" width="180" />
@@ -339,12 +342,23 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .head h2 {
-  margin: 0 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+.head :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .meta {
   margin: 0;
   font-size: 13px;
-  color: #4e5969;
+  color: var(--muted);
+}
+.tabular-time {
+  font-variant-numeric: tabular-nums;
 }
 .divider {
   margin: 0 6px;
@@ -354,33 +368,74 @@ onMounted(() => {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 12px;
   margin-top: 16px;
 }
 .card {
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--line);
+  border-radius: var(--radius);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-shadow: var(--shadow-xs);
+}
+.card--warn {
+  border-top-color: var(--warn);
+  background: color-mix(in srgb, var(--warn-soft) 45%, var(--surface));
+}
+.card--danger {
+  border-top-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface));
+}
+.card--ok {
+  border-top-color: var(--easy);
 }
 .label {
-  font-size: 13px;
-  color: #86909c;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 500;
 }
-.card strong {
-  font-size: 22px;
-  color: #1d2129;
+.metric {
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.judge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.judge-pill--ok {
+  background: var(--easy-soft);
+  color: var(--easy);
+}
+.judge-pill--down {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.health-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .block {
-  margin-top: 20px;
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  padding: 16px 20px;
+  margin-top: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-xs);
 }
 .block h3 {
   margin: 0 0 12px;
@@ -389,7 +444,7 @@ onMounted(() => {
 .hint {
   margin: 6px 0;
   font-size: 13px;
-  color: #86909c;
+  color: var(--muted);
 }
 .reason {
   margin-top: 8px;
@@ -408,7 +463,7 @@ onMounted(() => {
   margin-top: 12px;
 }
 .error {
-  color: #f53f3f;
+  color: var(--danger);
   font-size: 13px;
 }
 .pager {

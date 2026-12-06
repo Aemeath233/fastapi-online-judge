@@ -4,6 +4,7 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { bindVerifiedEmail, getEmailStatus, getVerifiedEmail, type EmailVerification } from '@/api/auth'
 import { ApiError } from '@/api/http'
 import EmailCodeFields from '@/components/EmailCodeFields.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -83,14 +84,23 @@ onBeforeUnmount(() => { generation += 1 })
 </script>
 
 <template>
-  <el-card>
-    <template #header>邮箱与账号找回</template>
-    <p v-if="loading" role="status">正在读取绑定状态…</p>
-    <p v-if="error" role="alert" class="form-error">{{ error }}</p>
+  <el-card class="email-card">
+    <template #header>
+      <span class="card-head">
+        <OjIcon name="shield" :size="17" />
+        <span>邮箱与账号找回</span>
+      </span>
+    </template>
+    <p v-if="loading" class="loading-hint" role="status">正在读取绑定状态…</p>
+    <p v-if="error" role="alert" class="form-error oj-fade-up">{{ error }}</p>
     <el-button v-if="!loading && !email && error" @click="load">重新读取</el-button>
-    <p v-if="notice" role="status">{{ notice }}</p>
-    <p v-if="email?.email" class="bound"><span translate="no">{{ email.email }}</span> · 已验证</p>
-    <p v-else-if="email && !available">邮箱绑定暂不可用。</p>
+    <p v-if="notice" class="notice-ok oj-fade-up" role="status">{{ notice }}</p>
+    <div v-if="email?.email" class="bound oj-fade-up">
+      <OjIcon name="check-circle" :size="16" />
+      <span translate="no">{{ email.email }}</span>
+      <span class="verified-pill">已验证</span>
+    </div>
+    <p v-else-if="email && !available" class="hint">邮箱绑定暂不可用。</p>
     <el-form v-else-if="email && available" label-position="top" @submit.prevent="save">
       <p class="hint">绑定后可用邮箱找回密码。登录仍使用用户名。</p>
       <EmailCodeFields v-model="proof" purpose="bind" :disabled="saving" />
@@ -105,7 +115,7 @@ onBeforeUnmount(() => { generation += 1 })
           show-password
         />
       </el-form-item>
-      <el-button type="primary" native-type="submit" :loading="saving" :disabled="saving">
+      <el-button type="primary" class="oj-pressable" native-type="submit" :loading="saving" :disabled="saving">
         绑定邮箱
       </el-button>
     </el-form>
@@ -113,16 +123,63 @@ onBeforeUnmount(() => { generation += 1 })
 </template>
 
 <style scoped>
+.card-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.loading-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .hint {
   margin-top: 0;
-  color: var(--el-text-color-regular);
+  color: var(--ink-secondary);
+  font-size: 13px;
 }
 
 .form-error {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
   color: var(--danger);
+  font-size: 13px;
+}
+
+.notice-ok {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 13px;
 }
 
 .bound {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+.verified-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 600;
 }
 </style>

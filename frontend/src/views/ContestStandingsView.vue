@@ -12,6 +12,7 @@ import {
   type ContestStandingsResponse,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
+import OjIcon from '@/components/OjIcon.vue'
 import { useRunPolling } from '@/composables/runPolling'
 import { useAuthStore } from '@/stores/auth'
 
@@ -78,8 +79,13 @@ onBeforeUnmount(dispose)
 
 <template>
   <section v-loading="loading" class="standings">
-    <header class="head">
-      <h2>比赛榜单</h2>
+    <header class="head page-head oj-stagger" style="--stagger: 0">
+      <div class="head-title">
+        <span class="head-icon" aria-hidden="true">
+          <OjIcon name="chart" :size="20" />
+        </span>
+        <h1 class="page-title">比赛榜单</h1>
+      </div>
       <div v-if="data" class="badges">
         <el-tag :type="data.provisional ? 'warning' : 'success'">
           {{ contestSettlementLabel(data.provisional) }}
@@ -90,7 +96,7 @@ onBeforeUnmount(dispose)
         <el-tag v-if="data.unresolved_system_errors > 0" type="danger" effect="plain">
           {{ data.unresolved_system_errors }} 条提交待复核
         </el-tag>
-        <el-button size="small" @click="load">刷新</el-button>
+        <el-button size="small" @click="load"><OjIcon name="rotate" :size="13" />刷新</el-button>
       </div>
     </header>
 
@@ -118,11 +124,16 @@ onBeforeUnmount(dispose)
         title="还有提交待处理，排名可能更新。"
       />
 
-      <el-table :data="data.items" empty-text="暂无榜单数据" class="oj-table">
+      <el-table :data="data.items" empty-text="暂无榜单数据" class="oj-table oj-stagger" style="--stagger: 1">
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="problem-grid">
-              <div v-for="item in row.problems as ContestStandingProblem[]" :key="item.label" class="problem-cell">
+              <div
+                v-for="item in row.problems as ContestStandingProblem[]"
+                :key="item.label"
+                class="problem-cell"
+                :data-status="item.status"
+              >
                 <span class="problem-label">{{ item.label }}</span>
                 <el-tag :type="standingStatusType(item.status)" size="small">
                   {{ STANDING_STATUS_LABELS[item.status] }}
@@ -138,25 +149,39 @@ onBeforeUnmount(dispose)
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="rank" label="排名" width="80" />
-        <el-table-column label="用户" min-width="180">
+        <el-table-column label="排名" width="84">
           <template #default="{ row }">
-            <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
-            <span class="username">@{{ row.user.username }}</span>
-            <el-tag v-if="row.status === 'disabled'" size="small" type="info">禁用</el-tag>
+            <span class="oj-rank-badge" :data-rank="row.rank">{{ row.rank }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="solved" label="通过" width="80" />
+        <el-table-column label="用户" min-width="190">
+          <template #default="{ row }">
+            <div class="user-cell">
+              <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
+              <span class="username">@{{ row.user.username }}</span>
+              <el-tag v-if="row.status === 'disabled'" size="small" type="info">禁用</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="通过" width="84">
+          <template #default="{ row }">
+            <span class="solved-count">{{ row.solved }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="罚时" width="140">
-          <template #default="{ row }">{{ formatPenaltySeconds(row.penalty_seconds) }}</template>
+          <template #default="{ row }">
+            <span class="mono-cell">{{ formatPenaltySeconds(row.penalty_seconds) }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="最后 AC" width="180">
-          <template #default="{ row }">{{ formatTime(row.last_ac_at) }}</template>
+          <template #default="{ row }">
+            <span class="time-cell">{{ formatTime(row.last_ac_at) }}</span>
+          </template>
         </el-table-column>
-        <el-table-column prop="pending_count" label="待判" width="80" />
-        <el-table-column prop="wrong_count" label="错误" width="80" />
-        <el-table-column prop="ce_count" label="CE" width="70" />
-        <el-table-column prop="se_count" label="SE" width="70" />
+        <el-table-column prop="pending_count" label="待判" width="76" />
+        <el-table-column prop="wrong_count" label="错误" width="76" />
+        <el-table-column prop="ce_count" label="CE" width="68" />
+        <el-table-column prop="se_count" label="SE" width="68" />
       </el-table>
 
       <div class="pager">
@@ -184,20 +209,31 @@ onBeforeUnmount(dispose)
 <style scoped>
 .standings {
   min-height: 240px;
-  padding-top: 8px;
 }
 
 .head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
-.head h2 {
-  margin: 0 0 6px;
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.head-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .badges {
@@ -207,8 +243,14 @@ onBeforeUnmount(dispose)
   flex-wrap: wrap;
 }
 
+.badges :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .state {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .alert-actions {
@@ -217,38 +259,67 @@ onBeforeUnmount(dispose)
   margin-top: 8px;
 }
 
+.user-cell {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
 .username {
-  margin: 0 6px;
-  color: #86909c;
+  color: var(--muted);
   font-size: 12px;
+}
+
+.solved-count {
+  font: 700 0.95rem/1 var(--mono);
+  color: var(--accent-strong);
+}
+
+.mono-cell {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-cell {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .problem-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 8px 16px;
+  gap: 10px;
+  padding: 12px 16px;
 }
 
 .problem-cell {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--subtle);
   font-size: 13px;
 }
 
 .problem-label {
-  font-weight: 600;
+  font-weight: 700;
+  font-family: var(--mono);
 }
 
 .attempts,
 .penalty,
 .first-ac {
-  color: #4e5969;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .pager {
-  margin-top: 16px;
+  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
 }

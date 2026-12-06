@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
@@ -14,8 +15,8 @@ import {
   VERDICT_LABELS,
   verdictType,
 } from '@/api/submissions'
+import OjIcon from '@/components/OjIcon.vue'
 import { isResultAccessError, isSubmissionTerminal as isTerminal, useRunPolling } from '@/composables/runPolling'
-
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -27,6 +28,8 @@ const pollError = ref('')
 const detail = ref<ContestSubmissionDetail | null>(null)
 const summary = ref<ContestSubmissionSummary | null>(null)
 const source = ref<string | null>(null)
+const copiedSource = ref(false)
+let copyTimer: ReturnType<typeof setTimeout> | undefined
 let loadGeneration = 0
 let disposed = false
 let loadRequest: AbortController | undefined
@@ -38,7 +41,6 @@ function isDetail(
 ): value is ContestSubmissionDetail {
   return 'current_run' in value
 }
-
 
 function isCurrentRoute(id: string, submissionId: string, generation: number): boolean {
   return (
@@ -114,6 +116,19 @@ async function loadSource(id: string, submissionId: string, generation: number):
     source.value = loaded
   } catch {
     if (isCurrentRoute(id, submissionId, generation)) source.value = null
+  }
+}
+
+async function copySource(): Promise<void> {
+  if (!source.value) return
+  try {
+    await navigator.clipboard.writeText(source.value)
+    copiedSource.value = true
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => { copiedSource.value = false }, 1600)
+    ElMessage.success('源码已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动复制')
   }
 }
 
@@ -193,7 +208,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  // 卸载后初始详情、源码与轮询的迟到响应全部失去写入资格
+  clearTimeout(copyTimer)
   disposed = true
   loadRequest?.abort()
   loadGeneration += 1
@@ -228,7 +243,7 @@ onBeforeUnmount(() => {
     </el-alert>
 
     <template v-else-if="view">
-      <header class="head">
+      <header class="head oj-stagger" :data-verdict="view.verdict" style="--stagger: 0">
         <div>
           <h2>提交 #{{ view.id }}</h2>
           <p class="meta">
@@ -274,7 +289,7 @@ onBeforeUnmount(() => {
         新结果生效后会更新。
       </el-alert>
 
-      <el-descriptions v-if="detail" :column="3" border class="summary">
+      <el-descriptions v-if="detail" :column="3" border class="summary oj-stagger" style="--stagger: 1">
         <el-descriptions-item label="评测轮次">
           第 {{ current?.generation }} 轮 · 已尝试 {{ current?.attempt_count }} 次
         </el-descriptions-item>
@@ -288,7 +303,7 @@ onBeforeUnmount(() => {
 
       <template v-if="detail">
         <h3>测试点</h3>
-        <el-table :data="detail.case_results" size="small" empty-text="等待评测结果">
+        <el-table :data="detail.case_results" size="small" class="oj-table oj-stagger" style="--stagger: 2" empty-text="等待评测结果">
           <el-table-column prop="ordinal" label="#" width="60" />
           <el-table-column prop="case_id" label="测试点" width="110" />
           <el-table-column label="结果" width="100">
@@ -299,11 +314,13 @@ onBeforeUnmount(() => {
             </template>
           </el-table-column>
           <el-table-column label="CPU / 内存">
-            <template #default="{ row }">{{ resource(row) }}</template>
+            <template #default="{ row }">
+              <span class="mono-cell">{{ resource(row) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="退出 / 信号">
             <template #default="{ row }">
-              {{ row.exit_code ?? '—' }} / {{ row.signal ?? '—' }}
+              <span class="mono-cell">{{ row.exit_code ?? '—' }} / {{ row.signal ?? '—' }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -317,7 +334,13 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-if="source">
-          <h3>源码</h3>
+          <div class="source-head">
+            <h3>源码</h3>
+            <el-button size="small" @click="copySource">
+              <OjIcon :name="copiedSource ? 'check' : 'copy'" :size="13" />
+              <span>{{ copiedSource ? '已复制' : '复制源码' }}</span>
+            </el-button>
+          </div>
           <pre class="log source">{{ source }}</pre>
         </template>
       </template>
@@ -336,13 +359,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .contest-submission {
   min-height: 240px;
-  padding-top: 8px;
 }
 
 .back-links {
   display: flex;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .head {
@@ -351,21 +373,47 @@ onBeforeUnmount(() => {
   gap: 16px;
   flex-wrap: wrap;
   align-items: flex-start;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-inline-start: 4px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.head[data-verdict='AC'] {
+  border-inline-start-color: var(--easy);
+}
+
+.head[data-verdict='TLE'],
+.head[data-verdict='MLE'] {
+  border-inline-start-color: var(--medium);
+}
+
+.head[data-verdict]:not([data-verdict='AC']):not([data-verdict='TLE']):not([data-verdict='MLE']) {
+  border-inline-start-color: var(--hard);
 }
 
 .head h2 {
   margin: 0 0 8px;
+  font-size: 1.35rem;
 }
 
 .meta {
   margin: 0;
-  font-size: 13px;
-  color: #4e5969;
+  font-size: 0.85rem;
+  color: var(--muted);
 }
 
 .meta a {
-  color: #165dff;
+  color: var(--accent);
+  font-weight: 600;
   text-decoration: none;
+}
+
+.meta a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .divider {
@@ -379,25 +427,51 @@ onBeforeUnmount(() => {
 }
 
 .state {
-  margin: 12px 0;
+  margin: 14px 0;
 }
 
 .summary {
-  margin: 12px 0;
+  margin: 16px 0;
 }
 
 h3 {
-  margin: 20px 0 8px;
-  font-size: 16px;
+  margin: 22px 0 10px;
+  font-size: 1rem;
+  font-weight: 750;
+}
+
+.source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  margin-bottom: 10px;
+}
+
+.source-head h3 {
+  margin: 0;
+}
+
+.source-head :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mono-cell {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .log {
-  background: #f6f7f9;
-  border: 1px solid #e5e6eb;
-  border-radius: 6px;
-  padding: 12px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
   overflow: auto;
   max-height: 360px;
+  font-family: var(--mono);
   font-size: 13px;
   white-space: pre-wrap;
   word-break: break-word;

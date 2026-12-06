@@ -447,9 +447,9 @@ onBeforeUnmount(() => {
         </el-form>
       </el-card>
 
-      <el-card class="block" shadow="never">
+      <el-card class="block oj-fade-up" shadow="never">
         <template #header><strong>当前题目绑定</strong></template>
-        <el-table :data="contest.problems" size="small" empty-text="未绑定题目">
+        <el-table :data="contest.problems" size="small" class="oj-table" empty-text="未绑定题目">
           <el-table-column prop="label" label="标号" width="80" />
           <el-table-column prop="ordinal" label="序" width="60" />
           <el-table-column prop="problem_slug" label="题目编号" min-width="140" />
@@ -489,8 +489,14 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  flex-wrap: wrap;
   gap: 16px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .head h2 {
@@ -502,13 +508,14 @@ onBeforeUnmount(() => {
 }
 
 .status {
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .sub {
   margin: 0;
   font-size: 13px;
-  color: #4e5969;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 
 .actions {
@@ -538,6 +545,12 @@ onBeforeUnmount(() => {
 .hint {
   margin: -4px 0 12px;
   font-size: 12px;
-  color: #86909c;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 import { getEmailStatus, type EmailVerification } from '@/api/auth'
 import { ApiError } from '@/api/http'
 import EmailCodeFields from '@/components/EmailCodeFields.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -78,14 +79,23 @@ async function onSubmit() {
 </script>
 
 <template>
-  <div class="auth-card">
-    <h2>注册</h2>
-    <p v-if="checkingMail" role="status">正在检查注册方式…</p>
-    <p v-else-if="!mail" role="alert">
+  <div class="auth-card oj-stagger">
+    <div class="auth-head">
+      <span class="auth-emblem" aria-hidden="true">
+        <OjIcon name="user" :size="20" />
+      </span>
+      <div>
+        <h2>注册</h2>
+        <p class="auth-sub">创建账号并保存你的做题进度</p>
+      </div>
+    </div>
+
+    <p v-if="checkingMail" class="status-hint" role="status">正在检查注册方式…</p>
+    <p v-else-if="!mail" class="status-hint" role="alert">
       无法读取注册方式。
       <el-button text @click="loadMail">重试</el-button>
     </p>
-    <p v-else-if="mail.verification_required && !mail.available" role="alert">
+    <p v-else-if="mail.verification_required && !mail.available" class="status-hint" role="alert">
       邮箱注册暂不可用，请稍后再试。
     </p>
     <p v-if="errorMessage" role="alert" class="form-error">{{ errorMessage }}</p>
@@ -156,21 +166,67 @@ async function onSubmit() {
 
 <style scoped>
 .auth-card {
-  max-width: 400px;
-  margin: 40px auto;
+  position: relative;
+  overflow: hidden;
+  max-width: 440px;
+  margin: clamp(20px, 5vh, 48px) auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: clamp(18px, 5vw, 32px);
+  border-radius: var(--radius-lg);
+  padding: clamp(22px, 5vw, 34px);
+  box-shadow: var(--shadow-md);
+}
+
+.auth-card::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+}
+
+.auth-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.auth-emblem {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  color: var(--on-accent);
+  box-shadow: 0 6px 16px var(--accent-glow);
+  flex-shrink: 0;
 }
 
 .auth-card h2 {
-  margin: 0 0 16px;
-  font-size: 22px;
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+}
+
+.auth-sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.status-hint {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .submit {
   width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
 }
 
 .form-error {
@@ -178,8 +234,20 @@ async function onSubmit() {
 }
 
 .switch {
-  margin-top: 16px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
   font-size: 14px;
-  color: #4e5969;
+  color: var(--muted);
+}
+
+.switch a {
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.switch a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 </style>

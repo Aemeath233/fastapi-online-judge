@@ -10,13 +10,11 @@ import {
   type ContestPhase,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
-
+import OjIcon from '@/components/OjIcon.vue'
 import { useLatestRead } from '@/composables/latestRead'
-
-const router = useRouter()
-
 import { useAuthStore } from '@/stores/auth'
 
+const router = useRouter()
 const auth = useAuthStore()
 const loading = ref(false)
 const errorMessage = ref('')
@@ -84,8 +82,16 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 
 <template>
   <section class="contests">
-    <header class="head page-head">
-      <h1 class="page-title">比赛</h1>
+    <header class="head page-head oj-stagger" style="--stagger: 0">
+      <div class="head-title">
+        <span class="head-icon" aria-hidden="true">
+          <OjIcon name="trophy" :size="20" />
+        </span>
+        <div>
+          <h1 class="page-title">比赛</h1>
+          <p>参加在线个人赛，查看实时榜单与提交记录。</p>
+        </div>
+      </div>
       <div class="filters">
         <el-select v-model="filters.phase" placeholder="阶段" class="select" @change="search">
           <el-option label="全部阶段" value="" />
@@ -96,7 +102,7 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
             :value="value"
           />
         </el-select>
-        <el-button type="primary" :loading="loading" @click="search">刷新</el-button>
+        <el-button type="primary" :loading="loading" @click="search"><OjIcon name="rotate" :size="14" />刷新</el-button>
       </div>
     </header>
 
@@ -116,33 +122,40 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
       :data="items"
       row-key="id"
       :empty-text="filters.phase ? '这个阶段暂无比赛' : '暂无比赛'"
-      class="table oj-table"
+      class="table oj-table oj-stagger"
+      style="--stagger: 1"
       @row-click="(row: ContestListItem) => router.push(`/contests/${row.id}`)"
     >
-      <el-table-column prop="id" label="#" width="70" />
+      <el-table-column prop="id" label="#" width="76">
+        <template #default="{ row }">
+          <span class="mono-cell">#{{ row.id }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="比赛" min-width="240">
         <template #default="{ row }">
           <router-link :to="`/contests/${row.id}`" class="title-link">{{ row.title }}</router-link>
         </template>
       </el-table-column>
-      <el-table-column label="阶段" width="100">
+      <el-table-column label="阶段" width="116">
         <template #default="{ row }">
-          <el-tag
-            size="small"
-            :type="row.phase === 'running' ? 'success' : row.phase === 'upcoming' ? 'warning' : 'info'"
-          >
-            {{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}
-          </el-tag>
+          <span class="phase-pill" :class="row.phase">
+            <span v-if="row.phase === 'running'" class="live-dot" aria-hidden="true" />
+            <span>{{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}</span>
+          </span>
         </template>
       </el-table-column>
       <el-table-column label="开始" width="180">
-        <template #default="{ row }">{{ formatTime(row.start_at) }}</template>
+        <template #default="{ row }">
+          <span class="time-cell">{{ formatTime(row.start_at) }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="结束" width="180">
-        <template #default="{ row }">{{ formatTime(row.end_at) }}</template>
+        <template #default="{ row }">
+          <span class="time-cell">{{ formatTime(row.end_at) }}</span>
+        </template>
       </el-table-column>
       <el-table-column prop="problem_count" label="题目数" width="90" />
-      <el-table-column label="报名" width="110">
+      <el-table-column label="报名" width="116">
         <template #default="{ row }">
           <el-tag size="small" :type="registrationType(row)" effect="plain">
             {{ registrationLabel(row.registration) }}
@@ -173,27 +186,48 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 </template>
 
 <style scoped>
-.contests {
-  padding-top: 8px;
-}
-
 .head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
-.head h2 {
-  margin: 0 0 6px;
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.head-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--easy-border);
+  color: var(--accent-strong);
+  flex-shrink: 0;
 }
 
 .filters {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.filters :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .select {
@@ -201,22 +235,75 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 }
 
 .state {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .table {
-  background: #fff;
   cursor: pointer;
 }
 
+.mono-cell {
+  font-family: var(--mono);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.time-cell {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .title-link {
-  color: #165dff;
+  color: var(--ink);
   text-decoration: none;
-  font-weight: 500;
+  font-weight: 650;
+}
+
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.phase-pill.running {
+  background: var(--easy-bg);
+  border-color: var(--easy-border);
+  color: var(--easy);
+}
+
+.phase-pill.upcoming {
+  background: var(--medium-bg);
+  border-color: var(--medium-border);
+  color: var(--medium);
+}
+
+.live-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--easy);
+}
+
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--easy);
+  animation: oj-pulse-ring 1.8s infinite;
 }
 
 .pager {
-  margin-top: 16px;
+  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
 }

@@ -2,18 +2,19 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
-import { ApiError } from '@/api/http'
 import { getMyProfile, type MeResponse, type PublicProfile } from '@/api/auth'
+import { ApiError } from '@/api/http'
 import {
   getPublicProfile,
   getSolvedProblems,
   type SolvedProblemItem,
 } from '@/api/users'
-import { useAuthStore } from '@/stores/auth'
-import SubmissionActivity from '@/components/SubmissionActivity.vue'
+import AnimatedNumber from '@/components/AnimatedNumber.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import RecentPractice from '@/components/RecentPractice.vue'
-
+import SubmissionActivity from '@/components/SubmissionActivity.vue'
 import { useLatestRead } from '@/composables/latestRead'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
 const store = useAuthStore()
@@ -45,6 +46,10 @@ const isAdminSelf = computed(
 )
 
 const isSelf = computed(() => profile.value?.user.username === store.user?.username)
+
+function avatarInitial(name: string | undefined): string {
+  return name?.trim().slice(0, 1).toUpperCase() || 'U'
+}
 
 function formatTime(value: string | null): string {
   if (!value) return '—'
@@ -112,11 +117,14 @@ watch(
     />
 
     <template v-else-if="myProfile">
-      <header class="head">
-        <div class="who">
-          <h1 class="page-title">{{ myProfile.user.nickname }}</h1>
-          <p class="username">@{{ myProfile.user.username }}</p>
-          <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
+      <header class="head oj-stagger" style="--stagger: 0">
+        <div class="who-wrap">
+          <span class="profile-avatar" aria-hidden="true">{{ avatarInitial(myProfile.user.nickname || myProfile.user.username) }}</span>
+          <div class="who">
+            <h1 class="page-title">{{ myProfile.user.nickname }}</h1>
+            <p class="username">@{{ myProfile.user.username }}</p>
+            <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
+          </div>
         </div>
         <div class="head-actions">
           <router-link class="oj-button" :to="{ name: 'study-lists' }">我的题单</router-link>
@@ -137,29 +145,33 @@ watch(
         class="state"
       />
 
-      <SubmissionActivity />
-      <RecentPractice />
+      <SubmissionActivity class="oj-stagger" style="--stagger: 1" />
+      <RecentPractice class="oj-stagger" style="--stagger: 2" />
 
-      <h3>本人统计</h3>
+      <h3 class="section-heading">
+        <OjIcon name="chart" :size="16" />
+        <span>本人统计</span>
+      </h3>
       <el-alert
         type="info"
         :closable="false"
         title="这里也统计比赛提交。练习榜只统计公开练习题。"
+        class="state"
       />
       <div class="stats-grid">
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">通过题目</p>
-          <p class="stat-value">{{ myProfile.own_stats.practice_solved }}</p>
+          <p class="stat-value"><AnimatedNumber :value="myProfile.own_stats.practice_solved" /></p>
         </el-card>
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">全部提交</p>
-          <p class="stat-value">{{ myProfile.own_stats.practice_submissions }}</p>
+          <p class="stat-value"><AnimatedNumber :value="myProfile.own_stats.practice_submissions" /></p>
         </el-card>
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">通过次数</p>
-          <p class="stat-value">{{ myProfile.own_stats.practice_accepted }}</p>
+          <p class="stat-value"><AnimatedNumber :value="myProfile.own_stats.practice_accepted" /></p>
         </el-card>
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">最近通过</p>
           <p class="stat-value small">{{ formatTime(myProfile.own_stats.last_ac_at) }}</p>
         </el-card>
@@ -167,11 +179,14 @@ watch(
     </template>
 
     <template v-else-if="profile">
-      <header class="head">
-        <div class="who">
-          <h1 class="page-title">{{ profile.user.nickname }}</h1>
-          <p class="username">@{{ profile.user.username }}</p>
-          <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
+      <header class="head oj-stagger" style="--stagger: 0">
+        <div class="who-wrap">
+          <span class="profile-avatar" aria-hidden="true">{{ avatarInitial(profile.user.nickname || profile.user.username) }}</span>
+          <div class="who">
+            <h1 class="page-title">{{ profile.user.nickname }}</h1>
+            <p class="username">@{{ profile.user.username }}</p>
+            <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
+          </div>
         </div>
         <div class="head-actions">
           <router-link v-if="!hasUsernameParam" class="oj-button" :to="{ name: 'study-lists' }">我的题单</router-link>
@@ -187,57 +202,67 @@ watch(
         </div>
       </header>
 
-      <SubmissionActivity v-if="!hasUsernameParam" />
-      <RecentPractice v-if="!hasUsernameParam" />
+      <SubmissionActivity v-if="!hasUsernameParam" class="oj-stagger" style="--stagger: 1" />
+      <RecentPractice v-if="!hasUsernameParam" class="oj-stagger" style="--stagger: 2" />
 
-      <h3>公开练习统计</h3>
+      <h3 class="section-heading">
+        <OjIcon name="trophy" :size="16" />
+        <span>公开练习统计</span>
+      </h3>
       <div class="stats-grid">
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">通过题目</p>
-          <p class="stat-value">{{ profile.stats.practice_solved }}</p>
+          <p class="stat-value"><AnimatedNumber :value="profile.stats.practice_solved" /></p>
         </el-card>
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">练习提交</p>
-          <p class="stat-value">{{ profile.stats.practice_submissions }}</p>
+          <p class="stat-value"><AnimatedNumber :value="profile.stats.practice_submissions" /></p>
         </el-card>
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">通过次数</p>
-          <p class="stat-value">{{ profile.stats.practice_accepted }}</p>
+          <p class="stat-value"><AnimatedNumber :value="profile.stats.practice_accepted" /></p>
         </el-card>
-        <el-card shadow="never" class="stat">
+        <el-card shadow="never" class="stat oj-card-interactive">
           <p class="stat-label">最近通过</p>
           <p class="stat-value small">{{ formatTime(profile.stats.last_ac_at) }}</p>
         </el-card>
       </div>
 
       <template v-if="isSelf && ownStats">
-        <h3>我的全部提交</h3>
+        <h3 class="section-heading">
+          <OjIcon name="chart" :size="16" />
+          <span>我的全部提交</span>
+        </h3>
         <el-alert
           type="info"
           :closable="false"
           title="这里也统计比赛提交。练习榜只统计公开练习题。"
+          class="state"
         />
         <div class="stats-grid">
-          <el-card shadow="never" class="stat">
+          <el-card shadow="never" class="stat oj-card-interactive">
             <p class="stat-label">通过题目</p>
-            <p class="stat-value">{{ ownStats.practice_solved }}</p>
+            <p class="stat-value"><AnimatedNumber :value="ownStats.practice_solved" /></p>
           </el-card>
-          <el-card shadow="never" class="stat">
+          <el-card shadow="never" class="stat oj-card-interactive">
             <p class="stat-label">全部提交</p>
-            <p class="stat-value">{{ ownStats.practice_submissions }}</p>
+            <p class="stat-value"><AnimatedNumber :value="ownStats.practice_submissions" /></p>
           </el-card>
-          <el-card shadow="never" class="stat">
+          <el-card shadow="never" class="stat oj-card-interactive">
             <p class="stat-label">通过次数</p>
-            <p class="stat-value">{{ ownStats.practice_accepted }}</p>
+            <p class="stat-value"><AnimatedNumber :value="ownStats.practice_accepted" /></p>
           </el-card>
-          <el-card shadow="never" class="stat">
+          <el-card shadow="never" class="stat oj-card-interactive">
             <p class="stat-label">最近通过</p>
             <p class="stat-value small">{{ formatTime(ownStats.last_ac_at) }}</p>
           </el-card>
         </div>
       </template>
 
-      <h3>已通过题目（{{ solved.length }}）</h3>
+      <h3 class="section-heading">
+        <OjIcon name="check-circle" :size="16" />
+        <span>已通过题目（{{ solved.length }}）</span>
+      </h3>
       <el-table :data="solved" empty-text="还没有公开练习通过记录" class="table oj-table">
         <el-table-column label="题目">
           <template #default="{ row }">
@@ -245,7 +270,9 @@ watch(
           </template>
         </el-table-column>
         <el-table-column label="首次通过时间" width="200">
-          <template #default="{ row }">{{ formatTime(row.first_ac_at) }}</template>
+          <template #default="{ row }">
+            <span class="time-cell">{{ formatTime(row.first_ac_at) }}</span>
+          </template>
         </el-table-column>
         <el-table-column prop="slug" label="Slug" width="180" />
       </el-table>
@@ -279,29 +306,57 @@ watch(
 .head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-  padding: clamp(16px, 3vw, 24px);
+  padding: clamp(18px, 3vw, 26px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 18px;
+}
+
+.who-wrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  color: var(--on-accent);
+  font-size: 1.5rem;
+  font-weight: 800;
+  box-shadow: 0 6px 16px var(--accent-glow);
+  flex-shrink: 0;
 }
 
 .who h1 {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 
 .username,
 .joined {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
-h3 {
-  margin: 24px 0 10px;
-  font-size: 16px;
+.section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 26px 0 12px;
+  font-size: 1.02rem;
+  font-weight: 750;
+  color: var(--ink);
 }
 
 .stats-grid {
@@ -313,38 +368,39 @@ h3 {
 .stats-grid :deep(.el-card) {
   --el-card-border-color: var(--line);
   --el-card-padding: 16px;
-  box-shadow: none;
+  border-top: 2px solid var(--accent);
 }
 
 .stat-label {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .stat-value {
-  margin: 6px 0 0;
-  font-size: 26px;
-  font-weight: 600;
+  margin: 8px 0 0;
+  font-size: 1.65rem;
+  font-weight: 750;
   font-family: var(--mono);
+  color: var(--ink);
 }
 
 .stat-value.small {
-  font-size: 14px;
-  font-weight: 400;
+  font-size: 0.875rem;
+  font-weight: 500;
   font-family: inherit;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .state {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
-.table {
-  background: #fff;
-}
-
-.table :deep(a) {
-  color: #165dff;
-  text-decoration: none;
+.time-cell {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
 }
 </style>

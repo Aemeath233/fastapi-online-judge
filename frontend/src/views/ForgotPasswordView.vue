@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 import { getEmailStatus, type EmailVerification } from '@/api/auth'
 import { ApiError } from '@/api/http'
 import EmailCodeFields from '@/components/EmailCodeFields.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
@@ -68,12 +69,21 @@ onBeforeUnmount(() => { disposed = true })
 </script>
 
 <template>
-  <section class="auth-card" aria-labelledby="forgot-heading">
-    <h1 id="forgot-heading">找回密码</h1>
+  <section class="auth-card oj-stagger" aria-labelledby="forgot-heading">
+    <div class="auth-head">
+      <span class="auth-emblem" aria-hidden="true">
+        <OjIcon name="shield" :size="20" />
+      </span>
+      <div>
+        <h1 id="forgot-heading">找回密码</h1>
+        <p class="auth-sub">通过已验证邮箱重置账号密码</p>
+      </div>
+    </div>
+
     <p class="hint">使用账号已验证的邮箱。密码更新后，账号的旧会话都会退出。</p>
-    <p v-if="mailStatus === 'loading'" role="status">正在检查邮件服务…</p>
-    <p v-if="mailStatus === 'unavailable'" role="alert">邮箱找回暂不可用。</p>
-    <p v-if="mailStatus === 'error'" role="alert">
+    <p v-if="mailStatus === 'loading'" class="status-hint" role="status">正在检查邮件服务…</p>
+    <p v-if="mailStatus === 'unavailable'" class="status-hint" role="alert">邮箱找回暂不可用。</p>
+    <p v-if="mailStatus === 'error'" class="status-hint" role="alert">
       邮件服务状态读取失败。
       <el-button text @click="checkMail">重试</el-button>
     </p>
@@ -100,7 +110,7 @@ onBeforeUnmount(() => { disposed = true })
         />
       </el-form-item>
       <p v-if="error" role="alert" class="form-error">{{ error }}</p>
-      <el-button type="primary" native-type="submit" :loading="submitting" :disabled="submitting">
+      <el-button type="primary" native-type="submit" :loading="submitting" :disabled="submitting" class="submit">
         重置密码
       </el-button>
     </el-form>
@@ -113,21 +123,61 @@ onBeforeUnmount(() => { disposed = true })
 
 <style scoped>
 .auth-card {
-  max-width: 440px;
-  margin: 40px auto;
-  padding: clamp(18px, 5vw, 32px);
-  border: 1px solid var(--el-border-color);
-  border-radius: 8px;
-  background: var(--el-bg-color);
+  position: relative;
+  overflow: hidden;
+  max-width: 460px;
+  margin: clamp(20px, 5vh, 48px) auto;
+  padding: clamp(22px, 5vw, 34px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.auth-card::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+}
+
+.auth-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.auth-emblem {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  color: var(--on-accent);
+  box-shadow: 0 6px 16px var(--accent-glow);
+  flex-shrink: 0;
 }
 
 h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 1.45rem;
+  font-weight: 800;
 }
 
-.hint {
-  color: var(--el-text-color-regular);
+.auth-sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.hint,
+.status-hint {
+  color: var(--muted);
+  font-size: 0.875rem;
   line-height: 1.6;
 }
 
@@ -135,10 +185,29 @@ h1 {
   color: var(--danger);
 }
 
+.submit {
+  width: 100%;
+  min-height: 42px;
+}
+
 .links {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 8px 16px;
   margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.links a {
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.links a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 </style>

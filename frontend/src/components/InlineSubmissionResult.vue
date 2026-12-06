@@ -15,9 +15,10 @@ import {
   type SubmissionSummary,
   type Verdict,
 } from '@/api/submissions'
+import OjIcon from '@/components/OjIcon.vue'
 import { isResultAccessError, isSubmissionTerminal as isTerminal, useRunPolling } from '@/composables/runPolling'
-import { useAuthStore } from '@/stores/auth'
 import { watchSubmissionProgress, type SubmissionProgress } from '@/composables/submissionProgress'
+import { useAuthStore } from '@/stores/auth'
 
 type View = SubmissionDetail | SubmissionSummary
 
@@ -49,7 +50,6 @@ const contestId = computed(() => String(props.contestId ?? ''))
 function isDetail(value: View): value is SubmissionDetail {
   return 'current_run' in value
 }
-
 
 function ownsResult(): boolean {
   return (
@@ -132,6 +132,7 @@ const verdict = computed<Verdict | null>(
   () => current.value?.verdict ?? summary.value?.verdict ?? props.initialVerdict ?? null,
 )
 const finished = computed(() => state.value === 'FINISHED')
+const isAccepted = computed(() => finished.value && verdict.value === 'AC')
 
 const statusLabel = computed(() => {
   if (!finished.value) return STATE_LABELS[state.value] ?? state.value
@@ -154,6 +155,15 @@ const passedText = computed(() => {
   }
   if (caseResults.value.length === 0) return ''
   return `通过 ${acceptedCases.value}/${caseResults.value.length}`
+})
+
+const hasDeterminateProgress = computed(
+  () => liveProgress.value?.state === 'RUNNING' && liveProgress.value.total > 0,
+)
+
+const progressPercent = computed(() => {
+  if (!hasDeterminateProgress.value || !liveProgress.value) return 0
+  return Math.min(100, Math.round((liveProgress.value.completed / liveProgress.value.total) * 100))
 })
 
 const cpuMs = computed(() => current.value?.max_cpu_ms ?? summary.value?.cpu_ms ?? null)
@@ -223,10 +233,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-if="ownsResult()" class="inline-result" :data-verdict="finished ? verdict : null" aria-live="polite">
+  <section
+    v-if="ownsResult()"
+    class="inline-result"
+    :class="{ 'is-ac': isAccepted, 'is-running': !finished }"
+    :data-verdict="finished ? verdict : null"
+    aria-live="polite"
+  >
     <div class="result-head">
+      <span v-if="isAccepted" class="ac-badge" aria-hidden="true">
+        <OjIcon name="check-circle" :size="16" />
+      </span>
       <span class="result-title">本次提交 #{{ submissionId }}</span>
-      <el-tag :type="statusType" size="small">{{ statusLabel }}</el-tag>
+      <el-tag :type="statusType" size="small" class="verdict-tag">{{ statusLabel }}</el-tag>
       <el-tag v-if="current && current.generation > 1" size="small" type="info" effect="plain">
         第 {{ current.generation }} 轮评测
       </el-tag>
@@ -236,23 +255,37 @@ onBeforeUnmount(() => {
       上次结果：{{ effectiveLabel }}（{{ effectiveTime }}）
     </p>
 
-    <p v-if="resourceText || passedText || loading" class="metrics">
-      <span v-if="resourceText">{{ resourceText }}</span>
-      <span v-if="passedText">{{ passedText }}</span>
-      <span v-if="loading">正在读取评测详情…</span>
-    </p>
-    <div v-if="!finished" class="judge-progress">
-      <progress v-if="liveProgress?.state === 'RUNNING' && liveProgress.total > 0"
-        :value="liveProgress.completed" :max="liveProgress.total" aria-label="测试点进度" />
-      <progress v-else aria-label="等待评测" />
+    <div v-if="resourceText || passedText || loading" class="metrics">
+      <span v-if="resourceText" class="metric-pill">{{ resourceText }}</span>
+      <span v-if="passedText" class="metric-pill">{{ passedText }}</span>
+      <span v-if="loading" class="metric-loading">正在读取评测详情…</span>
+    </div>
+
+    <div
+      v-if="!finished"
+      class="judge-progress"
+      role="progressbar"
+      :aria-label="hasDeterminateProgress ? '测试点进度' : '等待评测'"
+      :aria-valuenow="hasDeterminateProgress ? liveProgress?.completed : undefined"
+      :aria-valuemax="hasDeterminateProgress ? liveProgress?.total : undefined"
+    >
+      <div
+        v-if="hasDeterminateProgress"
+        class="judge-progress-fill"
+        :style="{ width: `${progressPercent}%` }"
+      />
+      <div v-else class="judge-progress-indeterminate" />
     </div>
 
     <p v-if="errorMessage" class="result-error">
-      {{ errorMessage }}
+      <span>{{ errorMessage }}</span>
       <el-button link type="primary" @click="retry">重试读取</el-button>
     </p>
 
-    <router-link :to="detailLink" class="detail-link">查看详情</router-link>
+    <router-link :to="detailLink" class="detail-link">
+      <span>查看详情</span>
+      <OjIcon name="arrow-up-right" :size="14" class="detail-arrow" />
+    </router-link>
   </section>
 </template>
 
@@ -260,15 +293,32 @@ onBeforeUnmount(() => {
 .inline-result {
   padding: 16px;
   border-inline-start: 3px solid transparent;
+  transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
 
-.inline-result[data-verdict='AC'] { border-inline-start-color: var(--accent); }
-.inline-result[data-verdict='TLE'], .inline-result[data-verdict='MLE'] { border-inline-start-color: var(--amber); }
-.inline-result[data-verdict]:not([data-verdict='AC']):not([data-verdict='TLE']):not([data-verdict='MLE']) {
-  border-inline-start-color: var(--danger);
+.inline-result.is-running {
+  border-inline-start-color: var(--info);
 }
-.judge-progress { margin-block-start: 9px; }
-.judge-progress progress { display: block; width: min(100%, 220px); height: 5px; accent-color: var(--accent); }
+
+.inline-result[data-verdict='AC'] {
+  border-inline-start-color: var(--easy);
+  background: linear-gradient(90deg, var(--easy-bg) 0%, transparent 65%);
+}
+
+.inline-result.is-ac {
+  animation: oj-ac-glow 0.9s var(--ease-out) both;
+}
+
+.inline-result[data-verdict='TLE'],
+.inline-result[data-verdict='MLE'] {
+  border-inline-start-color: var(--medium);
+  background: linear-gradient(90deg, var(--medium-bg) 0%, transparent 65%);
+}
+
+.inline-result[data-verdict]:not([data-verdict='AC']):not([data-verdict='TLE']):not([data-verdict='MLE']) {
+  border-inline-start-color: var(--hard);
+  background: linear-gradient(90deg, var(--hard-bg) 0%, transparent 65%);
+}
 
 .result-head {
   display: flex;
@@ -277,32 +327,116 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
+.ac-badge {
+  display: inline-flex;
+  color: var(--easy);
+  animation: oj-ac-pop 0.45s var(--ease-spring) both;
+}
+
 .result-title {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ink);
 }
 
 .effective,
-.metrics,
 .result-error {
   margin: 8px 0 0;
   font-size: 13px;
   color: var(--muted);
 }
 
-.metrics span + span::before {
-  content: ' · ';
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.metric-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-loading {
+  color: var(--muted);
+}
+
+.judge-progress {
+  position: relative;
+  margin-block-start: 12px;
+  width: min(100%, 260px);
+  height: 7px;
+  border-radius: 999px;
+  background: var(--subtle-hover);
+  overflow: hidden;
+}
+
+.judge-progress-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  transition: width 260ms var(--ease-out);
+  overflow: hidden;
+}
+
+.judge-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 45%), transparent);
+  animation: oj-progress-sheen 1.2s linear infinite;
+}
+
+.judge-progress-indeterminate {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 45%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  animation: oj-indeterminate 1.3s ease-in-out infinite;
 }
 
 .result-error {
-  color: var(--danger);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--hard);
 }
 
 .detail-link {
-  display: inline-block;
-  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
   font-size: 0.875rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition: color var(--dur-fast) ease;
+}
+
+.detail-link:hover {
+  text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.detail-arrow {
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.detail-link:hover .detail-arrow {
+  transform: translate(2px, -2px);
 }
 </style>

@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 
+import OjIcon from '@/components/OjIcon.vue'
 import { useAdminUsers } from '@/composables/adminUsers'
 import { useAuthStore } from '@/stores/auth'
 
@@ -68,22 +69,27 @@ function formatTime(value: string | null | undefined): string {
 </script>
 
 <template>
-  <section v-loading="loading" class="admin-users">
+  <section v-loading="loading" class="admin-users oj-fade-up">
     <header class="head page-head">
-      <h1 class="page-title">账号管理</h1>
+      <div class="head-title">
+        <h1 class="page-title"><OjIcon name="user" :size="20" />账号管理</h1>
+        <p class="meta">查询站内用户、停用/启用账号并生成一次性密码重置凭据。</p>
+      </div>
     </header>
 
-    <div class="toolbar">
-      <el-input
-        v-model="filters.q"
-        maxlength="32"
-        clearable
-        placeholder="按用户名搜索"
-        @keyup.enter="search"
-        @clear="clearSearch"
-      />
-      <el-button type="primary" @click="search">搜索</el-button>
-      <el-button @click="clearSearch">清空</el-button>
+    <div class="toolbar-panel">
+      <div class="toolbar">
+        <el-input
+          v-model="filters.q"
+          maxlength="32"
+          clearable
+          placeholder="按用户名搜索"
+          @keyup.enter="search"
+          @clear="clearSearch"
+        />
+        <el-button type="primary" class="oj-pressable" @click="search">搜索</el-button>
+        <el-button @click="clearSearch">清空</el-button>
+      </div>
     </div>
 
     <div v-if="errorMessage" class="error-state">
@@ -91,7 +97,7 @@ function formatTime(value: string | null | undefined): string {
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <div v-if="items.length > 0" class="accounts">
+    <div v-if="items.length > 0" class="accounts oj-fade-up">
       <table role="table" aria-label="账号列表">
         <thead>
           <tr>
@@ -117,7 +123,9 @@ function formatTime(value: string | null | undefined): string {
             </td>
             <td class="role-cell">
               <span class="mobile-label" aria-hidden="true">角色</span>
-              {{ row.role === 'admin' ? '管理员' : '普通用户' }}
+              <span class="role-pill" :class="row.role === 'admin' ? 'role-pill--admin' : 'role-pill--user'">
+                {{ row.role === 'admin' ? '管理员' : '普通用户' }}
+              </span>
             </td>
             <td class="status-cell">
               <span class="mobile-label" aria-hidden="true">状态</span>
@@ -226,7 +234,28 @@ function formatTime(value: string | null | undefined): string {
 }
 
 .head {
-  margin-bottom: 4px;
+  margin-bottom: 0;
+}
+
+.head-title .page-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+
+.meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.toolbar-panel {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .toolbar {
@@ -246,6 +275,9 @@ function formatTime(value: string | null | undefined): string {
   display: flex;
   gap: 12px;
   align-items: center;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
   color: var(--danger);
   font-size: 14px;
 }
@@ -255,6 +287,7 @@ function formatTime(value: string | null | undefined): string {
   border-radius: var(--radius);
   overflow: hidden;
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .accounts table {
@@ -279,10 +312,15 @@ function formatTime(value: string | null | undefined): string {
 
 .accounts tbody tr {
   border-top: 1px solid var(--line);
+  transition: background-color 0.14s var(--ease-out);
+}
+
+.accounts tbody tr:hover {
+  background: var(--subtle);
 }
 
 .account-col { width: 24%; }
-.role-col { width: 11%; }
+.role-col { width: 12%; }
 .status-col { width: 9%; }
 .time-col { width: 174px; }
 .action-col { width: 176px; }
@@ -302,18 +340,41 @@ function formatTime(value: string | null | undefined): string {
   white-space: nowrap;
 }
 
+.account-name {
+  font-weight: 600;
+}
+
 .nickname {
   display: block;
+}
+
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.role-pill--admin {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.role-pill--user {
+  background: var(--subtle);
+  color: var(--muted);
 }
 
 .self-tag {
   flex: none;
   padding: 2px 7px;
   border-radius: 5px;
-  background: var(--subtle);
-  color: var(--muted);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
 }
 

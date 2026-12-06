@@ -2,6 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
 import { getMySubmissionActivity, type SubmissionActivityResponse } from '@/api/users'
+import AnimatedNumber from '@/components/AnimatedNumber.vue'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -105,15 +108,20 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <section class="activity" aria-labelledby="submission-activity-title">
+  <section class="activity oj-card-interactive" aria-labelledby="submission-activity-title">
     <header class="activity-head">
-      <h2 id="submission-activity-title">提交日历</h2>
+      <div class="activity-title-wrap">
+        <span class="activity-icon" aria-hidden="true">
+          <OjIcon name="chart" :size="15" />
+        </span>
+        <h2 id="submission-activity-title">提交日历</h2>
+      </div>
       <p v-if="calendar && activity" class="totals">
-        最近 365 天 · <strong>{{ calendar.total }}</strong> 次提交 ·
-        <strong>{{ activity.days.length }}</strong> 天有提交
+        最近 365 天 · <strong><AnimatedNumber :value="calendar.total" /></strong> 次提交 ·
+        <strong><AnimatedNumber :value="activity.days.length" /></strong> 天有提交
       </p>
     </header>
-    <p v-if="loading" class="state" role="status">正在读取提交记录…</p>
+    <LoadingSkeleton v-if="loading" label="正在读取提交记录…" :rows="2" />
     <div v-else-if="failed" class="activity-head state" role="status">
       <p>提交记录暂时加载失败。</p>
       <el-button size="small" @click="load">重试</el-button>
@@ -178,11 +186,11 @@ onBeforeUnmount(() => request?.abort())
 
 <style scoped>
 .activity {
-  margin-top: 18px;
-  padding: clamp(12px, 2vw, 22px);
+  padding: clamp(16px, 2.4vw, 22px);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
   min-width: 0;
 }
 
@@ -190,14 +198,31 @@ onBeforeUnmount(() => request?.abort())
 .activity-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px 16px;
+  gap: 8px 16px;
+}
+
+.activity-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .activity-head h2 {
   margin: 0;
-  font-size: 17px;
+  font-size: 1rem;
+  font-weight: 750;
 }
 
 .totals,
@@ -267,24 +292,30 @@ onBeforeUnmount(() => request?.abort())
 
 .dot::before,
 .legend-dot {
-  background: var(--day-color, #e9eee6);
+  background: var(--day-color, var(--heat-0));
 }
 
 .dot::before {
   width: min(13px, calc(100% - 4px));
   aspect-ratio: 1;
-  border-radius: 4px;
+  border-radius: 3.5px;
   content: '';
+  transition: transform var(--dur-fast) var(--ease-spring), outline-color var(--dur-fast) ease;
 }
 
-[data-level='1'] { --day-color: #bdd9bc; }
-[data-level='2'] { --day-color: #82b689; }
-[data-level='3'] { --day-color: #437f61; }
-[data-level='4'] { --day-color: var(--accent-strong); }
+[data-level='0'] { --day-color: var(--heat-0); }
+[data-level='1'] { --day-color: var(--heat-1); }
+[data-level='2'] { --day-color: var(--heat-2); }
+[data-level='3'] { --day-color: var(--heat-3); }
+[data-level='4'] { --day-color: var(--heat-4); }
+
+.dot:hover::before {
+  transform: scale(1.22);
+}
 
 .dot[aria-pressed='true']::before,
 .dot:hover::before {
-  outline: 1px solid var(--accent-strong);
+  outline: 1.5px solid var(--accent-strong);
   outline-offset: 1px;
 }
 
@@ -294,18 +325,21 @@ onBeforeUnmount(() => request?.abort())
 }
 
 .activity-foot {
-  align-items: center;
-  margin-top: 9px;
+  margin-top: 10px;
 }
 
 .activity-foot p {
   margin: 0;
+  font-size: 12.5px;
 }
 
 .legend {
   display: flex;
   align-items: center;
   gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--subtle);
   font-size: 11px;
 }
 

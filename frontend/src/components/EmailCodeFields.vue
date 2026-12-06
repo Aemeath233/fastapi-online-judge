@@ -112,12 +112,11 @@ onBeforeUnmount(clearChallenge)
       />
       <el-button
         native-type="button"
+        class="resend-btn oj-pressable"
         :loading="sending"
         :disabled="disabled || sending || remaining > 0"
         @click="send"
-      >
-        {{ remaining > 0 ? `${remaining} 秒后重发` : '发送验证码' }}
-      </el-button>
+      >{{ remaining > 0 ? `${remaining} 秒后重发` : '发送验证码' }}</el-button>
     </div>
   </el-form-item>
   <p v-if="error" class="email-error" role="alert">{{ error }}</p>
@@ -125,6 +124,7 @@ onBeforeUnmount(clearChallenge)
   <el-form-item label="8 位邮箱验证码">
     <el-input
       v-model="code"
+      class="code-input"
       name="code"
       autocomplete="one-time-code"
       inputmode="numeric"
@@ -148,11 +148,28 @@ onBeforeUnmount(clearChallenge)
   min-width: 0;
 }
 
+.resend-btn {
+  font-variant-numeric: tabular-nums;
+}
+
+.code-input :deep(input) {
+  font-family: var(--mono);
+  letter-spacing: 0.14em;
+  font-weight: 600;
+}
+
 .email-status:not(:empty),
 .email-error {
-  margin: -8px 0 12px;
-  font-size: 14px;
+  margin: -6px 0 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
   line-height: 1.5;
+}
+
+.email-status:not(:empty) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .email-status:empty {
@@ -160,6 +177,7 @@ onBeforeUnmount(clearChallenge)
 }
 
 .email-error {
+  background: var(--danger-soft);
   color: var(--danger);
 }
 </style>

@@ -6,6 +6,7 @@ import { ApiError } from '@/api/http'
 import {
   createStudyList, getStudyMembership, setStudyMembership, type StudyListMembership,
 } from '@/api/studyLists'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ problemId: string }>()
@@ -120,12 +121,11 @@ onBeforeUnmount(() => { disposed = true })
 
 <template>
   <div class="study-actions">
-    <button type="button" class="oj-button star" :aria-pressed="favorite"
+    <button type="button" class="oj-button oj-pressable star" :aria-pressed="favorite"
       :disabled="loading || pending !== null" @click="toggle('favorites', !favorite)">
-      <span aria-hidden="true">{{ favorite ? '★' : '☆' }}</span>
-      {{ favorite ? '已收藏' : '收藏' }}
+      <span class="star-glyph" aria-hidden="true">{{ favorite ? '★' : '☆' }}</span>{{ favorite ? '已收藏' : '收藏' }}
     </button>
-    <button type="button" class="oj-button" @click="showLists">加入题单</button>
+    <button type="button" class="oj-button oj-pressable" @click="showLists"><OjIcon name="bookmark" :size="14" />加入题单</button>
     <p v-if="error && !open" class="error" role="alert">{{ error }}</p>
     <el-dialog v-model="open" title="加入题单" width="min(460px, calc(100vw - 32px))">
       <p v-if="loading" role="status">正在读取题单…</p>
@@ -168,21 +168,28 @@ onBeforeUnmount(() => { disposed = true })
 
 .star {
   gap: 6px;
+  transition: background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), color 0.16s var(--ease-out);
 }
 
-.star span {
-  font-size: 17px;
+.star-glyph {
+  font-size: 16px;
   line-height: 1;
+  transition: transform 0.24s var(--ease-spring);
 }
 
 .star[aria-pressed='true'] {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-soft);
+}
+
+.star[aria-pressed='true'] .star-glyph {
+  transform: scale(1.18);
 }
 
 .choices {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   max-height: 230px;
   overflow: auto;
   margin-bottom: 14px;
@@ -193,7 +200,18 @@ onBeforeUnmount(() => { disposed = true })
   align-items: center;
   gap: 10px;
   min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  cursor: pointer;
   overflow-wrap: anywhere;
+  transition: background-color 0.16s var(--ease-out), border-color 0.16s var(--ease-out);
+}
+
+.choice:hover {
+  background: var(--subtle);
+  border-color: var(--line-strong);
 }
 
 .choice input {
@@ -205,17 +223,26 @@ onBeforeUnmount(() => { disposed = true })
   flex: 1 1 160px;
   gap: 4px;
   min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .create-field input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 42px;
-  padding: 6px 8px;
+  min-height: 40px;
+  padding: 6px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
+  transition: border-color 0.16s var(--ease-out), box-shadow 0.16s var(--ease-out);
+}
+
+.create-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .hint,

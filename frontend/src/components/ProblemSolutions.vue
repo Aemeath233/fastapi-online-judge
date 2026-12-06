@@ -6,6 +6,8 @@ import { useRoute } from 'vue-router'
 import { ApiError } from '@/api/http'
 import { renderSolutionMarkdown } from '@/api/markdown'
 import { deleteSolution, listSolutions, saveSolution, type SolutionItem, type SolutionPage } from '@/api/solutions'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
@@ -145,10 +147,14 @@ onBeforeUnmount(() => { disposed = true })
 <template>
   <div class="solutions">
     <div class="solutions-head">
-      <h2>题解<span v-if="data" class="count">{{ data.total }} 篇</span></h2>
+      <h2>
+        <OjIcon name="book" :size="18" />
+        <span>题解</span>
+        <span v-if="data" class="count">{{ data.total }} 篇</span>
+      </h2>
       <button
         v-if="data?.can_write && !editing"
-        type="button" class="oj-button oj-button--primary" @click="startEditing"
+        type="button" class="oj-button oj-button--primary oj-pressable" @click="startEditing"
       >
         {{ data.my_solution ? '编辑我的题解' : '写题解' }}
       </button>
@@ -158,12 +164,12 @@ onBeforeUnmount(() => { disposed = true })
     </p>
     <p v-else-if="data && !data.can_write" class="hint">通过这道练习题后可以发布题解。</p>
 
-    <form v-if="editing" class="composer" @submit.prevent="publish">
+    <form v-if="editing" class="composer oj-fade-up" @submit.prevent="publish">
       <label>
         标题
         <input v-model="title" maxlength="100" required :disabled="pending !== null" />
       </label>
-      <button type="button" class="oj-button" :aria-pressed="preview" @click="preview = !preview">
+      <button type="button" class="oj-button preview-toggle" :aria-pressed="preview" @click="preview = !preview">
         {{ preview ? '继续编辑' : '预览' }}
       </button>
       <div v-if="preview" class="markdown body-preview" v-html="previewHtml" />
@@ -174,7 +180,7 @@ onBeforeUnmount(() => { disposed = true })
       </label>
       <div class="composer-actions">
         <button type="button" class="oj-button" :disabled="pending !== null" @click="editing = false">取消</button>
-        <button type="submit" class="oj-button oj-button--primary"
+        <button type="submit" class="oj-button oj-button--primary oj-pressable"
           :disabled="pending !== null || !title.trim() || !body.trim()">
           {{ pending === 'save' ? '正在保存…' : data?.my_solution ? '保存修改' : '发布题解' }}
         </button>
@@ -182,33 +188,41 @@ onBeforeUnmount(() => { disposed = true })
     </form>
 
     <p v-if="writeError" class="error" role="alert">{{ writeError }}</p>
-    <p v-if="loading" class="hint" role="status">正在加载题解…</p>
+    <div v-if="loading" class="loading-box" role="status">
+      <LoadingSkeleton label="正在加载题解" :rows="3" />
+    </div>
     <div v-if="loadError" class="load-error">
       <p class="error" role="alert">{{ loadError }}</p>
       <button type="button" class="oj-button" @click="load()">重试</button>
     </div>
     <p v-else-if="data && !data.items.length" class="hint empty">还没有题解。</p>
 
-    <article v-for="solution in data?.items" :key="solution.id" class="solution-item">
-      <h3>
-        <button type="button" class="solution-title" :aria-expanded="solution.id === openId"
-          :aria-controls="`solution-${solution.id}`" @click="openId = openId === solution.id ? null : solution.id">
-          {{ solution.title }}
-        </button>
-      </h3>
-      <div class="byline">
-        <router-link v-if="solution.author.role === 'user'" :to="`/users/${solution.author.username}`">
-          {{ solution.author.nickname }}
-        </router-link>
-        <span v-else>{{ solution.author.nickname }}</span>
-        <time :datetime="solution.updated_at">{{ formatDate(solution.updated_at) }}</time>
-      </div>
-      <div v-if="solution.id === openId" :id="`solution-${solution.id}`" class="solution-content">
-        <div class="markdown" v-html="postedHtml" />
-        <button v-if="canDelete(solution)" type="button" class="oj-button remove"
-          :disabled="pending !== null" @click="remove(solution)">删除题解</button>
-      </div>
-    </article>
+    <div v-if="data?.items.length" class="solution-list oj-stagger">
+      <article v-for="solution in data?.items" :key="solution.id" class="solution-item" :class="{ 'is-open': solution.id === openId }">
+        <h3>
+          <button type="button" class="solution-title" :aria-expanded="solution.id === openId"
+            :aria-controls="`solution-${solution.id}`" @click="openId = openId === solution.id ? null : solution.id">
+            <span>{{ solution.title }}</span>
+            <OjIcon name="chevron-down" :size="16" class="chevron" />
+          </button>
+        </h3>
+        <div class="byline">
+          <span class="author-chip">
+            <span class="author-avatar" aria-hidden="true">{{ solution.author.nickname.slice(0, 1).toUpperCase() }}</span>
+            <router-link v-if="solution.author.role === 'user'" :to="`/users/${solution.author.username}`">
+              {{ solution.author.nickname }}
+            </router-link>
+            <span v-else>{{ solution.author.nickname }}</span>
+          </span>
+          <time :datetime="solution.updated_at">{{ formatDate(solution.updated_at) }}</time>
+        </div>
+        <div v-if="solution.id === openId" :id="`solution-${solution.id}`" class="solution-content oj-fade-up">
+          <div class="markdown" v-html="postedHtml" />
+          <button v-if="canDelete(solution)" type="button" class="oj-button remove"
+            :disabled="pending !== null" @click="remove(solution)">删除题解</button>
+        </div>
+      </article>
+    </div>
 
     <div v-if="data && pages > 1" class="pagination">
       <button type="button" class="oj-button" :disabled="loading || data.page === 1"
@@ -240,14 +254,25 @@ onBeforeUnmount(() => { disposed = true })
 }
 
 .solutions-head h2 {
-  display: flex;
-  align-items: baseline;
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
   margin: 0;
   font-size: 1.125rem;
 }
 
-.count,
+.count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
 .hint,
 .byline,
 .pagination {
@@ -266,21 +291,47 @@ onBeforeUnmount(() => { disposed = true })
   color: var(--danger);
 }
 
+.loading-box {
+  margin: 14px 0;
+}
+
 .empty {
-  padding-block: 16px;
-  border-top: 1px solid var(--line);
+  padding: 24px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+.solution-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .solution-item {
-  padding-block: 14px;
-  border-top: 1px solid var(--line);
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+
+.solution-item:hover,
+.solution-item.is-open {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-xs);
 }
 
 .solution-item h3 {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
 }
 
 .solution-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -290,22 +341,59 @@ onBeforeUnmount(() => { disposed = true })
   font-weight: 650;
   overflow-wrap: anywhere;
   cursor: pointer;
+  transition: color 0.16s var(--ease-out);
+}
+
+.solution-title .chevron {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.2s var(--ease-out), color 0.16s var(--ease-out);
 }
 
 .solution-title:hover,
 .solution-title[aria-expanded='true'] {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  color: var(--accent-strong);
+}
+
+.solution-title[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+  color: var(--accent-strong);
+}
+
+.author-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.author-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .byline a {
   color: inherit;
+  text-decoration: none;
+}
+
+.byline a:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
   text-underline-offset: 3px;
 }
 
 .solution-content {
   margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
   min-width: 0;
 }
 
@@ -317,13 +405,13 @@ onBeforeUnmount(() => { disposed = true })
   display: grid;
   gap: 12px;
   margin-block: 16px;
-  padding: 12px;
+  padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--canvas);
+  border-radius: var(--radius);
+  background: var(--subtle);
 }
 
-.composer > .oj-button {
+.composer > .preview-toggle {
   justify-self: start;
 }
 
@@ -332,18 +420,27 @@ onBeforeUnmount(() => { disposed = true })
   gap: 5px;
   min-width: 0;
   font-size: .875rem;
+  font-weight: 500;
 }
 
 .composer :is(input, textarea) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 9px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
+  font-weight: 400;
+  transition: border-color 0.16s var(--ease-out), box-shadow 0.16s var(--ease-out);
+}
+
+.composer :is(input, textarea):focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .composer textarea {

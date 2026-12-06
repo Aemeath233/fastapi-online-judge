@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-import { languageId, monaco } from '@/monaco'
+import OjIcon from '@/components/OjIcon.vue'
 import { LANGUAGE_TEMPLATES } from '@/composables/drafts'
 import { editorPreferences, updateEditorPreferences } from '@/composables/editorPreferences'
 import { resolvedTheme } from '@/composables/theme'
+import { languageId, monaco } from '@/monaco'
 
 function applyEditorPreferences(): void {
   const settings = editorPreferences.value
@@ -25,7 +26,6 @@ function resetTemplate() {
   editor.executeEdits('oj-reset-template', [{ range: model.getFullModelRange(), text: defaultSource }])
   editor.pushUndoStop()
 }
-
 
 const props = withDefaults(
   defineProps<{
@@ -117,30 +117,53 @@ onBeforeUnmount(() => {
 <template>
   <div class="code-editor">
     <details v-if="!readonly" class="editor-settings">
-      <summary>编辑器设置</summary>
+      <summary>
+        <OjIcon name="sliders" :size="13" />
+        <span>编辑器设置</span>
+        <OjIcon name="chevron-down" :size="13" class="settings-caret" />
+      </summary>
       <div class="editor-settings-options">
-        <label>字号
-          <select :value="editorPreferences.fontSize"
-            @change="updateEditorPreferences({ fontSize: Number(($event.target as HTMLSelectElement).value) })">
+        <label>
+          <span>字号</span>
+          <select
+            :value="editorPreferences.fontSize"
+            @change="updateEditorPreferences({ fontSize: Number(($event.target as HTMLSelectElement).value) })"
+          >
             <option v-for="size in [13, 14, 16]" :key="size" :value="size">{{ size }} px</option>
           </select>
         </label>
-        <label>缩进
-          <select :value="editorPreferences.tabSize"
-            @change="updateEditorPreferences({ tabSize: Number(($event.target as HTMLSelectElement).value) })">
-            <option :value="2">2 空格</option><option :value="4">4 空格</option>
+        <label>
+          <span>缩进</span>
+          <select
+            :value="editorPreferences.tabSize"
+            @change="updateEditorPreferences({ tabSize: Number(($event.target as HTMLSelectElement).value) })"
+          >
+            <option :value="2">2 空格</option>
+            <option :value="4">4 空格</option>
           </select>
         </label>
-        <label>配色
-          <select :value="editorPreferences.theme"
-            @change="updateEditorPreferences({ theme: ($event.target as HTMLSelectElement).value })">
-            <option value="site">跟随页面</option><option value="light">浅色</option><option value="dark">深色</option>
+        <label>
+          <span>配色</span>
+          <select
+            :value="editorPreferences.theme"
+            @change="updateEditorPreferences({ theme: ($event.target as HTMLSelectElement).value })"
+          >
+            <option value="site">跟随页面</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
           </select>
         </label>
-        <label><input type="checkbox" :checked="editorPreferences.wrap"
-          @change="updateEditorPreferences({ wrap: ($event.target as HTMLInputElement).checked })" /> 自动换行</label>
-        <button type="button" class="oj-button" :disabled="!LANGUAGE_TEMPLATES[language]" @click="resetTemplate">
-          恢复语言模板
+        <label class="wrap-check">
+          <input
+            type="checkbox"
+            :checked="editorPreferences.wrap"
+            @change="updateEditorPreferences({ wrap: ($event.target as HTMLInputElement).checked })"
+          />
+          <span>自动换行</span>
+        </label>
+        <button type="button" class="oj-button reset-btn" :disabled="!LANGUAGE_TEMPLATES[language]" @click="resetTemplate">
+          <OjIcon name="rotate" :size="13" />
+          <span>恢复语言模板</span>
         </button>
       </div>
     </details>
@@ -155,21 +178,85 @@ onBeforeUnmount(() => {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 10px;
   overflow: hidden;
 }
 
 .editor-settings {
   background: var(--surface);
   color: var(--muted);
-  padding: 4px 14px;
-  font-size: .8rem;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.8rem;
 }
-.editor-settings summary { width: fit-content; cursor: pointer; }
-.editor-settings-options { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 6px 0; }
-.editor-settings-options select { color: var(--ink); background: var(--surface); border: 1px solid var(--line); }
-.editor-settings-options button { min-height: 30px; cursor: pointer; }
-.code-editor-canvas { flex: 1 0 auto; min-height: 0; }
+
+.editor-settings summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  width: fit-content;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.editor-settings summary::-webkit-details-marker {
+  display: none;
+}
+
+.editor-settings summary:hover,
+.editor-settings[open] summary {
+  color: var(--accent-strong);
+}
+
+.settings-caret {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.editor-settings[open] .settings-caret {
+  transform: rotate(180deg);
+}
+
+.editor-settings-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 10px 0 4px;
+  animation: oj-fade-up var(--dur-fast) var(--ease-out) both;
+}
+
+.editor-settings-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-settings-options select {
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--subtle);
+  border: 1px solid var(--line);
+}
+
+.wrap-check {
+  cursor: pointer;
+}
+
+.reset-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  border-radius: 7px;
+}
+
+.code-editor-canvas {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
 @media (max-width: 819px) {
   .code-editor-canvas {
     max-height: 55dvh;

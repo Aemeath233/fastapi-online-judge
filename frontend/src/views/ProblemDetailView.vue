@@ -12,6 +12,7 @@ import {
 import { createSubmission, type SubmissionAccepted } from '@/api/submissions'
 import { getLanguages, type Language } from '@/api/users'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import ProblemSolutions from '@/components/ProblemSolutions.vue'
@@ -342,19 +343,17 @@ onBeforeUnmount(() => {
         <article class="statement">
           <header class="head">
             <div class="meta">
-              <el-tag
-                size="small"
-                :type="problem.difficulty === 'easy' ? 'success' : problem.difficulty === 'hard' ? 'danger' : 'warning'"
-              >
+              <span class="diff-pill" :class="`diff-pill--${problem.difficulty}`">
                 {{ DIFFICULTY_LABELS[problem.difficulty] }}
-              </el-tag>
-              <el-tag v-for="tag in problem.tags" :key="tag.id" size="small" type="info">
+              </span>
+              <span v-for="tag in problem.tags" :key="tag.id" class="topic-chip">
                 {{ tag.name }}
-              </el-tag>
+              </span>
             </div>
             <p class="limits">
-              <span v-for="row in limitRows(problem)" :key="row.label" class="limit">
-                {{ row.label }}：{{ row.value }}
+              <span v-for="row in limitRows(problem)" :key="row.label" class="limit-chip">
+                <span class="limit-label">{{ row.label }}</span>
+                <strong class="limit-value">{{ row.value }}</strong>
               </span>
             </p>
           </header>
@@ -370,7 +369,7 @@ onBeforeUnmount(() => {
 
       <template #editor>
         <div class="editor-head">
-          <h2>代码编辑器</h2>
+          <h2><OjIcon name="code" :size="16" />代码编辑器</h2>
           <el-select
             :model-value="language"
             size="small"
@@ -401,27 +400,30 @@ onBeforeUnmount(() => {
             <el-button size="small" @click="resolveConflict(false)">使用另一页的代码</el-button>
           </div>
           <div class="editor-actions">
-            <router-link v-if="store.isAuthenticated" :to="{ name: 'submissions', query: { mine: '1', problem_id: problem.id } }">本题提交记录</router-link>
+            <router-link
+              v-if="store.isAuthenticated"
+              class="history-link"
+              :to="{ name: 'submissions', query: { mine: '1', problem_id: problem.id } }"
+            ><OjIcon name="history" :size="14" />本题提交记录</router-link>
             <el-button v-if="recoverable" size="small" text
               :disabled="submitting" @click="restoreCandidate">恢复{{ recoverable.label }}</el-button>
             <el-button v-if="undoSource !== null" size="small" text @click="undoRestore">撤销恢复</el-button>
-            <el-button :disabled="versionStale || !languageAllowed" @click="runCode">运行代码</el-button>
+            <el-button class="oj-pressable" :disabled="versionStale || !languageAllowed" @click="runCode"><OjIcon name="play" :size="14" />运行代码</el-button>
             <el-button
               type="primary"
+              class="oj-pressable"
               :loading="submitting"
               :disabled="submitting || versionStale || !languageAllowed"
               @click="onSubmit"
-            >
-              提交
-            </el-button>
+            ><OjIcon v-if="!submitting" name="send" :size="14" />提交</el-button>
           </div>
           <p v-if="!store.isAuthenticated" class="login-hint">
             <router-link :to="{ name: 'login', query: { next: route.fullPath } }" @click="prepareAnonymousDraft">
               登录后提交
             </router-link>
           </p>
-          <div v-if="versionStale" class="submit-error" role="status">
-            <p>{{ refreshError || '题目已更新，代码会保留。请更新题面后再运行或提交。' }}</p>
+          <div v-if="versionStale" class="version-stale" role="status">
+            <p><OjIcon name="alert" :size="15" />{{ refreshError || '题目已更新，代码会保留。请更新题面后再运行或提交。' }}</p>
             <el-button size="small" :loading="refreshingStatement" @click="refreshStatement">更新题面</el-button>
           </div>
           <p v-else-if="language && !languageAllowed" class="submit-error">站点已停用当前语言，请选择其他语言。原代码仍可复制。</p>
@@ -479,5 +481,126 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
+.diff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
 
+.diff-pill--easy {
+  background: var(--easy-soft);
+  color: var(--easy);
+}
+
+.diff-pill--medium {
+  background: var(--medium-soft);
+  color: var(--medium);
+}
+
+.diff-pill--hard {
+  background: var(--hard-soft);
+  color: var(--hard);
+}
+
+.topic-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.limit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.limit-label {
+  color: var(--muted);
+}
+
+.limit-value {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.editor-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.history-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+  margin-right: auto;
+  transition: color 0.16s var(--ease-out);
+}
+
+.history-link:hover {
+  color: var(--accent-strong);
+}
+
+.editor-actions :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.version-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.version-stale p {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.submit-error {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+}
 </style>

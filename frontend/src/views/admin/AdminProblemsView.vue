@@ -19,6 +19,7 @@ import {
   type PublishProblemBatchRequest,
   type Visibility,
 } from '@/api/problems'
+import OjIcon from '@/components/OjIcon.vue'
 import ProblemImportDialog from '@/components/ProblemImportDialog.vue'
 import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
@@ -318,41 +319,46 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="admin-problems">
+  <section class="admin-problems oj-fade-up">
     <header class="head">
-      <h2>题目管理</h2>
+      <div class="head-title">
+        <h2><OjIcon name="book" :size="20" />题目管理</h2>
+        <p class="meta">管理公开与私有题库、版本草稿及批量发布。</p>
+      </div>
       <div class="head-actions">
-        <el-button @click="importVisible = true">导入整题 ZIP</el-button>
-        <el-button type="primary" @click="openCreate">新建题目</el-button>
+        <el-button class="oj-pressable" @click="importVisible = true">导入整题 ZIP</el-button>
+        <el-button type="primary" class="oj-pressable" @click="openCreate">新建题目</el-button>
       </div>
     </header>
     <ProblemImportDialog v-model="importVisible" @imported="load" />
 
-    <div class="filters">
-      <el-input
-        v-model="filters.q"
-        placeholder="搜索标题/编号"
-        clearable
-        class="search"
-        @keyup.enter="search"
-        @clear="search"
-      />
-      <el-select v-model="filters.status" placeholder="状态" clearable class="select">
-        <el-option
-          v-for="(label, value) in PROBLEM_STATUS_LABELS"
-          :key="value"
-          :label="label"
-          :value="value"
+    <div class="filter-panel">
+      <div class="filters">
+        <el-input
+          v-model="filters.q"
+          placeholder="搜索标题/编号"
+          clearable
+          class="search"
+          @keyup.enter="search"
+          @clear="search"
         />
-      </el-select>
-      <el-select v-model="filters.visibility" placeholder="可见性" clearable class="select">
-        <el-option label="公开" value="public" />
-        <el-option label="私有" value="private" />
-      </el-select>
-      <el-button type="primary" @click="search">搜索</el-button>
+        <el-select v-model="filters.status" placeholder="状态" clearable class="select">
+          <el-option
+            v-for="(label, value) in PROBLEM_STATUS_LABELS"
+            :key="value"
+            :label="label"
+            :value="value"
+          />
+        </el-select>
+        <el-select v-model="filters.visibility" placeholder="可见性" clearable class="select">
+          <el-option label="公开" value="public" />
+          <el-option label="私有" value="private" />
+        </el-select>
+        <el-button type="primary" class="oj-pressable" @click="search">搜索</el-button>
+      </div>
     </div>
 
-    <div class="batch-actions">
+    <div class="batch-actions" :class="{ 'is-active': selected.size > 0 }">
       <el-button type="primary" plain :disabled="!publishTargets.length || loading || batchPending" @click="openBatch('publish')">
         批量发布
       </el-button>
@@ -381,7 +387,7 @@ onMounted(load)
       :data="items"
       row-key="id"
       empty-text="暂无题目"
-      class="table"
+      class="table oj-table"
       @row-click="(row: AdminProblemDetail) => router.push(`/admin/problems/${row.id}`)"
     >
       <el-table-column width="48" align="center">
@@ -406,17 +412,29 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column prop="id" label="ID" width="80" />
-      <el-table-column prop="slug" label="编号" width="160" />
+      <el-table-column label="编号" width="160">
+        <template #default="{ row }">
+          <span class="slug-cell">{{ row.slug }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="标题" min-width="200">
         <template #default="{ row }">
-          <router-link :to="`/admin/problems/${row.id}`" @click.stop>{{ row.title }}</router-link>
+          <router-link :to="`/admin/problems/${row.id}`" class="title-link" @click.stop>{{ row.title }}</router-link>
         </template>
       </el-table-column>
       <el-table-column label="难度" width="90">
-        <template #default="{ row }">{{ DIFFICULTY_LABELS[row.difficulty as Difficulty] }}</template>
+        <template #default="{ row }">
+          <span class="diff-pill" :class="`diff-pill--${row.difficulty}`">
+            {{ DIFFICULTY_LABELS[row.difficulty as Difficulty] }}
+          </span>
+        </template>
       </el-table-column>
       <el-table-column label="可见性" width="90">
-        <template #default="{ row }">{{ row.visibility === 'public' ? '公开' : '私有' }}</template>
+        <template #default="{ row }">
+          <span class="vis-pill" :class="row.visibility === 'public' ? 'vis-pill--public' : 'vis-pill--private'">
+            {{ row.visibility === 'public' ? '公开' : '私有' }}
+          </span>
+        </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -552,26 +570,52 @@ onMounted(load)
 .head {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
+  gap: 12px;
+  align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
+}
+
+.head-title h2 {
+  margin: 0 0 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .head-actions {
   display: flex;
   flex-wrap: wrap;
+  gap: 8px;
+}
+
+.head-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.filter-panel {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .filters {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
 }
 
 .search {
-  width: 220px;
+  width: 240px;
 }
 
 .select {
@@ -583,7 +627,26 @@ onMounted(load)
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.18s var(--ease-out), background-color 0.18s var(--ease-out);
+}
+
+.batch-actions.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+}
+
+.selection-count {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .batch-actions :deep(.el-button + .el-button) {
@@ -607,6 +670,39 @@ onMounted(load)
 .table {
   cursor: pointer;
 }
+
+.slug-cell {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.title-link {
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.title-link:hover {
+  color: var(--accent-strong);
+}
+
+.diff-pill,
+.vis-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.diff-pill--easy { background: var(--easy-soft); color: var(--easy); }
+.diff-pill--medium { background: var(--medium-soft); color: var(--medium); }
+.diff-pill--hard { background: var(--hard-soft); color: var(--hard); }
+
+.vis-pill--public { background: var(--accent-soft); color: var(--accent-strong); }
+.vis-pill--private { background: var(--subtle); color: var(--muted); }
 
 .state {
   margin-bottom: 12px;

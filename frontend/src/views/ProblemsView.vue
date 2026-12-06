@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 
+import { ApiError } from '@/api/http'
 import {
   DIFFICULTY_LABELS,
   getTags,
@@ -13,7 +14,7 @@ import {
   type Tag,
 } from '@/api/problems'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
-import { ApiError } from '@/api/http'
+import OjIcon, { type OjIconName } from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const PRACTICE_STATUS_LABELS: Record<PracticeStatus, string> = {
@@ -26,6 +27,12 @@ const PRACTICE_STATUS_TYPES: Record<PracticeStatus, 'success' | 'warning' | 'inf
   solved: 'success',
   attempted: 'warning',
   unattempted: 'info',
+}
+
+const PRACTICE_STATUS_ICONS: Record<PracticeStatus, OjIconName> = {
+  solved: 'check-circle',
+  attempted: 'clock',
+  unattempted: 'circle',
 }
 
 const auth = useAuthStore()
@@ -45,12 +52,14 @@ const sortKeys = new Set<ProblemSort>([
 const picking = ref(false)
 const pickMessage = ref('')
 let pickRequest: AbortController | undefined
+
 function cancelPick() {
   pickRequest?.abort()
   pickRequest = undefined
   picking.value = false
   pickMessage.value = ''
 }
+
 async function pickProblem() {
   if (picking.value || applied.practiceStatus === 'solved') return
   const request = new AbortController()
@@ -72,6 +81,7 @@ async function pickProblem() {
     if (!request.signal.aborted) picking.value = false
   }
 }
+
 function toggleSort(key: 'id' | 'difficulty' | 'acceptance') {
   cancelPick()
   sort.value = sort.value === `${key}_asc` ? `${key}_desc`
@@ -80,9 +90,11 @@ function toggleSort(key: 'id' | 'difficulty' | 'acceptance') {
   persistQuery()
   void loadProblems()
 }
+
 function sortState(key: string) {
   return sort.value === `${key}_asc` ? 'ascending' : sort.value === `${key}_desc` ? 'descending' : 'none'
 }
+
 function toggleTag(tag: string) {
   filters.tag = applied.tag === tag ? null : tag
   search()
@@ -259,6 +271,11 @@ function acceptance(row: ProblemListItem): string {
   return `${Math.round((row.accepted_count / row.submission_count) * 100)}%`
 }
 
+function acceptanceRate(row: ProblemListItem): number {
+  if (row.submission_count === 0) return 0
+  return Math.round((row.accepted_count / row.submission_count) * 100)
+}
+
 // 身份变化（登录/退出/换号/会话失效）：旧账号的列表与个人筛选立即作废，再按新身份重载。
 watch([currentIdentity, () => auth.sessionGeneration], () => {
   cancelPick()
@@ -294,56 +311,78 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="problems">
-    <header class="page-head">
-      <h1>题库</h1>
-      <router-link class="oj-button" :to="{ name: 'featured-lists' }">精选题单</router-link>
+    <header class="page-head oj-stagger" style="--stagger: 0">
+      <div class="head-title-wrap">
+        <h1>题库</h1>
+        <span v-if="!loading || total > 0" class="total-pill">{{ total }} 题</span>
+      </div>
+      <router-link class="oj-button featured-btn" :to="{ name: 'featured-lists' }">
+        <OjIcon name="bookmark" :size="15" />
+        <span>精选题单</span>
+      </router-link>
     </header>
 
-    <form class="filters" aria-label="筛选题目" @submit.prevent="search">
-      <label class="filter filter-search">
-        <span>搜索题目</span>
-        <el-input v-model="filters.q" placeholder="输入题名或编号" clearable @clear="search" />
-      </label>
-      <label class="filter">
-        <span>难度</span>
-        <el-select v-model="filters.difficulty" aria-label="难度" placeholder="全部难度" clearable>
-          <el-option
-            v-for="(label, value) in DIFFICULTY_LABELS"
-            :key="value"
-            :label="label"
-            :value="value"
-          />
-        </el-select>
-      </label>
-      <label class="filter">
-        <span>标签</span>
-        <el-select v-model="filters.tag" aria-label="标签" placeholder="全部标签" clearable filterable>
-          <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
-        </el-select>
-      </label>
-      <label v-if="isAuthenticated" class="filter">
-        <span>练习状态</span>
-        <el-select v-model="filters.practiceStatus" aria-label="练习状态" placeholder="全部状态">
-          <el-option label="全部状态" :value="null" />
-          <el-option
-            v-for="(label, value) in PRACTICE_STATUS_LABELS"
-            :key="value"
-            :label="label"
-            :value="value"
-          />
-        </el-select>
-      </label>
-      <div class="filter-actions">
-        <el-button type="primary" native-type="submit">搜索</el-button>
-        <el-button native-type="button" @click="reset">重置</el-button>
-        <el-button native-type="button" :loading="picking" :disabled="applied.practiceStatus === 'solved'"
-          @click="pickProblem">随机一题</el-button>
+    <div class="filter-panel oj-stagger" style="--stagger: 1">
+      <form class="filters" aria-label="筛选题目" @submit.prevent="search">
+        <label class="filter filter-search">
+          <span>搜索题目</span>
+          <el-input v-model="filters.q" placeholder="输入题名或编号" clearable @clear="search" />
+        </label>
+        <label class="filter">
+          <span>难度</span>
+          <el-select v-model="filters.difficulty" aria-label="难度" placeholder="全部难度" clearable>
+            <el-option
+              v-for="(label, value) in DIFFICULTY_LABELS"
+              :key="value"
+              :label="label"
+              :value="value"
+            />
+          </el-select>
+        </label>
+        <label class="filter">
+          <span>标签</span>
+          <el-select v-model="filters.tag" aria-label="标签" placeholder="全部标签" clearable filterable>
+            <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
+          </el-select>
+        </label>
+        <label v-if="isAuthenticated" class="filter">
+          <span>练习状态</span>
+          <el-select v-model="filters.practiceStatus" aria-label="练习状态" placeholder="全部状态">
+            <el-option label="全部状态" :value="null" />
+            <el-option
+              v-for="(label, value) in PRACTICE_STATUS_LABELS"
+              :key="value"
+              :label="label"
+              :value="value"
+            />
+          </el-select>
+        </label>
+        <div class="filter-actions">
+          <el-button type="primary" native-type="submit"><OjIcon name="search" :size="14" />搜索</el-button>
+          <el-button native-type="button" @click="reset"><OjIcon name="rotate" :size="14" />重置</el-button>
+          <el-button
+            native-type="button"
+            class="pick-btn"
+            :loading="picking"
+            :disabled="applied.practiceStatus === 'solved'"
+            @click="pickProblem"
+          ><OjIcon name="shuffle" :size="14" />随机一题</el-button>
+        </div>
+      </form>
+
+      <p v-if="pickMessage" role="status" class="pick-message">{{ pickMessage }}</p>
+
+      <div v-if="tags.length" class="quick-tags" role="group" aria-label="快速选择标签">
+        <button
+          v-for="tag in tags.slice(0, 12)"
+          :key="tag.id"
+          type="button"
+          :aria-pressed="filters.tag === tag.id"
+          @click="toggleTag(tag.id)"
+        >
+          {{ tag.name }}
+        </button>
       </div>
-    </form>
-    <p v-if="pickMessage" role="status" class="pick-message">{{ pickMessage }}</p>
-    <div v-if="tags.length" class="quick-tags" role="group" aria-label="快速选择标签">
-      <button v-for="tag in tags.slice(0, 12)" :key="tag.id" type="button"
-        :aria-pressed="filters.tag === tag.id" @click="toggleTag(tag.id)">{{ tag.name }}</button>
     </div>
 
     <el-alert
@@ -356,41 +395,46 @@ onBeforeUnmount(() => {
       <el-button size="small" @click="loadProblems">重试</el-button>
     </el-alert>
 
-    <div v-else class="results" :aria-busy="loading">
+    <div v-else class="results oj-stagger" style="--stagger: 2" :aria-busy="loading">
       <div class="results-head">
         <h2>练习题目</h2>
-        <span>{{ loading ? '正在加载…' : '共 ' + total + ' 题' }}</span>
+        <span class="results-count">{{ loading ? '正在加载…' : '共 ' + total + ' 题' }}</span>
       </div>
       <table v-if="items.length" class="problem-table" aria-label="练习题目">
         <thead>
           <tr>
             <th scope="col" :aria-sort="sortState('id')">
-              <button class="sort-button" type="button" @click="toggleSort('id')">
-                题目<span aria-hidden="true">{{ sortState('id') === 'ascending' ? ' ↑' : sortState('id') === 'descending' ? ' ↓' : ' ↕' }}</span>
+              <button class="sort-button" :class="{ active: sortState('id') !== 'none' }" type="button" @click="toggleSort('id')">
+                题目<span class="sort-arrow" aria-hidden="true">{{ sortState('id') === 'ascending' ? ' ↑' : sortState('id') === 'descending' ? ' ↓' : ' ↕' }}</span>
               </button>
             </th>
             <th scope="col" :aria-sort="sortState('difficulty')">
-              <button class="sort-button" type="button" @click="toggleSort('difficulty')">
-                难度<span aria-hidden="true">{{ sortState('difficulty') === 'ascending' ? ' ↑' : sortState('difficulty') === 'descending' ? ' ↓' : ' ↕' }}</span>
+              <button class="sort-button" :class="{ active: sortState('difficulty') !== 'none' }" type="button" @click="toggleSort('difficulty')">
+                难度<span class="sort-arrow" aria-hidden="true">{{ sortState('difficulty') === 'ascending' ? ' ↑' : sortState('difficulty') === 'descending' ? ' ↓' : ' ↕' }}</span>
               </button>
             </th>
             <th v-if="isAuthenticated" scope="col">练习状态</th>
             <th scope="col" :aria-sort="sortState('acceptance')">
-              <button class="sort-button" type="button" @click="toggleSort('acceptance')">
-                通过率<span aria-hidden="true">{{ sortState('acceptance') === 'ascending' ? ' ↑' : sortState('acceptance') === 'descending' ? ' ↓' : ' ↕' }}</span>
+              <button class="sort-button" :class="{ active: sortState('acceptance') !== 'none' }" type="button" @click="toggleSort('acceptance')">
+                通过率<span class="sort-arrow" aria-hidden="true">{{ sortState('acceptance') === 'ascending' ? ' ↑' : sortState('acceptance') === 'descending' ? ' ↓' : ' ↕' }}</span>
               </button>
             </th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in items" :key="row.id">
+          <tr
+            v-for="(row, index) in items"
+            :key="row.id"
+            class="oj-stagger"
+            :style="{ '--stagger': Math.min(index, 12) }"
+          >
             <td>
               <router-link :to="{ name: 'problem-detail', params: { slug: row.slug } }" class="problem-link">
                 <span class="problem-number">#{{ row.id }}</span>
-                <span>{{ row.title }}</span>
+                <span class="problem-title-text">{{ row.title }}</span>
               </router-link>
               <div v-if="row.tags.length" class="tags">
-                <span v-for="tag in row.tags" :key="tag.id">{{ tag.name }}</span>
+                <span v-for="tag in row.tags" :key="tag.id" class="tag-chip">{{ tag.name }}</span>
               </div>
             </td>
             <td>
@@ -402,16 +446,27 @@ onBeforeUnmount(() => {
                 class="practice-status"
                 :class="PRACTICE_STATUS_TYPES[row.my_practice_status]"
               >
-                {{ PRACTICE_STATUS_LABELS[row.my_practice_status] }}
+                <OjIcon :name="PRACTICE_STATUS_ICONS[row.my_practice_status]" :size="13" />
+                <span>{{ PRACTICE_STATUS_LABELS[row.my_practice_status] }}</span>
               </span>
               <span v-else>—</span>
             </td>
-            <td class="acceptance">{{ acceptance(row) }}</td>
+            <td class="acceptance">
+              <div class="acceptance-cell">
+                <span>{{ acceptance(row) }}</span>
+                <span v-if="row.submission_count > 0" class="acceptance-track" aria-hidden="true">
+                  <span class="acceptance-fill" :style="{ width: `${acceptanceRate(row)}%` }" />
+                </span>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
-      <LoadingSkeleton v-else-if="loading" label="正在加载题目" :rows="5" />
-      <p v-else class="empty">没有符合条件的题目。试试修改或重置筛选。</p>
+      <LoadingSkeleton v-else-if="loading" variant="table" label="正在加载题目" :rows="6" />
+      <div v-else class="empty">
+        <OjIcon name="search" :size="20" />
+        <p>没有符合条件的题目。试试修改或重置筛选。</p>
+      </div>
       <div v-if="total" class="pager">
         <el-pagination
           :current-page="filters.page"
@@ -429,18 +484,48 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.page-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.head-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.total-pill {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font: 700 0.8125rem/1.3 var(--mono);
+}
+
+.filter-panel {
+  padding: 16px 18px;
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 14px;
-  margin-bottom: 24px;
+  gap: 12px 14px;
 }
 
 .filter {
   display: grid;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   width: min(100%, 156px);
   color: var(--muted);
@@ -460,6 +545,7 @@ onBeforeUnmount(() => {
 
 .filter-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -467,27 +553,84 @@ onBeforeUnmount(() => {
   margin-left: 0;
 }
 
+.filter-actions :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.quick-tags {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 12px 2px 2px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.quick-tags button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: var(--subtle);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.quick-tags button:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  transform: translateY(-1px);
+}
+
+.quick-tags button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 3px 10px var(--accent-glow);
+}
+
+.pick-message {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .results {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
 }
 
 .results-head {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 18px;
+  padding: 15px 18px;
   align-items: baseline;
+  border-bottom: 1px solid var(--line);
 }
 
 .results-head h2 {
   margin: 0;
   font-size: 1rem;
+  font-weight: 750;
 }
 
-.results-head span {
+.results-count {
   color: var(--muted);
   font-size: 0.8125rem;
 }
@@ -518,8 +661,37 @@ onBeforeUnmount(() => {
   width: 100%;
 }
 
+.problem-table tbody tr {
+  transition: background-color var(--dur-fast) ease;
+}
+
+.problem-table tbody tr td:first-child {
+  box-shadow: inset 3px 0 0 transparent;
+  transition: box-shadow var(--dur-fast) ease;
+}
+
 .problem-table tbody tr:hover {
-  background: var(--subtle);
+  background: var(--accent-soft);
+}
+
+.problem-table tbody tr:hover td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.sort-button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.sort-button:hover,
+.sort-button.active {
+  color: var(--accent-strong);
 }
 
 .problem-link {
@@ -530,10 +702,14 @@ onBeforeUnmount(() => {
   text-decoration: none;
   font-weight: 650;
   overflow-wrap: anywhere;
+  transition: color var(--dur-fast) ease;
 }
 
 .problem-link:hover {
-  color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.problem-link:hover .problem-title-text {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -541,45 +717,88 @@ onBeforeUnmount(() => {
 .problem-number,
 .acceptance {
   color: var(--muted);
-  font: 400 0.8125rem/1.4 var(--mono);
+  font: 500 0.8125rem/1.4 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
-  margin-top: 5px;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.tag-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
+  font-size: 0.72rem;
+  font-weight: 550;
 }
 
 .difficulty,
 .practice-status {
-  display: inline-block;
-  border-radius: 5px;
-  padding: 3px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 3px 10px;
   color: var(--muted);
   background: var(--subtle);
+  border: 1px solid var(--line);
   font-size: 0.75rem;
+  font-weight: 650;
   white-space: nowrap;
 }
 
 .difficulty.easy,
 .practice-status.success {
-  color: var(--accent-strong);
-  background: var(--accent-soft);
+  color: var(--easy);
+  background: var(--easy-bg);
+  border-color: var(--easy-border);
 }
 
 .difficulty.medium,
 .practice-status.warning {
-  color: var(--amber);
-  background: color-mix(in srgb, var(--amber) 12%, var(--surface));
+  color: var(--medium);
+  background: var(--medium-bg);
+  border-color: var(--medium-border);
 }
 
 .difficulty.hard {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--hard);
+  background: var(--hard-bg);
+  border-color: var(--hard-border);
+}
+
+.practice-status.info {
+  color: var(--muted);
+  background: var(--subtle);
+}
+
+.acceptance-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.acceptance-track {
+  display: block;
+  width: 48px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--subtle-hover);
+  overflow: hidden;
+}
+
+.acceptance-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  transition: width var(--dur-slow) var(--ease-out);
 }
 
 .pager {
@@ -594,13 +813,23 @@ onBeforeUnmount(() => {
 }
 
 .empty {
-  margin: 0;
-  padding: 24px 18px;
-  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 18px;
   color: var(--muted);
 }
 
+.empty p {
+  margin: 0;
+}
+
 @media (max-width: 590px) {
+  .filter-panel {
+    padding: 14px;
+  }
+
   .filters {
     gap: 10px;
   }
@@ -636,19 +865,13 @@ onBeforeUnmount(() => {
 
   .difficulty,
   .practice-status {
-    padding-inline: 4px;
+    padding-inline: 7px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
+
+  .acceptance-track {
+    display: none;
+  }
 }
-.sort-button, .quick-tags button {
-  border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
-}
-.sort-button { padding: 0; white-space: nowrap; }
-.quick-tags { display: flex; gap: 8px; overflow-x: auto; padding: 5px 3px 12px; }
-.quick-tags button {
-  white-space: nowrap; border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px;
-}
-.quick-tags button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-strong); }
-.pick-message { color: var(--muted); }
 </style>

@@ -15,6 +15,8 @@ import { problemStatementSource } from '@/api/markdown'
 import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
+import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import ProblemStatement from '@/components/ProblemStatement.vue'
 import { contestAttachmentPath } from '@/api/attachments'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
@@ -262,9 +264,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-loading="loading" class="contest-problem">
+  <section v-loading="loading && Boolean(problem)" class="contest-problem">
+    <LoadingSkeleton v-if="loading && !problem" label="正在加载比赛题面" :rows="5" />
     <el-result
-      v-if="notFound"
+      v-else-if="notFound"
       icon="warning"
       title="比赛题目不可用"
       sub-title="题目可能不存在，或比赛尚未开始/未报名。"
@@ -296,9 +299,14 @@ onBeforeUnmount(() => {
 
     <ProblemWorkspace v-else-if="problem" :submission-id="activeSubmission?.submission_id">
       <template #heading>
-        <header class="work-heading">
-          <router-link :to="{ name: 'contest-detail', params: { id: contestId } }">{{ contest?.title ?? '返回比赛' }}</router-link>
-          <h1 class="page-title">{{ label }}. {{ problem.title }}</h1>
+        <header class="work-heading contest-heading">
+          <router-link class="contest-crumb" :to="{ name: 'contest-detail', params: { id: contestId } }">
+            <OjIcon name="trophy" :size="14" />
+            <span>{{ contest?.title ?? '返回比赛' }}</span>
+          </router-link>
+          <h1 class="page-title">
+            <span class="contest-label-pill">{{ label }}.</span> {{ problem.title }}
+          </h1>
         </header>
       </template>
 
@@ -306,20 +314,16 @@ onBeforeUnmount(() => {
         <article class="statement">
           <header class="head">
             <p class="limits">
-              <span v-for="row in limitRows(problem)" :key="row.label" class="limit">
-                {{ row.label }}：{{ row.value }}
+              <span v-for="row in limitRows(problem)" :key="row.label" class="limit-chip">
+                <span class="limit-label">{{ row.label }}</span>
+                <strong class="limit-value">{{ row.value }}</strong>
               </span>
             </p>
             <p class="languages">
-              可用语言：
-              <el-tag
-                v-for="lang in availableLanguages"
-                :key="lang.key"
-                size="small"
-                effect="plain"
-              >
+              <span class="lang-heading">可用语言</span>
+              <span v-for="lang in availableLanguages" :key="lang.key" class="lang-pill">
                 {{ lang.label }}
-              </el-tag>
+              </span>
             </p>
           </header>
 
@@ -330,7 +334,7 @@ onBeforeUnmount(() => {
 
       <template #editor>
         <div class="editor-head">
-          <h2>代码编辑器</h2>
+          <h2><OjIcon name="code" :size="16" />代码编辑器</h2>
           <el-select
             :model-value="language"
             size="small"
@@ -367,18 +371,21 @@ onBeforeUnmount(() => {
             <el-button size="small" @click="resolveConflict(false)">使用另一页的代码</el-button>
           </div>
           <div class="editor-actions">
-            <router-link v-if="store.isAuthenticated" :to="{ name: 'contest-submissions', params: { id: contestId }, query: { problem_label: label } }">本题提交记录</router-link>
+            <router-link
+              v-if="store.isAuthenticated"
+              class="history-link"
+              :to="{ name: 'contest-submissions', params: { id: contestId }, query: { problem_label: label } }"
+            ><OjIcon name="history" :size="14" />本题提交记录</router-link>
             <el-button v-if="recoverable" size="small" text
               :disabled="submitting" @click="restoreCandidate">恢复{{ recoverable.label }}</el-button>
             <el-button v-if="undoSource !== null" size="small" text @click="undoRestore">撤销恢复</el-button>
             <el-button
               type="primary"
+              class="oj-pressable"
               :loading="submitting"
               :disabled="submitting || availableLanguages.length === 0"
               @click="onSubmit"
-            >
-              提交
-            </el-button>
+            ><OjIcon v-if="!submitting" name="send" :size="14" />提交</el-button>
           </div>
           <p v-if="!store.isAuthenticated" class="login-hint">
             <router-link :to="{ name: 'login', query: { next: route.fullPath } }" @click="prepareAnonymousDraft">
@@ -422,5 +429,123 @@ onBeforeUnmount(() => {
   margin-top: 8px;
 }
 
+.contest-heading {
+  display: grid;
+  gap: 8px;
+}
 
+.contest-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.16s var(--ease-out), color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
+}
+
+.contest-crumb:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.contest-label-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  margin-right: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--mono);
+  font-size: 0.9em;
+  font-weight: 700;
+}
+
+.limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.limit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.limit-label {
+  color: var(--muted);
+}
+
+.limit-value {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.languages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.lang-heading {
+  color: var(--muted);
+}
+
+.lang-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.editor-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.history-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+  margin-right: auto;
+  transition: color 0.16s var(--ease-out);
+}
+
+.history-link:hover {
+  color: var(--accent-strong);
+}
+
+.editor-actions :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 </style>

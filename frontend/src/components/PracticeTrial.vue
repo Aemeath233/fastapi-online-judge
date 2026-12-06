@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/http'
 import type { ProblemDetail } from '@/api/problems'
 import { getTrialRun, startTrialRun, type TrialRunRequest, type TrialRunResult } from '@/api/trialRuns'
+import OjIcon from '@/components/OjIcon.vue'
 import { isResultAccessError, useRunPolling } from '@/composables/runPolling'
 import { useAuthStore } from '@/stores/auth'
 
@@ -181,27 +182,40 @@ onBeforeUnmount(() => { generation += 1; dispose() })
           type="button"
           @click="restoreSample"
         >恢复样例</button>
-        <button class="oj-button run-button" type="submit" :disabled="disabled || working || inputTooLarge || !language">运行</button>
+        <button class="oj-button run-button" type="submit" :disabled="disabled || working || inputTooLarge || !language">
+          <OjIcon name="play" :size="13" />
+          <span>{{ working ? '运行中…' : '运行' }}</span>
+        </button>
       </div>
       <textarea :id="`${id}-input`" v-model="input" rows="2" spellcheck="false" />
       <p class="hint">单个输入最多运行 3 秒，最多输出 64 KiB，也受题目本身的限制。</p>
       <p v-if="inputTooLarge" class="error" role="alert">输入最多 16 KiB。</p>
     </form>
-    <p v-if="working" role="status">{{ result?.state === 'RUNNING' ? '代码运行中…' : '等待运行…' }}</p>
+    <p v-if="working" class="running-status" role="status">
+      <span class="running-dot" aria-hidden="true" />
+      <span>{{ result?.state === 'RUNNING' ? '代码运行中…' : '等待运行…' }}</span>
+    </p>
     <p v-if="stale && (working || result)" class="hint" role="status">此结果对应上次运行时的代码、语言和输入。重新运行可更新结果。</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <button v-if="pollFailed && activeId && !working" class="oj-button" type="button" @click="retryResult">重试获取结果</button>
     <template v-if="result">
       <p v-if="result.state === 'FAILED'" class="error" role="alert">{{ result.message ?? '运行失败' }}</p>
-      <section v-if="result.state === 'COMPILE_ERROR'" class="outcome">
+      <section v-if="result.state === 'COMPILE_ERROR'" class="outcome outcome--error oj-stagger" style="--stagger: 0">
         <h3>编译失败</h3>
         <pre>{{ result.compile_output || '编译没有返回诊断信息。' }}</pre>
       </section>
-      <article v-for="item in result.cases" :key="item.ordinal" class="outcome">
+      <article
+        v-for="(item, index) in result.cases"
+        :key="item.ordinal"
+        class="outcome oj-stagger"
+        :class="item.status === 'MATCH' || item.status === 'OK' ? 'outcome--ok' : 'outcome--error'"
+        :style="{ '--stagger': index }"
+      >
         <header class="case-head">
           <h3>{{ result.mode === 'samples' && samples.length > 1 ? `样例 ${item.ordinal} 输出` : '输出' }}</h3>
-          <span :class="item.status === 'MATCH' || item.status === 'OK' ? 'good' : 'error'">
-            {{ labels[item.status] }} · {{ item.time_ms }} ms
+          <span class="case-badge" :class="item.status === 'MATCH' || item.status === 'OK' ? 'good' : 'error'">
+            <OjIcon :name="item.status === 'MATCH' || item.status === 'OK' ? 'check-circle' : 'alert'" :size="13" />
+            <span>{{ labels[item.status] }} · {{ item.time_ms }} ms</span>
           </span>
         </header>
         <p v-if="item.truncated" class="hint">内容较长，部分文本已省略。</p>
@@ -220,87 +234,235 @@ onBeforeUnmount(() => { generation += 1; dispose() })
 
 <style scoped>
 .practice-trial {
-  padding: 12px 14px;
-  border-top: 1px solid var(--line);
+  padding: 14px;
   overflow-wrap: anywhere;
 }
 
-.trial-head, .case-head {
+.trial-head,
+.case-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.case-head { justify-content: space-between; }
-.trial-head label { font-weight: 700; }
-.practice-trial .oj-button { min-height: 38px; padding: 6px 11px; cursor: pointer; }
+.case-head {
+  justify-content: space-between;
+}
+
+.trial-head label {
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.practice-trial .oj-button {
+  min-height: 34px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
 .run-button {
   margin-inline-start: auto;
   background: var(--accent-soft);
+  border-color: var(--easy-border);
   color: var(--accent-strong);
 }
-.practice-trial .oj-button:disabled { opacity: .55; cursor: not-allowed; }
 
-.trial-form { display: grid; gap: 6px; }
-.trial-head select {
-  min-height: 34px;
-  padding-inline: 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: .8125rem;
+.run-button:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
 }
+
+.practice-trial .oj-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.trial-form {
+  display: grid;
+  gap: 8px;
+}
+
+.trial-head select {
+  min-height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--ink);
+  font-size: 0.8125rem;
+}
+
 .sample-reset {
-  min-height: 34px;
-  padding: 0 4px;
+  min-height: 32px;
+  padding: 0 6px;
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: .8125rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
+
 .trial-form textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 8px;
+  padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
+  border-radius: 8px;
+  background: var(--subtle);
   color: var(--ink);
-  font: .875rem/1.5 var(--mono);
+  font: 0.875rem/1.5 var(--mono);
   resize: vertical;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 
-.trial-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.hint, .case-head span { margin: 0; font-size: .8125rem; color: var(--muted); }
-.case-head .good { color: var(--accent); }
-.error, .case-head .error { color: var(--danger); }
-.outcome { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line); }
-.outcome h3, .outcome h4 { margin: 0 0 5px; }
-.outcome h4 { font-size: .8125rem; }
+.trial-form textarea:focus-visible {
+  background: var(--surface);
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.running-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+.running-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.running-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: oj-pulse-ring 1.5s infinite;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.case-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.case-badge.good {
+  color: var(--easy);
+  background: var(--easy-bg);
+  border: 1px solid var(--easy-border);
+}
+
+.error,
+.case-badge.error {
+  color: var(--hard);
+}
+
+.case-badge.error {
+  background: var(--hard-bg);
+  border: 1px solid var(--hard-border);
+}
+
+.outcome {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.outcome--ok {
+  border-inline-start-color: var(--easy);
+}
+
+.outcome--error {
+  border-inline-start-color: var(--hard);
+}
+
+.outcome h3,
+.outcome h4 {
+  margin: 0 0 6px;
+}
+
+.outcome h3 {
+  font-size: 0.92rem;
+}
+
+.outcome h4 {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
 .values {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin-top: 8px;
 }
-.values.with-expected { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.values section { min-width: 0; }
-.values .stderr { grid-column: 1 / -1; }
-.outcome pre {
-  max-height: 160px; overflow: auto; margin: 0; padding: 8px; border-radius: 6px;
-  background: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono);
+
+.values.with-expected {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+.values section {
+  min-width: 0;
+}
+
+.values .stderr {
+  grid-column: 1 / -1;
+}
+
+.outcome pre {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+}
+
 @media (max-width: 819px) {
-  .practice-trial .oj-button, .trial-head select, .sample-reset { min-height: 42px; }
+  .practice-trial .oj-button,
+  .trial-head select,
+  .sample-reset {
+    min-height: 42px;
+  }
 }
 
 @media (max-width: 600px) {
-  .values.with-expected { grid-template-columns: minmax(0, 1fr); }
+  .values.with-expected {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

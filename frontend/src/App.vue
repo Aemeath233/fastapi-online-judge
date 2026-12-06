@@ -50,7 +50,11 @@ onUnmounted(() => {
   <div class="app-shell">
     <AppNav />
     <main id="main-content" class="app-main" :class="{ 'app-main--workspace': $route.meta.fullWidth }">
-      <router-view />
+      <router-view v-slot="{ Component, route }">
+        <Transition name="route-fade" mode="out-in">
+          <component :is="Component" v-if="Component" :key="route.path" />
+        </Transition>
+      </router-view>
     </main>
   </div>
 </template>
@@ -68,11 +72,12 @@ onUnmounted(() => {
   max-width: calc(var(--content-width) + 2 * var(--page-gutter));
   box-sizing: border-box;
   margin: 0 auto;
-  padding: clamp(24px, 4vw, 48px) var(--page-gutter) 56px;
+  padding: clamp(24px, 4vw, 44px) var(--page-gutter) 56px;
 }
+
 .app-main--workspace {
   max-width: none;
-  padding: 16px clamp(12px, 2vw, 28px);
+  padding: 14px clamp(12px, 2vw, 28px);
 }
 
 @media (min-width: 820px) and (min-height: 540px) {

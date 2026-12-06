@@ -8,6 +8,7 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { STATE_LABELS, VERDICT_LABELS, verdictType } from '@/api/submissions'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -98,9 +99,9 @@ onBeforeUnmount(() => pending?.abort())
 
 <template>
   <section class="contest-submissions">
-    <header class="head">
+    <header class="head page-head oj-stagger" style="--stagger: 0">
       <div>
-        <h2>{{ problemLabel ? `题目 ${problemLabel} 的提交` : '比赛提交' }}</h2>
+        <h1 class="page-title">{{ problemLabel ? `题目 ${problemLabel} 的提交` : '比赛提交' }}</h1>
         <p class="meta">
           比赛 ID：{{ route.params.id }} · 仅显示本人提交
           <span v-if="isAdmin">（管理员可按用户名查询）</span>
@@ -115,7 +116,7 @@ onBeforeUnmount(() => pending?.abort())
           class="filter"
           @keyup.enter="search"
         />
-        <el-button type="primary" :loading="loading" @click="search">刷新</el-button>
+        <el-button type="primary" :loading="loading" @click="search"><OjIcon name="rotate" :size="14" />刷新</el-button>
         <el-button @click="reset">重置</el-button>
       </div>
     </header>
@@ -135,10 +136,10 @@ onBeforeUnmount(() => pending?.abort())
       </div>
     </el-alert>
 
-    <el-table v-else v-loading="loading" :data="items" empty-text="暂无提交" class="oj-table">
+    <el-table v-else v-loading="loading" :data="items" empty-text="暂无提交" class="oj-table oj-stagger" style="--stagger: 1">
       <el-table-column label="#" width="100">
         <template #default="{ row }">
-          <router-link :to="`/contests/${route.params.id}/submissions/${row.id}`">
+          <router-link :to="`/contests/${route.params.id}/submissions/${row.id}`" class="mono-cell">
             #{{ row.id }}
           </router-link>
         </template>
@@ -160,7 +161,9 @@ onBeforeUnmount(() => pending?.abort())
         </template>
       </el-table-column>
       <el-table-column label="语言" width="100">
-        <template #default="{ row }">{{ row.language_key }}</template>
+        <template #default="{ row }">
+          <span class="lang-chip">{{ row.language_key }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="类型" width="100">
         <template #default="{ row }">
@@ -179,10 +182,14 @@ onBeforeUnmount(() => pending?.abort())
         </template>
       </el-table-column>
       <el-table-column label="资源" width="150">
-        <template #default="{ row }">{{ resource(row) }}</template>
+        <template #default="{ row }">
+          <span class="mono-cell">{{ resource(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="提交时间" width="180">
-        <template #default="{ row }">{{ formatTime(row.submitted_at) }}</template>
+        <template #default="{ row }">
+          <span class="time-cell">{{ formatTime(row.submitted_at) }}</span>
+        </template>
       </el-table-column>
     </el-table>
 
@@ -213,41 +220,69 @@ onBeforeUnmount(() => pending?.abort())
 </template>
 
 <style scoped>
-.contest-submissions {
-  padding-top: 8px;
-}
-
 .head {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.head h2 {
-  margin: 0 0 6px;
+  margin-bottom: 18px;
 }
 
 .meta {
-  margin: 0;
-  font-size: 13px;
-  color: #4e5969;
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
 }
 
 .filters {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.filters :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.filters :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .filter {
   width: 150px;
 }
 
+.lang-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.mono-cell {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.time-cell {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .state {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .alert-actions {
@@ -257,7 +292,7 @@ onBeforeUnmount(() => pending?.abort())
 }
 
 .pager {
-  margin-top: 16px;
+  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
 }

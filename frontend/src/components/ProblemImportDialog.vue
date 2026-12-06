@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { ApiError } from '@/api/http'
 import { importProblemPackage, type AdminProblemDetail } from '@/api/problems'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 type Issue = { message: string; path?: string }
@@ -169,22 +170,25 @@ async function upload(files: File[]): Promise<void> {
         :disabled="pending"
         @click="input?.click()"
       >
+        <span class="drop-emblem" aria-hidden="true">
+          <OjIcon :name="pending ? 'clock' : 'sparkles'" :size="20" />
+        </span>
         <strong>{{ pending ? '正在导入…' : '拖入 ZIP 或点击选择文件' }}</strong>
-        <span>可选多个文件，添加后立即上传</span>
+        <span class="drop-sub">可选多个文件，添加后立即上传</span>
       </button>
     </div>
 
     <p v-if="rows.length" class="summary" role="status">{{ summary }}</p>
     <ul v-if="rows.length" class="results" aria-label="导入结果">
-      <li v-for="row in rows" :key="row.id">
+      <li v-for="row in rows" :key="row.id" class="result-card oj-fade-up">
         <div class="result-heading">
-          <span>{{ row.name }}</span>
-          <span :class="{ 'import-error': row.status === 'failed' }">
+          <span class="file-title">{{ row.name }}</span>
+          <span class="status-pill" :class="[`status-pill--${row.status}`, { 'import-error': row.status === 'failed' }]">
             {{ row.problem?.visibility === 'private' ? '已发布 · 私有' : statusLabels[row.status] }}
           </span>
         </div>
         <div v-if="row.problem" class="result-details">
-          <span>编号 {{ row.problem.slug }}</span>
+          <span class="slug-chip">编号 {{ row.problem.slug }}</span>
           <router-link
             v-if="!pending"
             :to="{ name: 'admin-problem-detail', params: { id: row.problem.id } }"
@@ -223,83 +227,174 @@ async function upload(files: File[]): Promise<void> {
 .description {
   margin: 0 0 14px;
   color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .dropzone {
   width: 100%;
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: 20px 12px;
+  gap: 8px;
+  padding: 24px 16px;
   color: var(--ink);
-  background: var(--surface);
-  border: 1px dashed var(--muted);
+  background: var(--subtle);
+  border: 1.5px dashed var(--line-strong);
   border-radius: var(--radius);
   font: inherit;
   cursor: pointer;
+  transition: border-color 0.18s var(--ease-out), background-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out), transform 0.18s var(--ease-out);
 }
 
-.dropzone:not(:disabled):hover,
+.dropzone:not(:disabled):hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+}
+
 .dropzone.is-dragging {
   border-color: var(--accent);
-  background: var(--subtle);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+  transform: scale(1.01);
 }
 
 .dropzone:disabled {
   cursor: wait;
+  opacity: 0.78;
 }
 
-.dropzone span {
+.drop-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--accent-strong);
+  pointer-events: none;
+  box-shadow: var(--shadow-xs);
+}
+
+.drop-sub {
   color: var(--muted);
+  font-size: 12px;
   pointer-events: none;
 }
 
 .dropzone strong {
+  font-size: 14px;
   pointer-events: none;
 }
 
 .results {
   max-height: min(42vh, 360px);
   overflow: auto;
+  display: grid;
+  gap: 8px;
   padding: 0;
   margin: 0;
   list-style: none;
-  border-top: 1px solid var(--line);
 }
 
-.results > li {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
+.result-card {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 
 .result-heading {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
 }
 
-.result-heading > :last-child {
+.file-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.status-pill {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-pill--queued {
+  background: var(--subtle);
   color: var(--muted);
+}
+
+.status-pill--uploading {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.status-pill--imported {
+  background: var(--easy-soft);
+  color: var(--easy);
+}
+
+.status-pill--failed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.status-pill--unconfirmed {
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 .result-details {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 6px 12px;
+  margin-top: 6px;
   color: var(--muted);
+  font-size: 13px;
 }
 
-.import-error,
-.result-heading > .import-error {
+.slug-chip {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--subtle);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.result-details a {
+  color: var(--accent-strong);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.result-details a:hover {
+  text-decoration: underline;
+}
+
+.import-error {
   color: var(--danger);
 }
 
-.summary { margin: 14px 0 6px; color: var(--muted); }
-.failure-details p { margin: 4px 0; }
-.failure-details summary { cursor: pointer; margin-top: 5px; }
-.issues { list-style: none; padding: 0; margin: 4px 0 0; }
-.issues li { padding: 5px 8px; border-inline-start: 2px solid var(--line); }
-.issues code { display: block; font-size: .875em; font-weight: 600; color: var(--ink); }
+.summary {
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.failure-details p { margin: 6px 0 4px; font-size: 13px; }
+.failure-details summary { cursor: pointer; margin-top: 6px; font-size: 13px; color: var(--ink-secondary); }
+.issues { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 4px; }
+.issues li { padding: 6px 10px; border-inline-start: 2px solid var(--danger); background: var(--danger-soft); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 12px; }
+.issues code { display: block; font-size: .92em; font-weight: 600; color: var(--ink); font-family: var(--mono); }
 </style>

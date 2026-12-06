@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, useId, useSlots, watch } from 'vue'
 
+import OjIcon from '@/components/OjIcon.vue'
 import { useSplitPane } from '@/composables/useSplitPane'
 
 const props = defineProps<{ submissionId?: string }>()
@@ -55,13 +56,23 @@ watch(() => props.submissionId, (submissionId) => {
 </script>
 
 <template>
-  <div class="problem-workspace" :data-pane="activePane" :data-reading-hidden="readingHidden"
-    :data-dragging="readingDrag || consoleDrag">
+  <div
+    class="problem-workspace"
+    :data-pane="activePane"
+    :data-reading-hidden="readingHidden"
+    :data-dragging="readingDrag || consoleDrag"
+  >
     <div class="workspace-topline">
       <slot name="heading" />
-      <button type="button" class="oj-button workspace-focus-toggle" :aria-controls="`${id}-reading`"
-        :aria-expanded="!readingHidden" @click="readingHidden = !readingHidden">
-        {{ readingHidden ? '展开题面' : '收起题面' }}
+      <button
+        type="button"
+        class="oj-button workspace-focus-toggle"
+        :aria-controls="`${id}-reading`"
+        :aria-expanded="!readingHidden"
+        @click="readingHidden = !readingHidden"
+      >
+        <OjIcon :name="readingHidden ? 'panel-left-open' : 'panel-left-close'" :size="15" />
+        <span>{{ readingHidden ? '展开题面' : '收起题面' }}</span>
       </button>
     </div>
 
@@ -93,27 +104,73 @@ watch(() => props.submissionId, (submissionId) => {
           <slot v-if="visitedSolutions" name="solutions" :active="activePane === 'solutions'" />
         </div>
       </section>
-      <div v-if="!readingHidden" class="workspace-resizer workspace-resizer--columns" role="separator"
-        tabindex="0" aria-orientation="vertical" aria-label="调整题面宽度" :aria-controls="`${id}-reading`"
-        :aria-valuenow="readingWidth" :aria-valuemin="28" :aria-valuemax="68" v-on="readingEvents" />
-      <div ref="side" class="workspace-side" :data-console-open="consoleOpen"
-        :style="{ '--editor-height': editorHeight + '%' }">
+      <div
+        v-if="!readingHidden"
+        class="workspace-resizer workspace-resizer--columns"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        aria-label="调整题面宽度"
+        :aria-controls="`${id}-reading`"
+        :aria-valuenow="readingWidth"
+        :aria-valuemin="28"
+        :aria-valuemax="68"
+        v-on="readingEvents"
+      />
+      <div
+        ref="side"
+        class="workspace-side"
+        :data-console-open="consoleOpen"
+        :style="{ '--editor-height': editorHeight + '%' }"
+      >
         <section :id="`${id}-editor`" class="workspace-editor" aria-label="作答">
           <slot name="editor" />
         </section>
-        <div v-if="consoleOpen" class="workspace-resizer workspace-resizer--rows" role="separator"
-          tabindex="0" aria-orientation="horizontal" aria-label="调整控制台高度" :aria-controls="`${id}-editor`"
-          :aria-valuenow="editorHeight" :aria-valuemin="35" :aria-valuemax="76" v-on="consoleEvents" />
+        <div
+          v-if="consoleOpen"
+          class="workspace-resizer workspace-resizer--rows"
+          role="separator"
+          tabindex="0"
+          aria-orientation="horizontal"
+          aria-label="调整控制台高度"
+          :aria-controls="`${id}-editor`"
+          :aria-valuenow="editorHeight"
+          :aria-valuemin="35"
+          :aria-valuemax="76"
+          v-on="consoleEvents"
+        />
         <section :id="`${id}-result`" class="workspace-result" aria-label="控制台">
           <div class="workspace-console-bar" role="group" aria-label="控制台内容">
-            <button v-if="slots.trial" type="button" :aria-pressed="consoleOpen && consolePane === 'trial'"
-              :aria-controls="`${id}-trial-console`" @click="showConsole('trial')">测试与运行</button>
-            <button type="button" :aria-pressed="consoleOpen && consolePane === 'result'"
-              :aria-controls="`${id}-submission-console`" @click="showConsole('result')">
-              提交结果<span v-if="submissionId" class="result-dot" aria-hidden="true" />
+            <button
+              v-if="slots.trial"
+              type="button"
+              :aria-pressed="consoleOpen && consolePane === 'trial'"
+              :aria-controls="`${id}-trial-console`"
+              @click="showConsole('trial')"
+            >
+              <OjIcon name="terminal" :size="14" />
+              <span>测试与运行</span>
             </button>
-            <button v-if="consoleOpen" type="button" class="workspace-console-collapse" aria-label="折叠控制台"
-              @click="consoleOpen = false">折叠</button>
+            <button
+              type="button"
+              :aria-pressed="consoleOpen && consolePane === 'result'"
+              :aria-controls="`${id}-submission-console`"
+              @click="showConsole('result')"
+            >
+              <OjIcon name="check-circle" :size="14" />
+              <span>提交结果</span>
+              <span v-if="submissionId" class="result-dot" aria-hidden="true" />
+            </button>
+            <button
+              v-if="consoleOpen"
+              type="button"
+              class="workspace-console-collapse"
+              aria-label="折叠控制台"
+              @click="consoleOpen = false"
+            >
+              <OjIcon name="chevron-down" :size="14" />
+              <span>折叠</span>
+            </button>
           </div>
           <div class="workspace-console-scroll">
             <div v-if="slots.trial" v-show="consolePane === 'trial'" :id="`${id}-trial-console`">

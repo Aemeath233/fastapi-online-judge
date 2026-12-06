@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
 import EmailSettings from '@/components/EmailSettings.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -77,10 +78,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="settings">
-    <h2>个人设置</h2>
+    <header class="page-head oj-stagger" style="--stagger: 0">
+      <div class="head-title">
+        <span class="head-icon" aria-hidden="true">
+          <OjIcon name="settings" :size="20" />
+        </span>
+        <div>
+          <h1 class="page-title">个人设置</h1>
+          <p>管理昵称、登录密码与账号安全邮箱。</p>
+        </div>
+      </div>
+    </header>
 
-    <el-card class="card">
-      <template #header>资料</template>
+    <el-card class="card oj-stagger" style="--stagger: 1">
+      <template #header>
+        <span class="card-title"><OjIcon name="user" :size="15" /><span>资料</span></span>
+      </template>
       <el-form label-position="top" @submit.prevent="saveProfile">
         <el-form-item label="用户名（不可修改）">
           <el-input :model-value="store.user?.username" disabled />
@@ -99,8 +112,10 @@ onBeforeUnmount(() => {
       </el-form>
     </el-card>
 
-    <el-card class="card">
-      <template #header>修改密码（修改后所有设备需重新登录）</template>
+    <el-card class="card oj-stagger" style="--stagger: 2">
+      <template #header>
+        <span class="card-title"><OjIcon name="shield" :size="15" /><span>修改密码（修改后所有设备需重新登录）</span></span>
+      </template>
       <el-form label-position="top" @submit.prevent="savePassword">
         <el-form-item label="当前密码">
           <el-input v-model="password.current" type="password" show-password />
@@ -121,21 +136,43 @@ onBeforeUnmount(() => {
         </el-button>
       </el-form>
     </el-card>
-    <EmailSettings class="card" />
+    <EmailSettings class="card oj-stagger" style="--stagger: 3" />
   </div>
 </template>
 
 <style scoped>
 .settings {
-  max-width: 560px;
+  max-width: 600px;
   margin: 0 auto;
 }
 
-.settings h2 {
-  font-size: 22px;
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.head-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--easy-border);
+  color: var(--accent-strong);
+  flex-shrink: 0;
+}
+
+.card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
 }
 
 .card {
   margin-bottom: 20px;
+  box-shadow: var(--shadow-sm);
 }
 </style>

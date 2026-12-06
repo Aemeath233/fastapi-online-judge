@@ -16,6 +16,7 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { renderMarkdown } from '@/api/markdown'
+import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -157,7 +158,6 @@ async function onRegister(): Promise<void> {
     await toLogin()
     return
   }
-  // 捕获发起时的路由/页面代次与身份，迟到响应不得改写当前页面。
   const id = contest.value.id
   const generation = loadGeneration
   const current = () => isCurrent(id, generation)
@@ -169,7 +169,6 @@ async function onRegister(): Promise<void> {
       : Promise.resolve(null))
     if (!current() || !detail) return
     showDetail(detail)
-    // 报名成功后在当前页面重取题目，清除此前的未报名提示；无需刷新。
     await loadProblems(detail, generation)
   } catch (error) {
     if (!current()) return
@@ -246,38 +245,35 @@ onBeforeUnmount(() => {
     </el-alert>
 
     <template v-else-if="contest">
-      <header class="head">
-        <div>
-          <h2>{{ contest.title }}</h2>
-          <p class="meta">
-            <el-tag size="small">{{ CONTEST_PHASE_LABELS[contest.phase as ContestPhase] }}</el-tag>
-          </p>
+      <header class="head oj-stagger" style="--stagger: 0">
+        <div class="head-info">
+          <div class="head-badges">
+            <span class="phase-pill" :class="contest.phase">
+              <span v-if="contest.phase === 'running'" class="live-dot" aria-hidden="true" />
+              <span>{{ CONTEST_PHASE_LABELS[contest.phase as ContestPhase] }}</span>
+            </span>
+            <el-tag size="small" :type="isRegistered ? 'success' : 'info'" effect="plain">
+              {{ registrationLabel(registration) }}
+            </el-tag>
+          </div>
+          <h1 class="page-title">{{ contest.title }}</h1>
         </div>
         <div class="actions">
-          <el-tag size="small" :type="isRegistered ? 'success' : 'info'" effect="plain">
-            {{ registrationLabel(registration) }}
-          </el-tag>
           <template v-if="!store.isAdmin">
-            <el-button v-if="!store.isAuthenticated" type="primary" @click="toLogin">
-              登录后报名
-            </el-button>
+            <el-button v-if="!store.isAuthenticated" type="primary" @click="toLogin">登录后报名</el-button>
             <el-button
               v-else-if="isRegistered"
               :loading="actionLoading"
               :disabled="!canUnregister || actionLoading"
               @click="onUnregister"
-            >
-              取消报名
-            </el-button>
+            >取消报名</el-button>
             <el-button
               v-else
               type="primary"
               :loading="actionLoading"
               :disabled="actionLoading || !registrationWindowOpen"
               @click="onRegister"
-            >
-              报名
-            </el-button>
+            >报名</el-button>
           </template>
           <el-tag v-else size="small" type="info">管理员无需报名</el-tag>
         </div>
@@ -302,7 +298,7 @@ onBeforeUnmount(() => {
         {{ formatTime(contest.registration_close_at) }}）。
       </p>
 
-      <el-descriptions :column="2" border class="summary">
+      <el-descriptions :column="2" border class="summary oj-stagger" style="--stagger: 1">
         <el-descriptions-item label="开始时间">{{ formatTime(contest.start_at) }}</el-descriptions-item>
         <el-descriptions-item label="结束时间">{{ formatTime(contest.end_at) }}</el-descriptions-item>
         <el-descriptions-item label="报名窗口">
@@ -315,22 +311,22 @@ onBeforeUnmount(() => {
         <el-descriptions-item label="题目数量">{{ contest.problem_count }} 题</el-descriptions-item>
       </el-descriptions>
 
-      <div class="links">
+      <div class="links oj-stagger" style="--stagger: 2">
         <el-button :disabled="isUpcoming" @click="router.push(`/contests/${contest.id}/standings`)">
-          比赛榜单
+          <OjIcon name="chart" :size="14" />比赛榜单
         </el-button>
         <el-button :disabled="isUpcoming" @click="router.push(`/contests/${contest.id}/submissions`)">
-          我的提交
+          <OjIcon name="history" :size="14" />我的提交
         </el-button>
         <span v-if="isUpcoming" class="hint">榜单与提交在比赛开始后开放。</span>
       </div>
 
-      <section v-if="contest.description_md" class="block">
+      <section v-if="contest.description_md" class="block oj-stagger" style="--stagger: 3">
         <h3>比赛说明</h3>
         <div class="markdown" v-html="descriptionHtml" />
       </section>
 
-      <section class="block">
+      <section class="block oj-stagger" style="--stagger: 4">
         <h3>比赛题目</h3>
         <p v-if="isUpcoming" class="count">
           共 {{ contest.problem_count }} 题，开赛后可查看。
@@ -348,9 +344,7 @@ onBeforeUnmount(() => {
               size="small"
               :disabled="actionLoading"
               @click="retryProblems"
-            >
-              重试加载题目
-            </el-button>
+            >重试加载题目</el-button>
             <router-link
               v-else
               :to="{ name: 'login', query: { next: route.fullPath } }"
@@ -358,10 +352,10 @@ onBeforeUnmount(() => {
               <el-button size="small">登录</el-button>
             </router-link>
           </el-alert>
-          <el-table v-else :data="problemItems" size="small" empty-text="暂无题目">
+          <el-table v-else :data="problemItems" size="small" class="oj-table" empty-text="暂无题目">
             <el-table-column prop="label" label="标号" width="90">
               <template #default="{ row }">
-                <router-link :to="`/contests/${contest.id}/problems/${row.label}`">
+                <router-link :to="`/contests/${contest.id}/problems/${row.label}`" class="label-pill">
                   {{ row.label }}
                 </router-link>
               </template>
@@ -383,25 +377,74 @@ onBeforeUnmount(() => {
 <style scoped>
 .contest-detail {
   min-height: 240px;
-  padding-top: 8px;
 }
 
 .head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
   flex-wrap: wrap;
+  padding: clamp(18px, 3vw, 26px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
 }
 
-.head h2 {
-  margin: 0 0 8px;
+.head-info {
+  min-width: 0;
+  flex: 1;
 }
 
-.meta {
-  margin: 0;
-  font-size: 13px;
-  color: #4e5969;
+.head-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.phase-pill.running {
+  background: var(--easy-bg);
+  border-color: var(--easy-border);
+  color: var(--easy);
+}
+
+.phase-pill.upcoming {
+  background: var(--medium-bg);
+  border-color: var(--medium-border);
+  color: var(--medium);
+}
+
+.live-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--easy);
+}
+
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--easy);
+  animation: oj-pulse-ring 1.8s infinite;
 }
 
 .actions {
@@ -412,44 +455,68 @@ onBeforeUnmount(() => {
 }
 
 .state {
-  margin: 12px 0;
+  margin: 14px 0;
 }
 
 .hint {
-  margin: 8px 0;
-  font-size: 13px;
-  color: #86909c;
+  margin: 10px 0;
+  font-size: 0.85rem;
+  color: var(--muted);
 }
 
 .summary {
-  margin-top: 16px;
+  margin-top: 18px;
 }
 
 .links {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   margin-top: 16px;
   flex-wrap: wrap;
 }
 
+.links :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.links :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .block {
-  margin-top: 24px;
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  padding: 16px 20px;
+  margin-top: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 22px;
+  box-shadow: var(--shadow-sm);
 }
 
 .block h3 {
   margin: 0 0 12px;
-  font-size: 16px;
+  font-size: 1rem;
+  font-weight: 750;
 }
 
 .count {
   margin: 0;
-  color: #4e5969;
-  font-size: 14px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.label-pill {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--mono);
+  font-weight: 700;
 }
 
 .markdown :deep(p) {
@@ -457,9 +524,9 @@ onBeforeUnmount(() => {
   margin: 8px 0;
 }
 
-.table :deep(a),
 .markdown :deep(a) {
-  color: #165dff;
-  text-decoration: none;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 </style>

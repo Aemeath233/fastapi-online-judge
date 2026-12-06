@@ -17,6 +17,7 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import ContestProblemBindings from '@/components/ContestProblemBindings.vue'
+import OjIcon from '@/components/OjIcon.vue'
 import {
   newBindingRow,
   toContestProblemWrites,
@@ -204,26 +205,28 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 </script>
 
 <template>
-  <section class="admin-contests">
+  <section class="admin-contests oj-fade-up">
     <header class="head">
       <div>
-        <h2>比赛管理</h2>
+        <h2><OjIcon name="trophy" :size="20" />比赛管理</h2>
         <p class="meta">创建草稿比赛并绑定已发布题目版本；发布后配置在开赛前可调整。</p>
       </div>
-      <el-button type="primary" @click="openCreate">新建比赛</el-button>
+      <el-button type="primary" class="oj-pressable" @click="openCreate">新建比赛</el-button>
     </header>
 
-    <div class="filters">
-      <el-select v-model="filters.status" placeholder="状态" clearable class="select" @change="search">
-        <el-option label="全部状态" value="" />
-        <el-option
-          v-for="(label, value) in CONTEST_STATUS_LABELS"
-          :key="value"
-          :label="label"
-          :value="value"
-        />
-      </el-select>
-      <el-button type="primary" :loading="loading" @click="search">刷新</el-button>
+    <div class="filter-panel">
+      <div class="filters">
+        <el-select v-model="filters.status" placeholder="状态" clearable class="select" @change="search">
+          <el-option label="全部状态" value="" />
+          <el-option
+            v-for="(label, value) in CONTEST_STATUS_LABELS"
+            :key="value"
+            :label="label"
+            :value="value"
+          />
+        </el-select>
+        <el-button type="primary" class="oj-pressable" :loading="loading" @click="search">刷新</el-button>
+      </div>
     </div>
 
     <el-alert v-if="errorMessage" type="error" :closable="false" :title="errorMessage" class="state">
@@ -231,7 +234,7 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
     </el-alert>
     <el-alert v-if="actionError" type="error" :closable="false" :title="actionError" class="state" />
 
-    <el-table v-if="!errorMessage" v-loading="loading" :data="items" empty-text="暂无比赛" class="table">
+    <el-table v-if="!errorMessage" v-loading="loading" :data="items" empty-text="暂无比赛" class="table oj-table">
       <el-table-column prop="id" label="#" width="70" />
       <el-table-column label="标题" min-width="200">
         <template #default="{ row }">
@@ -248,14 +251,19 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="阶段" width="90">
-        <template #default="{ row }">{{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}</template>
+      <el-table-column label="阶段" width="108">
+        <template #default="{ row }">
+          <span class="phase-pill" :class="`phase-pill--${row.phase}`">
+            <span v-if="row.phase === 'running'" class="live-dot oj-pulse-ring" aria-hidden="true" />
+            {{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}
+          </span>
+        </template>
       </el-table-column>
       <el-table-column label="开始" width="180">
-        <template #default="{ row }">{{ formatTime(row.start_at) }}</template>
+        <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.start_at) }}</span></template>
       </el-table-column>
       <el-table-column label="结束" width="180">
-        <template #default="{ row }">{{ formatTime(row.end_at) }}</template>
+        <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.end_at) }}</span></template>
       </el-table-column>
       <el-table-column prop="problem_count" label="题数" width="80" />
       <el-table-column label="操作" width="170">
@@ -346,25 +354,37 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .head h2 {
-  margin: 0 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
 }
 
 .meta {
   margin: 0;
   font-size: 13px;
-  color: #4e5969;
+  color: var(--muted);
+}
+
+.filter-panel {
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 
 .filters {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
 }
 
 .select {
@@ -376,12 +396,52 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 }
 
 .table {
-  background: #fff;
+  background: var(--surface);
 }
 
 .table :deep(a) {
-  color: #165dff;
+  color: var(--accent-strong);
+  font-weight: 500;
   text-decoration: none;
+}
+
+.table :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.phase-pill--running {
+  background: var(--easy-soft);
+  color: var(--easy);
+}
+
+.phase-pill--upcoming {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tabular-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .pager {
@@ -399,6 +459,12 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 .hint {
   margin: -4px 0 12px;
   font-size: 12px;
-  color: #86909c;
+  color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

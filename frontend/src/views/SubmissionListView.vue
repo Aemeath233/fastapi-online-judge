@@ -11,9 +11,9 @@ import {
   type SubmissionSummary,
 } from '@/api/submissions'
 import { getLanguages, type Language } from '@/api/users'
-import { useAuthStore } from '@/stores/auth'
-
+import OjIcon from '@/components/OjIcon.vue'
 import { useLatestRead } from '@/composables/latestRead'
+import { useAuthStore } from '@/stores/auth'
 
 const loading = ref(false)
 const route = useRoute()
@@ -128,11 +128,22 @@ onMounted(loadLanguages)
 
 <template>
   <section class="submissions">
-    <header class="page-head">
-      <h1 class="page-title">{{ mine ? (auth.isAdmin ? '我的测试提交' : '我的提交') : '提交记录' }}</h1>
+    <header class="page-head oj-stagger" style="--stagger: 0">
+      <div class="head-title">
+        <span class="head-icon" aria-hidden="true">
+          <OjIcon name="history" :size="20" />
+        </span>
+        <div>
+          <h1 class="page-title">{{ mine ? (auth.isAdmin ? '我的测试提交' : '我的提交') : '提交记录' }}</h1>
+          <p>按题目、用户、语言或评测结果筛选记录。</p>
+        </div>
+      </div>
+    </header>
+
+    <div class="filter-panel oj-stagger" style="--stagger: 1">
       <div class="filters">
-        <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" />
-        <el-input v-if="!mine" v-model="filters.username" placeholder="用户名" clearable class="filter" />
+        <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" @keyup.enter="search" />
+        <el-input v-if="!mine" v-model="filters.username" placeholder="用户名" clearable class="filter" @keyup.enter="search" />
         <el-select v-model="filters.language" placeholder="语言" clearable class="filter">
           <el-option
             v-for="lang in languages"
@@ -149,10 +160,12 @@ onMounted(loadLanguages)
             :value="verdict"
           />
         </el-select>
-        <el-button type="primary" @click="search">筛选</el-button>
-        <el-button @click="reset">重置</el-button>
+        <div class="filter-actions">
+          <el-button type="primary" @click="search"><OjIcon name="search" :size="14" />筛选</el-button>
+          <el-button @click="reset"><OjIcon name="rotate" :size="14" />重置</el-button>
+        </div>
       </div>
-    </header>
+    </div>
 
     <el-alert
       v-if="errorMessage"
@@ -164,41 +177,47 @@ onMounted(loadLanguages)
       <el-button size="small" @click="load">重试</el-button>
     </el-alert>
 
-    <el-table v-loading="loading" :data="items" empty-text="暂无提交" class="oj-table">
-      <el-table-column label="#" width="76">
+    <el-table v-loading="loading" :data="items" empty-text="暂无提交" class="oj-table oj-stagger" style="--stagger: 2">
+      <el-table-column label="#" width="84">
         <template #default="{ row }">
-          <router-link :to="`/submissions/${row.id}`">#{{ row.id }}</router-link>
+          <router-link :to="`/submissions/${row.id}`" class="mono-cell">#{{ row.id }}</router-link>
         </template>
       </el-table-column>
-      <el-table-column label="题目" min-width="170">
+      <el-table-column label="题目" min-width="180">
         <template #default="{ row }">
           <router-link :to="`/problems/${row.problem.slug}`">{{ row.problem.title }}</router-link>
         </template>
       </el-table-column>
-      <el-table-column label="用户" width="120">
+      <el-table-column label="用户" width="128">
         <template #default="{ row }">
           <span v-if="mine && auth.isAdmin">{{ row.user.nickname }}</span>
           <router-link v-else :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
         </template>
       </el-table-column>
-      <el-table-column label="语言" width="100">
-        <template #default="{ row }">{{ row.language_key }}</template>
+      <el-table-column label="语言" width="108">
+        <template #default="{ row }">
+          <span class="lang-chip">{{ row.language_key }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">{{ STATE_LABELS[row.state] ?? row.state }}</template>
       </el-table-column>
-      <el-table-column label="结果" width="110">
+      <el-table-column label="结果" width="112">
         <template #default="{ row }">
           <el-tag :type="verdictType(row.verdict)" size="small">
             {{ row.verdict ? VERDICT_LABELS[row.verdict] ?? row.verdict : '—' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="资源" width="150">
-        <template #default="{ row }">{{ resource(row) }}</template>
+      <el-table-column label="资源" width="152">
+        <template #default="{ row }">
+          <span class="mono-cell">{{ resource(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="提交时间" width="180">
-        <template #default="{ row }">{{ formatTime(row.submitted_at) }}</template>
+        <template #default="{ row }">
+          <span class="time-cell">{{ formatTime(row.submitted_at) }}</span>
+        </template>
       </el-table-column>
     </el-table>
 
@@ -229,27 +248,90 @@ onMounted(loadLanguages)
 </template>
 
 <style scoped>
+.page-head {
+  margin-bottom: 20px;
+}
+
+.head-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.head-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--easy-border);
+  color: var(--accent-strong);
+  flex-shrink: 0;
+}
+
+.filter-panel {
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
 .filters {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  margin-top: 16px;
+  align-items: center;
 }
 
-.filters :deep(.el-button + .el-button) {
+.filter-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.filter-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
 
+.filter-actions :deep(.el-button > span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .filter {
-  width: 150px;
+  width: 152px;
+}
+
+.lang-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.mono-cell {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.time-cell {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .state {
-  margin: 12px 0;
+  margin: 14px 0;
 }
 
 .pager {
-  margin-top: 16px;
+  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
 }
@@ -263,6 +345,10 @@ onMounted(loadLanguages)
 
   .filter {
     width: 100%;
+  }
+
+  .filter-actions {
+    grid-column: 1 / -1;
   }
 }
 </style>
