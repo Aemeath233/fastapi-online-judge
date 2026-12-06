@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
-from app.judge.execution import supports_language
 from app.models import (
     ContestProblem,
     IdempotencyRecord,
@@ -38,7 +37,7 @@ from app.schemas.submission import (
     SubmissionSummary,
     SubmissionUser,
 )
-from app.services import audit, contest_standings
+from app.services import audit, contest_standings, language_service
 from app.services.source_validation import encode_source, require_problem_version, validate_source
 
 settings = get_settings()
@@ -195,18 +194,7 @@ async def accept_practice_submission(
         raise AppError("PROBLEM_NOT_PUBLISHED", "题目不存在或未发布", 404)
 
     require_problem_version(problem_version_id, version.id)
-    if not supports_language(language_key) or language_key not in (version.allowed_languages or []):
-        raise AppError("LANGUAGE_NOT_ALLOWED", "该语言不在题目允许范围内", 422)
-    profile = (
-        await db.execute(
-            select(LanguageProfile).where(
-                LanguageProfile.language_key == language_key,
-                LanguageProfile.enabled.is_(True),
-            )
-        )
-    ).scalar_one_or_none()
-    if profile is None:
-        raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用", 422)
+    profile = await language_service.require_enabled(db, language_key)
     validate_source(source_code, profile.source_max_bytes)
 
     await enforce_rate_limit(f"submit:u:{user.id}:minute", settings.submit_rate_per_minute, 60)

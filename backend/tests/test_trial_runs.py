@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app.core.db import session_scope
 from app.core.redis_client import get_redis
-from app.models import JudgeRun, OutboxEvent, Submission
+from app.models import JudgeRun, OutboxEvent, ProblemVersion, Submission
 from app.schemas.trial_run import TrialRunResult
 from app.services import trial_runs
 from app.services.trial_runs import TrialJob, TrialRecord
@@ -36,8 +36,12 @@ async def test_trial_boundary_and_no_formal_submission(admin, users, monkeypatch
     assert draft.status_code == 200, draft.text
     published = await write(admin, "POST", f"/api/v1/admin/versions/{version_id}/publish")
     assert published.status_code == 200, published.text
+    async with session_scope() as db:
+        legacy = await db.get(ProblemVersion, int(version_id))
+        assert legacy is not None
+        legacy.allowed_languages = ["cpp17"]
     url = "/api/v1/problems/trial-sample/trial-runs"
-    body = {"language_key": "cpp17", "source_code": "int main() {}", "mode": "custom"}
+    body = {"language_key": "python3", "source_code": "print(3)", "mode": "custom"}
     messages: list[tuple[str, list[str]]] = []
 
     def send(name: str, *, args: list[str], **options: object) -> None:

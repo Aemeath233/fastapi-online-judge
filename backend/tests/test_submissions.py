@@ -20,6 +20,7 @@ from app.models import (
     JudgeRun,
     LanguageProfile,
     OutboxEvent,
+    ProblemVersion,
     Submission,
     User,
 )
@@ -83,6 +84,35 @@ async def submit(
         headers=headers,
         json={"problem_id": problem_id, "language_key": language, "source_code": source},
     )
+
+
+async def test_site_language_changes_apply_to_existing_practice_problem(admin, alice):
+    problem_id, version_id, _ = await publish_flow(admin, slug="legacy-practice-language")
+    async with session_scope() as db:
+        version = await db.get(ProblemVersion, int(version_id))
+        assert version is not None
+        version.allowed_languages = ["cpp17"]
+    accepted = await submit(alice, problem_id, language="python3", source="print(3)")
+    assert accepted.status_code == 202, accepted.text
+
+    async with session_scope() as db:
+        profile = await db.scalar(
+            select(LanguageProfile).where(LanguageProfile.language_key == "python3")
+        )
+        assert profile is not None
+        profile.enabled = False
+    try:
+        rejected = await submit(alice, problem_id, language="python3", source="print(3)")
+        assert rejected.status_code == 422
+        assert rejected.json()["code"] == "LANGUAGE_NOT_ALLOWED"
+        submission_id = accepted.json()["submission_id"]
+        detail = await alice.get(f"/api/v1/submissions/{submission_id}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["language_key"] == "python3"
+    finally:
+        async with session_scope() as db:
+            profile = await db.merge(profile)
+            profile.enabled = True
 
 
 async def make_run_ready(run_id: int) -> None:

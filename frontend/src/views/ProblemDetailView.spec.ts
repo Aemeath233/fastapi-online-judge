@@ -100,7 +100,7 @@ const problem = {
   output_spec_md: '',
   hint_md: '',
   limits: { cpu_ms: 1000, wall_ms: 3000, memory_bytes: 268435456, output_bytes: 4194304 },
-  allowed_languages: ['cpp17', 'python3'],
+  allowed_languages: ['cpp17'],
   samples: [],
   accepted_count: 0,
   submission_count: 0,

@@ -16,7 +16,6 @@ import {
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
 import { renderMarkdown } from '@/api/markdown'
-import { LANGUAGE_LABELS } from '@/api/problems'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -314,17 +313,6 @@ onBeforeUnmount(() => {
           每题 {{ formatPenaltySeconds(contest.penalty_seconds) }}
         </el-descriptions-item>
         <el-descriptions-item label="题目数量">{{ contest.problem_count }} 题</el-descriptions-item>
-        <el-descriptions-item label="支持语言">
-          <el-tag
-            v-for="lang in contest.allowed_languages"
-            :key="lang"
-            size="small"
-            effect="plain"
-            class="lang-tag"
-          >
-            {{ LANGUAGE_LABELS[lang] ?? lang }}
-          </el-tag>
-        </el-descriptions-item>
       </el-descriptions>
 
       <div class="links">
@@ -435,10 +423,6 @@ onBeforeUnmount(() => {
 
 .summary {
   margin-top: 16px;
-}
-
-.lang-tag {
-  margin-right: 4px;
 }
 
 .links {

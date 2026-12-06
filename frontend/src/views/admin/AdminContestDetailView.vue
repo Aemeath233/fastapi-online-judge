@@ -19,7 +19,6 @@ import {
   type ContestUpdateRequest,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
-import { LANGUAGE_LABELS } from '@/api/problems'
 import ContestProblemBindings from '@/components/ContestProblemBindings.vue'
 import {
   newBindingRow,
@@ -53,7 +52,6 @@ const form = reactive<{
   registrationOpenAt: string
   registrationCloseAt: string
   penaltySeconds: number
-  allowedLanguages: string[]
   problems: ContestBindingRow[]
 }>({
   title: '',
@@ -63,7 +61,6 @@ const form = reactive<{
   registrationOpenAt: '',
   registrationCloseAt: '',
   penaltySeconds: 1200,
-  allowedLanguages: [],
   problems: [],
 })
 
@@ -106,7 +103,6 @@ function resetForm(): void {
   form.registrationOpenAt = ''
   form.registrationCloseAt = ''
   form.penaltySeconds = 1200
-  form.allowedLanguages = []
   form.problems = []
 }
 
@@ -149,7 +145,6 @@ function fill(detail: AdminContestDetail): void {
   form.registrationOpenAt = toDateTimeLocal(detail.registration_open_at)
   form.registrationCloseAt = toDateTimeLocal(detail.registration_close_at)
   form.penaltySeconds = detail.penalty_seconds
-  form.allowedLanguages = [...detail.allowed_languages]
   form.problems = detail.problems.map((item) =>
     newBindingRow({
       problemId: String(item.problem_id),
@@ -211,7 +206,6 @@ function validate(): string | null {
   if (form.penaltySeconds < 0 || form.penaltySeconds > 7200) {
     return '罚时须在 0–7200 秒之间'
   }
-  if (form.allowedLanguages.length === 0) return '至少选择一种语言'
   return validateBindingRows(form.problems)
 }
 
@@ -240,7 +234,6 @@ async function save(): Promise<void> {
     registration_open_at: registrationOpenAt,
     registration_close_at: fromDateTimeLocal(form.registrationCloseAt),
     penalty_seconds: form.penaltySeconds,
-    allowed_languages: [...form.allowedLanguages],
     problems: toContestProblemWrites(form.problems),
   }
   saving.value = true
@@ -419,17 +412,6 @@ onBeforeUnmount(() => {
         </el-descriptions-item>
         <el-descriptions-item label="创建时间">{{ formatTime(contest.created_at) }}</el-descriptions-item>
         <el-descriptions-item label="发布时间">{{ formatTime(contest.published_at) }}</el-descriptions-item>
-        <el-descriptions-item label="支持语言">
-          <el-tag
-            v-for="lang in contest.allowed_languages"
-            :key="lang"
-            size="small"
-            effect="plain"
-            class="lang-tag"
-          >
-            {{ LANGUAGE_LABELS[lang] ?? lang }}
-          </el-tag>
-        </el-descriptions-item>
       </el-descriptions>
 
       <el-card class="block" shadow="never">
@@ -458,13 +440,6 @@ onBeforeUnmount(() => {
           <p class="hint">按本地时区展示与填写，提交时转换为 UTC ISO。</p>
           <el-form-item label="罚时（秒）">
             <el-input-number v-model="form.penaltySeconds" :min="0" :max="7200" :step="60" />
-          </el-form-item>
-          <el-form-item label="允许语言">
-            <el-checkbox-group v-model="form.allowedLanguages">
-              <el-checkbox v-for="(label, key) in LANGUAGE_LABELS" :key="key" :value="key">
-                {{ label }}
-              </el-checkbox>
-            </el-checkbox-group>
           </el-form-item>
           <el-form-item v-if="editable">
             <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
@@ -548,10 +523,6 @@ onBeforeUnmount(() => {
 
 .summary {
   margin-bottom: 16px;
-}
-
-.lang-tag {
-  margin-right: 4px;
 }
 
 .block {

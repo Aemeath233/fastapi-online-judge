@@ -104,6 +104,7 @@ async def test_problem_zip_publishes_explicit_private_problem_with_legacy_sample
     with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
         config = json.loads(source.read("problem.json"))
         config["visibility"] = "private"
+        config["allowed_languages"] = ["obsolete-language"]
         config["samples"] = [{"input": "2 3\n", "output": "5\n"}]
         target.writestr("problem.json", json.dumps(config))
         target.writestr("statement.md", statement)
@@ -643,7 +644,6 @@ async def test_publish_validation_errors(admin: httpx.AsyncClient):
     errors = r.json()["details"]["errors"]
     assert {e["code"] for e in errors} == {
         "TEST_SUITE_REQUIRED",
-        "LANGUAGE_UNAVAILABLE",
         "LIMIT_OUT_OF_RANGE",
     }
     limit_err = next(e for e in errors if e["code"] == "LIMIT_OUT_OF_RANGE")

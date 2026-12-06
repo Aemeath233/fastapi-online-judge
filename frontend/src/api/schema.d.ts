@@ -1865,8 +1865,11 @@ export interface components {
              * @default 1200
              */
             penalty_seconds: number;
-            /** Allowed Languages */
-            allowed_languages?: string[];
+            /**
+             * Allowed Languages
+             * @deprecated
+             */
+            allowed_languages?: string[] | null;
             /** Problems */
             problems: components["schemas"]["ContestProblemWrite"][];
         };
@@ -2129,7 +2132,10 @@ export interface components {
             registration_close_at?: string | null;
             /** Penalty Seconds */
             penalty_seconds?: number | null;
-            /** Allowed Languages */
+            /**
+             * Allowed Languages
+             * @deprecated
+             */
             allowed_languages?: string[] | null;
             /** Problems */
             problems?: components["schemas"]["ContestProblemWrite"][] | null;
@@ -3436,7 +3442,10 @@ export interface components {
             limits?: components["schemas"]["Limits"] | null;
             /** Checker */
             checker?: ("tokens" | "exact") | null;
-            /** Allowed Languages */
+            /**
+             * Allowed Languages
+             * @deprecated
+             */
             allowed_languages?: string[] | null;
             /** Test Suite Id */
             test_suite_id?: string | null;

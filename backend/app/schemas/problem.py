@@ -14,7 +14,6 @@ Visibility = Literal["private", "public"]
 ProblemStatus = Literal["draft", "published", "archived"]
 Checker = Literal["tokens", "exact"]
 VersionStatus = Literal["draft", "published"]
-LanguageKey = Literal["cpp17", "python3", "java21"]
 PracticeStatus = Literal["solved", "attempted", "unattempted"]
 
 
@@ -242,22 +241,13 @@ class ProblemPackageConfig(CreateProblemRequest):
     samples: list[SampleInput] = Field(default_factory=list, max_length=20)
     limits: Limits = Field(default_factory=Limits)
     checker: Checker = "tokens"
-    allowed_languages: list[LanguageKey] = Field(
-        default=["cpp17", "python3"], min_length=1, max_length=3
-    )
+    allowed_languages: list[str] | None = Field(default=None, deprecated=True)
 
     @field_validator("title")
     @classmethod
     def nonblank(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("内容不能为空白")
-        return value
-
-    @field_validator("allowed_languages")
-    @classmethod
-    def unique_languages(cls, value: list[LanguageKey]) -> list[LanguageKey]:
-        if len(set(value)) != len(value):
-            raise ValueError("语言不能重复")
         return value
 
 
@@ -281,7 +271,7 @@ class UpdateVersionRequest(BaseModel):
     samples: list[SampleInput] | None = None
     limits: Limits | None = None
     checker: Checker | None = None
-    allowed_languages: list[str] | None = None
+    allowed_languages: list[str] | None = Field(default=None, deprecated=True)
     test_suite_id: PositiveBigId | None = None
     change_note: str | None = Field(default=None, max_length=200)
 

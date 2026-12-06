@@ -111,7 +111,7 @@
 | `REGISTRATION_ALREADY_EXISTS` | 409 | 重复报名 |
 | `CONTEST_CANCELLED` | 409 | 已取消比赛的写操作 |
 | `CONTEST_ALREADY_STARTED` | 409 | 开始后修改锁定的规则、时间或题目版本 |
-| `LANGUAGE_NOT_ALLOWED` | 422 | 语言不在题目/比赛白名单 |
+| `LANGUAGE_NOT_ALLOWED` | 422 | 站点当前未启用该评测语言或当前平台不支持 |
 | `SOURCE_TOO_LARGE` | 413 | 源码超 64 KiB |
 | `PENDING_LIMIT_REACHED` | 429 | 本人待判提交超配额（默认 5） |
 | `PROBLEM_NOT_PUBLISHED` | 404 | 草稿/私有题目对当前身份不可见 |
@@ -299,7 +299,7 @@ Verdict 语义与方案 §8.1 一致：
 | `samples` | Sample[] | 否 | 有序，至少 1 条建议；可为 0（题目允许无样例） |
 | `limits` | Limits | 否 | 生效值 |
 | `checker` | `checker` | 否 | |
-| `allowed_languages` | string[] | 否 | language_key 列表 |
+| `allowed_languages` | string[] | 否 | 站点当前启用且判题平台支持的 language_key 列表 |
 | `version` | `{id: string, version_no: int, published_at: string}` | 否 | 受理提交所绑定版本的来源 |
 | `visibility` | `problem_visibility` | 否 | 公开接口只返回 `public` |
 | `status` | `problem_status` | 否 | 公开接口只返回 `published` |
@@ -339,7 +339,7 @@ Verdict 语义与方案 §8.1 一致：
 | `source_max_bytes` | int | 否 | 默认 65536 |
 | `defaults` | Limits | 否 | 该语言默认限制 |
 
-Linux 判题支持 `java21`（Java 21）。代码入口为默认包中的 `Main` 类，按题目版本和比赛白名单开放。既有发布版本和比赛绑定继续使用发布时的配置。Windows 原生判题不启用此语言。
+Linux 判题支持 `java21`（Java 21）。代码入口为默认包中的 `Main` 类。站点启用的语言自动适用于所有新旧题目、比赛和试运行。每份提交仍固定到受理时的语言环境，既有提交和重判继续使用原配置。Windows 原生判题不启用此语言。
 
 ---
 
@@ -360,7 +360,7 @@ Linux 判题支持 `java21`（Java 21）。代码入口为默认包中的 `Main`
 | 字段 | 类型 | 可空 | 说明 |
 | --- | --- | --- | --- |
 | `problem_id` | string | 否 | 必须是当前身份可见的 `public+published` 题目 |
-| `language_key` | string | 否 | 必须在题目 `allowed_languages` 内 |
+| `language_key` | string | 否 | 必须为站点当前启用且判题平台支持的语言 |
 | `source_code` | string | 否 | 非空白，最多 65536 UTF-8 字节且遵循语言限额，超限 413 `SOURCE_TOO_LARGE` |
 | `problem_version_id` | string | 是 | 网页传当前题面 `version.id`。新请求与当前发布版本不符返回 409 `PROBLEM_VERSION_CHANGED`。省略或为 null 时兼容旧调用，沿用当前版本。同一已受理请求仍可按原幂等键重放，非空版本号参与哈希。 |
 
@@ -512,7 +512,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | `start_at` / `end_at` | string | 否 | |
 | `registration_open_at` / `registration_close_at` | string | 否 | 默认 `registration_close_at = end_at`，允许赛中报名 |
 | `penalty_seconds` | int | 否 | 默认 1200 |
-| `allowed_languages` | string[] | 否 | |
+| `allowed_languages` | string[] | 否 | 兼容字段，返回站点当前启用且可用的语言 |
 | `problem_count` | int | 否 | **赛前唯一可见的题目信息** |
 | `registration` | `{registered: bool, status: registration_status} \| null` | 是 | 未登录为 null |
 | `created_by` | string | 否 | |
@@ -589,7 +589,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 1. 当前目标比赛授权：身份/会话/CSRF（路由依赖）→ 比赛存在且非 draft/cancelled → 账号资格（赛中需有效报名，赛后登录即可）。任一步失败按契约拒绝，不返回原受理信息；命中已有记录时，不论初查、取得并发保护后的复查还是写入冲突回滚后的处理，都先走这一判定。
 2. 幂等命中且 `request_hash` 不同 → 409 `IDEMPOTENCY_KEY_CONFLICT`，在读取原提交之前结束，响应只含冲突信息。`submit.contest` 作用域内同键跨比赛属于不同哈希，同样返回该冲突。
 3. 幂等命中且 `request_hash` 相同 → 再校验历史提交归属与比赛关联，返回 202 原受理结果，**不校验比赛窗口、配额或语言当前状态**，也不写新的 submission/run/outbox/缓存代次。比赛取消时重放按 409 `CONTEST_CANCELLED` 拒绝；比赛草稿或历史提交不可读时按私有资源统一 404。
-4. 资格：普通账号、`registration.status=active`（管理员测试提交可不报名，`is_official=false`）、题目属于该比赛、语言同时满足题目与比赛白名单。
+4. 资格：普通账号、`registration.status=active`（管理员测试提交可不报名，`is_official=false`）、题目属于该比赛、语言已在站点启用且判题平台支持。
 5. 取得比赛配置所需锁 → 读取数据库 `clock_timestamp()` → 校验 `start_at <= submitted_at < end_at`，失败 409 `CONTEST_ENDED`。
 6. 单事务写入 submission（`context=contest`、`is_official`、`submitted_at`）+ judge_run(gen=1) + outbox → 202。
 
@@ -627,12 +627,12 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | `registration_open_at` | string | 创建时否 | `<= registration_close_at` |
 | `registration_close_at` | string | 是 | 默认 `end_at`，且 `<= end_at` |
 | `penalty_seconds` | int | 是 | 默认 1200，范围 0–7200 |
-| `allowed_languages` | string[] | 是 | 默认 `["cpp17","python3"]`，均须为启用语言 |
+| `allowed_languages` | string[] | 是 | 旧客户端兼容字段，写入时忽略 |
 | `problems` | `{problem_id, version_id, label}`[] | 创建时否 | label 1–8 位大写字母/数字且唯一；version 属于该题目且已发布、测试集完整 |
 
 **题目绑定编号**：`problems[].problem_id` 与 `problems[].version_id` 按十进制字符串发送（例如 `"9223372036854775807"`），兼容旧客户端的 JSON 整数；允许范围 `1..9223372036854775807`。0、越界、负数或非十进制值返回 422 `VALIDATION_ERROR`。响应继续以字符串序列化，前端不得经 `Number` 转换。
 
-**发布校验**：时间有序、报名窗有序、至少 1 道题、每个版本已发布且测试集非空、比赛与题目语言白名单存在交集、题目未被归档；失败 422 `VALIDATION_ERROR`（`details.errors[]`）。发布成功后 `status=published`，题目版本在比赛中固定；开始后任何配置修改返回 409 `CONTEST_STARTED`。
+**发布校验**：时间有序、报名窗有序、至少 1 道题、每个版本已发布且测试集非空、题目未被归档；失败 422 `VALIDATION_ERROR`（`details.errors[]`）。发布成功后 `status=published`，题目版本在比赛中固定；开始后任何配置修改返回 409 `CONTEST_STARTED`。
 
 **AdminContestSummary / AdminContestDetail**：在 `ContestListItem` 基础上增加 `created_at`、`published_at`（可空）与 `problems`（仅 Detail）。
 
@@ -741,7 +741,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 ### 10.1 题目与版本
 
 题目级字段（不进版本）：`title`、`slug`、`difficulty`、`visibility`、`tags`、`status`。
-版本级字段（不可变快照）：题面三段、`hint_md`、`samples`、`limits`、`checker`、`allowed_languages`、`test_suite_id`、`change_note`。
+版本级字段（不可变快照）：题面三段、`hint_md`、`samples`、`limits`、`checker`、`test_suite_id`、`change_note`。
 
 完整题面可写入 `statement_md`，旧版 `input_spec_md`、`output_spec_md` 可传空串，`hint_md` 可传 `null`。正文中单独一段的 `[[samples]]` 指定结构化样例的展示位置，省略时在文末展示，仅允许一个顶层独立段落标记。行内文字、引用、列表、表格等位置的标记和重复标记在保存、发布或导入时返回 422。行内代码与代码块中的符号作为字面文本。已发布的旧题面继续可读。样例说明支持清洗后的 Markdown 和 KaTeX。`samples` 继续作为复制和运行样例的数据来源。原有分栏题面按旧字段兼容展示。
 
@@ -764,7 +764,7 @@ Summary **不含**：源码、编译日志、case 明细、`internal_error_code`
 | POST | `/admin/versions/{id}/publish` | 校验：测试集完整、至少 1 测试点、语言可用、最坏运行预算不超限；结构性失败 422 `VALIDATION_ERROR`（`details.errors[]`），预算超限 422 `BUDGET_EXCEEDED`（见下） | 200 `AdminVersionDetail`（`published_at`，此后不可变） |
 | DELETE | `/admin/problems/{id}` | 归档语义（`status=archived`），历史引用保留 | 204 |
 
-**发布前最坏运行预算（P3-R 追加，[定稿]）**：按题面允许语言的实际生效限制计算
+**发布前最坏运行预算（P3-R 追加，[定稿]）**：按站点启用且判题平台支持的语言计算实际生效限制
 
 ```text
 worst_case_seconds =
@@ -774,7 +774,7 @@ worst_case_seconds =
 ```
 
 - `compile_wall_seconds` 取 Worker 编译墙钟上限（默认 20s，每 attempt 编译一次）；`per_case_wall_ms` 为该语言在“版本 limits 未设置时回退到 language profile defaults”后的实际值；`overhead_seconds` 为请求/传输/调度余量（默认 5s）。
-- `case_count` 取绑定测试集的实际测试点数；允许语言集合为空或包含不可用语言时先由 `VALIDATION_ERROR` 拦截。
+- `case_count` 取绑定测试集的实际测试点数；站点暂未启用任何语言时，使用题目单点墙钟限制估算。
 - `worst_case_seconds > JUDGE_TOTAL_BUDGET_SECONDS`（默认 180s）时返回 422 `BUDGET_EXCEEDED`，管理员需下调 `limits.wall_ms`、减少测试点或受控提高该配置；不自动修改版本数据。
 - **已有发布题目**不做追溯校验：已发布版本保持只读可访问、历史提交与重判仍按原版本执行；新建草稿版本在下一次 publish 时按上述规则校验。若历史版本超出预算，重判可能以 SE 结束，需管理员评估后发布新版本或受控提高预算。
 
@@ -830,7 +830,7 @@ worst_case_seconds =
 - 大小超限 413 `UPLOAD_TOO_LARGE`（ZIP 100 MiB、解压总量 512 MiB、单文件 16 MiB；文件数 2000、测试点 500 超限用 422 `TEST_SUITE_INVALID` 的 `TOO_MANY_*`）。
 - `GET /admin/test-suites/{id}` → 200 同结构报告。
 - 版本通过 `PATCH /admin/versions/{id}` 的 `test_suite_id` 字段引用数据包。发送范围 `1..9223372036854775807` 的十进制字符串，兼容既有 JSON 整数，`null` 可解除草稿绑定。上传成功但未引用且超宽限期后按孤立内容回收（P2）。
-- 发布时 `allowed_languages` 中的每种语言须受当前判题平台支持，并至少有一份启用的环境配置。失败沿用版本校验错误中的 `LANGUAGE_UNAVAILABLE`。已有提交和重判继续使用原绑定的语言环境。
+- 题包、版本和比赛的旧写入字段 `allowed_languages` 仍可传入字符串列表，内容会被忽略。已有数据库中的语言列表不参与授权。发布预算按站点当前启用且判题平台支持的语言估算；已有提交和重判继续使用原绑定的语言环境。
 - Worker 只读访问私有测试数据卷，读取接口按 `storage_key` 受控提供。
 
 ### 10.2.1 整题 ZIP 导入

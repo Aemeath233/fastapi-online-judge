@@ -14,14 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
-from app.judge.execution import supports_language
 from app.models import (
     Contest,
     ContestProblem,
     ContestRegistration,
     IdempotencyRecord,
     JudgeRun,
-    LanguageProfile,
     OutboxEvent,
     Problem,
     ProblemVersion,
@@ -52,7 +50,7 @@ from app.schemas.problem import (
     VersionRef,
 )
 from app.schemas.submission import SubmissionAccepted
-from app.services import audit, contest_standings, problem_service
+from app.services import audit, contest_standings, language_service, problem_service
 from app.services.source_validation import encode_source, validate_source
 from app.services.submission_service import (
     _field_error,
@@ -89,10 +87,6 @@ def phase_of(contest: Contest, now: datetime):  # type: ignore[no-untyped-def]
     if now < contest.end_at:
         return "running"
     return "ended"
-
-
-def _languages(value: list[str]) -> list[str]:
-    return [lang for lang in value if lang in problem_service.AVAILABLE_LANGUAGES]
 
 
 async def _lock_contest(db: AsyncSession, contest_id: int) -> Contest:
@@ -154,7 +148,9 @@ async def _problem_count(db: AsyncSession, contest_id: int) -> int:
     ).scalar_one()
 
 
-def _base_fields(contest: Contest, *, now: datetime, problem_count: int) -> dict[str, Any]:
+def _base_fields(
+    contest: Contest, *, now: datetime, problem_count: int, enabled_languages: list[str]
+) -> dict[str, Any]:
     return {
         "id": contest.id,
         "title": contest.title,
@@ -167,17 +163,26 @@ def _base_fields(contest: Contest, *, now: datetime, problem_count: int) -> dict
         "registration_open_at": contest.registration_open_at,
         "registration_close_at": contest.registration_close_at,
         "penalty_seconds": contest.penalty_seconds,
-        "allowed_languages": list(contest.allowed_languages or []),
+        "allowed_languages": enabled_languages,
         "problem_count": problem_count,
         "created_by": contest.created_by or 0,
     }
 
 
 async def contest_item(
-    db: AsyncSession, contest: Contest, viewer: User | None, now: datetime
+    db: AsyncSession,
+    contest: Contest,
+    viewer: User | None,
+    now: datetime,
+    enabled_languages: list[str],
 ) -> ContestListItem:
     return ContestListItem(
-        **_base_fields(contest, now=now, problem_count=await _problem_count(db, contest.id)),
+        **_base_fields(
+            contest,
+            now=now,
+            problem_count=await _problem_count(db, contest.id),
+            enabled_languages=enabled_languages,
+        ),
         registration=await _registration_info(db, contest, viewer),
     )
 
@@ -185,7 +190,7 @@ async def contest_item(
 async def contest_detail(
     db: AsyncSession, contest: Contest, viewer: User | None, now: datetime
 ) -> ContestDetail:
-    item = await contest_item(db, contest, viewer, now)
+    item = await contest_item(db, contest, viewer, now, await language_service.enabled_keys(db))
     return ContestDetail(**item.model_dump())
 
 
@@ -217,7 +222,8 @@ async def list_public_contests(
         .scalars()
         .all()
     )
-    return [await contest_item(db, c, viewer, now) for c in rows], total
+    enabled_languages = await language_service.enabled_keys(db)
+    return [await contest_item(db, c, viewer, now, enabled_languages) for c in rows], total
 
 
 async def public_contest(db: AsyncSession, contest_id: str, viewer: User | None) -> ContestDetail:
@@ -246,32 +252,8 @@ def _raise_fields(errors: list[dict[str, str]]) -> None:
     raise AppError("VALIDATION_ERROR", "字段校验失败", 422, {"fields": errors})
 
 
-async def _validate_languages(db: AsyncSession, languages: list[str]) -> None:
-    if not languages:
-        raise _field("allowed_languages", "至少选择一种语言")
-    if any(
-        lang not in problem_service.AVAILABLE_LANGUAGES or not supports_language(lang)
-        for lang in languages
-    ):
-        raise _field("allowed_languages", "包含不可用语言")
-    enabled = set(
-        (
-            await db.execute(
-                select(LanguageProfile.language_key).where(
-                    LanguageProfile.language_key.in_(languages),
-                    LanguageProfile.enabled.is_(True),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if enabled != set(languages):
-        raise _field("allowed_languages", "包含当前未启用的语言")
-
-
 async def _validate_problem_bindings(
-    db: AsyncSession, writes: list[ContestProblemWrite], contest_languages: list[str]
+    db: AsyncSession, writes: list[ContestProblemWrite]
 ) -> list[tuple[Problem, ProblemVersion]]:
     labels = [w.label for w in writes]
     if len(set(labels)) != len(labels):
@@ -291,9 +273,6 @@ async def _validate_problem_bindings(
         suite = await db.get(TestSuite, version.test_suite_id) if version.test_suite_id else None
         if suite is None or suite.case_count < 1:
             raise _field("problems", f"版本 {write.version_id} 缺少完整测试集")
-        common = set(version.allowed_languages or []) & set(contest_languages)
-        if not common:
-            raise _field("problems", f"版本 {write.version_id} 与比赛语言白名单无交集")
         result.append((problem, version))
     return result
 
@@ -301,7 +280,7 @@ async def _validate_problem_bindings(
 async def _replace_problems(
     db: AsyncSession, contest: Contest, writes: list[ContestProblemWrite]
 ) -> None:
-    bindings = await _validate_problem_bindings(db, writes, list(contest.allowed_languages))
+    bindings = await _validate_problem_bindings(db, writes)
     existing = (
         (await db.execute(select(ContestProblem).where(ContestProblem.contest_id == contest.id)))
         .scalars()
@@ -342,13 +321,12 @@ async def create_contest(
         registration_open_at=body.registration_open_at,
         registration_close_at=close,
         penalty_seconds=body.penalty_seconds,
-        allowed_languages=body.allowed_languages,
+        allowed_languages=await language_service.enabled_keys(db),
         created_by=actor_id,
     )
     errors = _validate_times(contest)
     if errors:
         _raise_fields(errors)
-    await _validate_languages(db, body.allowed_languages)
     db.add(contest)
     await db.flush()
     await _replace_problems(db, contest, body.problems)
@@ -394,9 +372,6 @@ async def update_contest(
         contest.registration_close_at = body.registration_close_at
     if "penalty_seconds" in fields and body.penalty_seconds is not None:
         contest.penalty_seconds = body.penalty_seconds
-    if "allowed_languages" in fields and body.allowed_languages is not None:
-        contest.allowed_languages = body.allowed_languages
-        await _validate_languages(db, body.allowed_languages)
     errors = _validate_times(contest)
     if errors:
         _raise_fields(errors)
@@ -426,7 +401,6 @@ async def publish_contest(
     errors = _validate_times(contest)
     if errors:
         _raise_fields(errors)
-    await _validate_languages(db, list(contest.allowed_languages or []))
     problems = (
         (
             await db.execute(
@@ -451,11 +425,11 @@ async def publish_contest(
         suite = await db.get(TestSuite, version.test_suite_id) if version.test_suite_id else None
         if suite is None or suite.case_count < 1:
             raise _field("problems", f"题目标号 {item.label} 缺少完整测试集")
-        if not set(version.allowed_languages or []) & set(contest.allowed_languages or []):
-            raise _field("problems", f"题目标号 {item.label} 与比赛语言白名单无交集")
     now = await _now(db)
     if now >= contest.end_at:
         raise _conflict("CONTEST_ENDED", "比赛已结束，无法发布")
+    # Keep the legacy field populated for rollback.
+    contest.allowed_languages = await language_service.enabled_keys(db)
     contest.status = "published"
     contest.published_at = now
     await audit.record(
@@ -504,7 +478,12 @@ async def admin_contest_detail(
         )
     ).all()
     base = AdminContestSummary(
-        **_base_fields(contest, now=now, problem_count=len(problems)),
+        **_base_fields(
+            contest,
+            now=now,
+            problem_count=len(problems),
+            enabled_languages=await language_service.enabled_keys(db),
+        ),
         created_at=contest.created_at,
         published_at=contest.published_at,
     )
@@ -526,10 +505,15 @@ async def admin_contest_detail(
 
 
 async def admin_contest_summary(
-    db: AsyncSession, contest: Contest, now: datetime
+    db: AsyncSession, contest: Contest, now: datetime, enabled_languages: list[str]
 ) -> AdminContestSummary:
     return AdminContestSummary(
-        **_base_fields(contest, now=now, problem_count=await _problem_count(db, contest.id)),
+        **_base_fields(
+            contest,
+            now=now,
+            problem_count=await _problem_count(db, contest.id),
+            enabled_languages=enabled_languages,
+        ),
         created_at=contest.created_at,
         published_at=contest.published_at,
     )
@@ -672,7 +656,7 @@ async def contest_problem_detail(
         samples=[Sample.model_validate(s) for s in version.samples],
         limits=Limits.model_validate(version.limits),
         checker=version.checker,  # type: ignore[arg-type]
-        allowed_languages=[key for key in version.allowed_languages if supports_language(key)],
+        allowed_languages=await language_service.enabled_keys(db),
         version=VersionRef(
             id=version.id,
             version_no=version.version_no,
@@ -844,22 +828,7 @@ async def accept_contest_submission(
     if row is None:
         raise AppError("NOT_FOUND", "比赛题目不存在", 404)
     item, problem, version = row
-    if (
-        not supports_language(language_key)
-        or language_key not in (contest.allowed_languages or [])
-        or language_key not in (version.allowed_languages or [])
-    ):
-        raise AppError("LANGUAGE_NOT_ALLOWED", "该语言不在比赛或题目允许范围内", 422)
-    profile = (
-        await db.execute(
-            select(LanguageProfile).where(
-                LanguageProfile.language_key == language_key,
-                LanguageProfile.enabled.is_(True),
-            )
-        )
-    ).scalar_one_or_none()
-    if profile is None:
-        raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用", 422)
+    profile = await language_service.require_enabled(db, language_key)
     validate_source(source_code, profile.source_max_bytes)
 
     await enforce_rate_limit(f"submit:u:{user_id}:minute", settings.submit_rate_per_minute, 60)

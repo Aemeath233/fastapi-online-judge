@@ -6,7 +6,6 @@ import { ApiError } from '@/api/http'
 import { problemStatementSource } from '@/api/markdown'
 import {
   DIFFICULTY_LABELS,
-  LANGUAGE_LABELS,
   getProblem,
   type ProblemDetail,
 } from '@/api/problems'
@@ -60,13 +59,13 @@ let loadGeneration = 0
 
 const statement = computed(() => problem.value ? problemStatementSource(problem.value) : '')
 
-const availableLanguages = computed(() => {
-  const allowed = problem.value?.allowed_languages ?? []
-  return allowed.flatMap((key) => {
-    const found = languages.value.find((item) => item.language_key === key && item.enabled)
-    return found ? [{ key, label: found.display_name, environment: found.environment_version }] : []
-  })
-})
+const availableLanguages = computed(() => languages.value
+  .filter((item) => item.enabled)
+  .map((item) => ({
+    key: item.language_key,
+    label: item.display_name,
+    environment: item.environment_version,
+  })))
 
 const languageAllowed = computed(() => availableLanguages.value.some((item) => item.key === language.value))
 
@@ -349,17 +348,6 @@ onBeforeUnmount(() => {
                 {{ row.label }}：{{ row.value }}
               </span>
             </p>
-            <p class="languages">
-              支持语言：
-              <el-tag
-                v-for="lang in problem.allowed_languages"
-                :key="lang"
-                size="small"
-                effect="plain"
-              >
-                {{ LANGUAGE_LABELS[lang] ?? lang }}
-              </el-tag>
-            </p>
           </header>
 
           <ProblemStatement :markdown="statement" :samples="problem.samples"
@@ -426,7 +414,7 @@ onBeforeUnmount(() => {
             <p>{{ refreshError || '题目已更新，代码会保留。请更新题面后再运行或提交。' }}</p>
             <el-button size="small" :loading="refreshingStatement" @click="refreshStatement">更新题面</el-button>
           </div>
-          <p v-else-if="language && !languageAllowed" class="submit-error">题目已停用当前语言，请选择其他语言。原代码仍可复制。</p>
+          <p v-else-if="language && !languageAllowed" class="submit-error">站点已停用当前语言，请选择其他语言。原代码仍可复制。</p>
           <el-alert
             v-if="submitError"
             type="error"

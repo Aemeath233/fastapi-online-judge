@@ -12,7 +12,6 @@ from sqlalchemy import and_, func, or_, select
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
 from app.core.errors import AppError
-from app.judge.execution import supports_language
 from app.models import JudgeRun, LanguageProfile, Problem, Submission, User
 from app.schemas.common import Page, parse_positive_big_id
 from app.schemas.submission import (
@@ -25,7 +24,7 @@ from app.schemas.submission import (
     SubmissionSource,
     SubmissionSummary,
 )
-from app.services import submission_service
+from app.services import language_service, submission_service
 
 router = APIRouter(prefix="/submissions", tags=["submissions"])
 meta_router = APIRouter(prefix="/languages", tags=["languages"])
@@ -41,7 +40,7 @@ async def list_languages(db: DbSession) -> LanguageListResponse:
                 display_name=row.display_name,
                 profile_version=row.profile_version,
                 environment_version=row.environment_version,
-                enabled=row.enabled and supports_language(row.language_key),
+                enabled=language_service.is_enabled(row),
                 source_max_bytes=row.source_max_bytes,
                 defaults={k: int(v) for k, v in (row.defaults or {}).items()},
             )

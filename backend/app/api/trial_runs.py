@@ -8,10 +8,9 @@ from sqlalchemy import select
 from app.api.deps import CurrentUser, DbSession
 from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
-from app.judge.execution import supports_language
-from app.models import LanguageProfile, Problem, ProblemVersion
+from app.models import Problem, ProblemVersion
 from app.schemas.trial_run import TrialRunAccepted, TrialRunRequest, TrialRunResult
-from app.services import trial_runs
+from app.services import language_service, trial_runs
 from app.services.practice_queries import public_problem_filter
 from app.services.source_validation import require_problem_version, validate_source
 
@@ -34,17 +33,7 @@ async def start_trial(
     if version is None:
         raise AppError("PROBLEM_NOT_PUBLISHED", "题目不存在或未发布", 404)
     require_problem_version(body.problem_version_id, version.id)
-    profile = await db.scalar(
-        select(LanguageProfile).where(
-            LanguageProfile.language_key == body.language_key, LanguageProfile.enabled.is_(True)
-        )
-    )
-    if (
-        profile is None
-        or not supports_language(body.language_key)
-        or body.language_key not in version.allowed_languages
-    ):
-        raise AppError("LANGUAGE_NOT_ALLOWED", "该语言当前不可用于此题", 422)
+    profile = await language_service.require_enabled(db, body.language_key)
     validate_source(body.source_code, profile.source_max_bytes)
     if len(body.custom_input.encode()) > 16384:
         raise AppError("VALIDATION_ERROR", "自定义输入限 16 KiB", 422)

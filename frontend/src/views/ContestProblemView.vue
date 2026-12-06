@@ -62,15 +62,13 @@ const draftContext = computed(() => `contest:${problem.value?.contest_id ?? cont
 
 const statement = computed(() => problem.value ? problemStatementSource(problem.value) : '')
 
-const availableLanguages = computed(() => {
-  const problemAllowed = problem.value?.allowed_languages ?? []
-  const contestAllowed = contest.value?.allowed_languages ?? []
-  const allowed = problemAllowed.filter((key) => contestAllowed.includes(key))
-  return allowed.flatMap((key) => {
-    const found = languages.value.find((item) => item.language_key === key && item.enabled)
-    return found ? [{ key, label: found.display_name, environment: found.environment_version }] : []
-  })
-})
+const availableLanguages = computed(() => languages.value
+  .filter((item) => item.enabled)
+  .map((item) => ({
+    key: item.language_key,
+    label: item.display_name,
+    environment: item.environment_version,
+  })))
 
 const draftKey = computed<DraftKey>(() => ({
   userId: store.user?.id ?? null,

@@ -160,13 +160,14 @@ async def contest_submit(
     *,
     key: str | None = None,
     language: str = "cpp17",
+    source: str = CPP_SOURCE,
 ) -> httpx.Response:
     headers = await get_csrf(client)
     headers["Idempotency-Key"] = key or uuid4().hex
     return await client.post(
         f"/api/v1/contests/{contest_id}/submissions",
         headers=headers,
-        json={"problem_label": label, "language_key": language, "source_code": CPP_SOURCE},
+        json={"problem_label": label, "language_key": language, "source_code": source},
     )
 
 
@@ -444,19 +445,31 @@ async def test_accept_contest_submission_and_idempotent_replay_after_end(admin, 
     assert r.status_code == 409 and r.json()["code"] == "IDEMPOTENCY_KEY_CONFLICT"
 
 
-async def test_contest_submission_eligibility_and_language_whitelist(admin, users):
+async def test_contest_submission_uses_site_languages_and_keeps_other_eligibility(admin, users):
     p1 = await publish_flow(admin, slug="p5-elig")
+    async with session_scope() as db:
+        version = await db.get(ProblemVersion, int(p1[1]))
+        assert version is not None
+        version.allowed_languages = ["cpp17"]
     contest = await make_contest(
         admin,
         [p1],
         start_delta=timedelta(minutes=-5),
         end_delta=timedelta(minutes=25),
-        languages=["cpp17"],
+        languages=["obsolete-language"],
     )
+    async with session_scope() as db:
+        stored_contest = await db.get(Contest, int(contest["id"]))
+        assert stored_contest is not None
+        stored_contest.allowed_languages = ["cpp17"]
     await register_all(contest["id"], ["alice"])
     r = await contest_submit(users["bob"], contest["id"], "A")
     assert r.status_code == 403 and r.json()["code"] == "CONTEST_NOT_REGISTERED"
-    r = await contest_submit(users["alice"], contest["id"], "A", language="python3")
+    r = await contest_submit(
+        users["alice"], contest["id"], "A", language="python3", source="print(3)"
+    )
+    assert r.status_code == 202, r.text
+    r = await contest_submit(users["alice"], contest["id"], "A", language="obsolete")
     assert r.status_code == 422 and r.json()["code"] == "LANGUAGE_NOT_ALLOWED"
     r = await contest_submit(users["alice"], contest["id"], "B")
     assert r.status_code == 404

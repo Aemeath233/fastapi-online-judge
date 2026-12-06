@@ -21,9 +21,7 @@ from app import storage
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.judge.budget import estimate_worst_case
-from app.judge.execution import supports_language
 from app.models import (
-    LanguageProfile,
     Problem,
     ProblemTag,
     ProblemVersion,
@@ -50,11 +48,10 @@ from app.schemas.problem import (
 from app.schemas.problem import (
     Tag as TagDto,
 )
-from app.services import attachments, audit, featured_lists
+from app.services import attachments, audit, featured_lists, language_service
 from app.services.statement_layout import embedded_samples, sample_marker_error
 
 #: V1 固定语言（§2 language_key）
-AVAILABLE_LANGUAGES = ("cpp17", "python3", "java21")
 #: 发布预算边界（§10.1「预算不超限」；[可逆] 默认值）
 LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "cpu_ms": (100, 60000),
@@ -63,7 +60,6 @@ LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "output_bytes": (1024, 67108864),
 }
 DEFAULT_LIMITS = Limits()
-DEFAULT_LANGUAGES = ["cpp17", "python3"]
 DEFAULT_SAMPLES: list[dict[str, Any]] = []
 _SLUG_MAX_LENGTH = 64
 
@@ -245,7 +241,7 @@ async def create_problem(
         samples=list(DEFAULT_SAMPLES),
         limits=DEFAULT_LIMITS.model_dump(),
         checker="tokens",
-        allowed_languages=list(DEFAULT_LANGUAGES),
+        allowed_languages=await language_service.enabled_keys(db),
     )
     db.add(version)
     await _replace_tags(db, problem, body.tags)
@@ -410,7 +406,7 @@ async def _create_version_locked(
             samples=list(DEFAULT_SAMPLES),
             limits=DEFAULT_LIMITS.model_dump(),
             checker="tokens",
-            allowed_languages=list(DEFAULT_LANGUAGES),
+            allowed_languages=await language_service.enabled_keys(db),
             change_note=body.change_note,
         )
     db.add(version)
@@ -493,8 +489,6 @@ async def _patch_version_locked(
         version.limits = body.limits.model_dump()
     if "checker" in fields and body.checker is not None:
         version.checker = body.checker
-    if "allowed_languages" in fields and body.allowed_languages is not None:
-        version.allowed_languages = list(body.allowed_languages)
     if "test_suite_id" in fields:
         if body.test_suite_id is None:
             version.test_suite_id = None
@@ -546,18 +540,6 @@ def collect_publish_errors(version: ProblemVersion) -> list[dict[str, str]]:
             add("SAMPLE_BLOCK_INVALID", str(exc), "statement_md")
     if version.test_suite_id is None:
         add("TEST_SUITE_REQUIRED", "发布前必须绑定测试数据包", "test_suite_id")
-    langs = version.allowed_languages or []
-    unavailable = [
-        lang for lang in langs if lang not in AVAILABLE_LANGUAGES or not supports_language(lang)
-    ]
-    if not langs:
-        add("LANGUAGE_UNAVAILABLE", "至少选择一种可用的评测语言。", "allowed_languages")
-    elif unavailable:
-        add(
-            "LANGUAGE_UNAVAILABLE",
-            f"当前环境不支持 {', '.join(unavailable)}。",
-            "allowed_languages",
-        )
     limits = version.limits or {}
     for field_name, (low, high) in LIMIT_RANGES.items():
         value = limits.get(field_name)
@@ -697,31 +679,7 @@ async def _publish_version_locked(
         _raise_publish(errors)
 
     settings = get_settings()
-    profiles = (
-        (
-            await db.execute(
-                select(LanguageProfile).where(
-                    LanguageProfile.language_key.in_(version.allowed_languages or []),
-                    LanguageProfile.enabled.is_(True),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    disabled = sorted(
-        set(version.allowed_languages or []) - {profile.language_key for profile in profiles}
-    )
-    if disabled:
-        _raise_publish(
-            [
-                {
-                    "code": "LANGUAGE_UNAVAILABLE",
-                    "message": f"站点未启用 {', '.join(disabled)} 的评测环境，请改用已启用的语言。",
-                    "path": "allowed_languages",
-                }
-            ]
-        )
+    profiles = await language_service.enabled_profiles(db)
     if version.test_suite_id is not None and suite is not None:
         estimate = estimate_worst_case(
             version_limits=version.limits,
@@ -746,6 +704,8 @@ async def _publish_version_locked(
 
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None  # problem_versions.problem_id 外键保证
+    # Retain the legacy column for rollback. Admission always reads the site catalog.
+    version.allowed_languages = [profile.language_key for profile in profiles]
     version.status = "published"
     version.published_at = _now()
     problem.published_version_id = version.id
@@ -833,7 +793,9 @@ def version_summary(version: ProblemVersion, current_id: int | None) -> AdminVer
     return _version_summary(version, current_id)
 
 
-def version_detail(version: ProblemVersion, current_id: int | None) -> AdminVersionDetail:
+def version_detail(
+    version: ProblemVersion, current_id: int | None, enabled_languages: list[str]
+) -> AdminVersionDetail:
     return AdminVersionDetail(
         id=version.id,
         problem_id=version.problem_id,
@@ -846,7 +808,7 @@ def version_detail(version: ProblemVersion, current_id: int | None) -> AdminVers
         samples=load_samples(version.samples),
         limits=Limits.model_validate(version.limits),
         checker=version.checker,  # type: ignore[arg-type]
-        allowed_languages=list(version.allowed_languages),
+        allowed_languages=enabled_languages,
         test_suite_id=version.test_suite_id,
         change_note=version.change_note,
         is_current=version.id == current_id,
@@ -883,7 +845,6 @@ def problem_detail(
 
 
 __all__ = [
-    "AVAILABLE_LANGUAGES",
     "Checker",
     "Difficulty",
     "Visibility",

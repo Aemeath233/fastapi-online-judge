@@ -6088,11 +6088,19 @@
             "default": 1200
           },
           "allowed_languages": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Allowed Languages"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Languages",
+            "deprecated": true
           },
           "problems": {
             "items": {
@@ -6864,7 +6872,8 @@
                 "type": "null"
               }
             ],
-            "title": "Allowed Languages"
+            "title": "Allowed Languages",
+            "deprecated": true
           },
           "problems": {
             "anyOf": [
@@ -10852,7 +10861,8 @@
                 "type": "null"
               }
             ],
-            "title": "Allowed Languages"
+            "title": "Allowed Languages",
+            "deprecated": true
           },
           "test_suite_id": {
             "anyOf": [

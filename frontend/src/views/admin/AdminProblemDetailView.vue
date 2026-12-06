@@ -9,7 +9,6 @@ import { ApiError } from '@/api/http'
 import { editableStatementSource, formatStatementSample, inspectStatementSamples, problemStatementSource, sampleMarkerError } from '@/api/markdown'
 import {
   DIFFICULTY_LABELS,
-  LANGUAGE_LABELS,
   PROBLEM_STATUS_LABELS,
   adminGetProblem,
   adminGetVersion,
@@ -54,7 +53,6 @@ const versionForm = reactive<{
   memory_bytes: number
   output_bytes: number
   checker: Checker
-  allowed_languages: string[]
   test_suite_id: string | null
 }>({
   statement_md: '',
@@ -63,7 +61,6 @@ const versionForm = reactive<{
   memory_bytes: 268435456,
   output_bytes: 4194304,
   checker: 'tokens',
-  allowed_languages: ['cpp17', 'python3'],
   test_suite_id: null,
 })
 
@@ -256,7 +253,6 @@ function fillVersion(detail: AdminVersionDetail) {
   versionForm.memory_bytes = detail.limits.memory_bytes
   versionForm.output_bytes = detail.limits.output_bytes
   versionForm.checker = detail.checker
-  versionForm.allowed_languages = [...detail.allowed_languages]
   versionForm.test_suite_id = detail.test_suite_id ?? null
   initialVersionForm.value = JSON.stringify(versionForm)
   selectedFile.value = null
@@ -440,7 +436,6 @@ async function publish() {
         output_bytes: versionForm.output_bytes,
       },
       checker: versionForm.checker,
-      allowed_languages: [...versionForm.allowed_languages],
       test_suite_id: versionForm.test_suite_id,
     },
   }
@@ -715,13 +710,6 @@ onBeforeUnmount(() => {
                     <el-option label="tokens（按空白分隔比较）" value="tokens" />
                     <el-option label="exact（逐字节）" value="exact" />
                   </el-select>
-                </el-form-item>
-                <el-form-item label="支持语言">
-                  <el-checkbox-group v-model="versionForm.allowed_languages">
-                    <el-checkbox v-for="(label, key) in LANGUAGE_LABELS" :key="key" :value="key">
-                      {{ label }}
-                    </el-checkbox>
-                  </el-checkbox-group>
                 </el-form-item>
               </div>
             </el-form>

@@ -120,7 +120,7 @@ class ContestCreateRequest(BaseModel):
     registration_open_at: datetime
     registration_close_at: datetime | None = None
     penalty_seconds: int = Field(default=1200, ge=0, le=7200)
-    allowed_languages: list[str] = Field(default_factory=lambda: ["cpp17", "python3"])
+    allowed_languages: list[str] | None = Field(default=None, deprecated=True)
     problems: list[ContestProblemWrite] = Field(min_length=1, max_length=30)
 
     @field_validator("start_at", "end_at", "registration_open_at", "registration_close_at")
@@ -139,7 +139,7 @@ class ContestUpdateRequest(BaseModel):
     registration_open_at: datetime | None = None
     registration_close_at: datetime | None = None
     penalty_seconds: int | None = Field(default=None, ge=0, le=7200)
-    allowed_languages: list[str] | None = None
+    allowed_languages: list[str] | None = Field(default=None, deprecated=True)
     problems: list[ContestProblemWrite] | None = Field(default=None, min_length=1, max_length=30)
 
     @field_validator("start_at", "end_at", "registration_open_at", "registration_close_at")

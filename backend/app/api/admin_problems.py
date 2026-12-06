@@ -46,7 +46,7 @@ from app.schemas.problem import (
     VersionListResponse,
     Visibility,
 )
-from app.services import attachments, audit, featured_lists, rankings
+from app.services import attachments, audit, featured_lists, language_service, rankings
 from app.services.problem_service import (
     archive_problem,
     create_problem,
@@ -258,7 +258,7 @@ async def _admin_detail(
 async def _admin_version_detail(
     db: DbSession, version: ProblemVersion, current_id: int | None
 ) -> AdminVersionDetail:
-    detail = version_detail(version, current_id)
+    detail = version_detail(version, current_id, await language_service.enabled_keys(db))
     detail.attachments = await attachments.list_attachments(db, version.id)
     return detail
 
@@ -349,7 +349,6 @@ async def admin_import_problem(
                     samples=config.samples,
                     limits=config.limits,
                     checker=config.checker,
-                    allowed_languages=list(config.allowed_languages),
                     test_suite_id=suite.id,
                 ),
                 actor_id=user.id,

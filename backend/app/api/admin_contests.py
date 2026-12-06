@@ -16,7 +16,7 @@ from app.schemas.contest import (
     ContestCreateRequest,
     ContestUpdateRequest,
 )
-from app.services import contest_service, contest_standings
+from app.services import contest_service, contest_standings, language_service
 
 router = APIRouter(prefix="/admin", tags=["admin-contests"])
 
@@ -70,8 +70,11 @@ async def admin_list_contests(
         .all()
     )
     now = await _now(db)
+    enabled_languages = await language_service.enabled_keys(db)
     return Page(
-        items=[await contest_service.admin_contest_summary(db, c, now) for c in rows],
+        items=[
+            await contest_service.admin_contest_summary(db, c, now, enabled_languages) for c in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,

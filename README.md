@@ -94,7 +94,7 @@ The public acceptance rate counts effective practice verdicts of AC, WA, CE, TLE
 
 Linux is the default judging platform. The development Compose stack exposes go-judge on `127.0.0.1:5050` and uses `dev-judge-token` by default. The worker reads configuration from `backend/.env` with process environment variables taking precedence. A Windows-hosted worker can use the Linux sandbox with the default `OJ_JUDGE_PLATFORM=linux`.
 
-The Linux judge image supports C++17, Python 3, and Java 21. After applying migration `0010_java21` and rebuilding the judge image, enable Java 21 on the problem before publishing. Contests also need to allow Java 21 and use a problem version that supports it. Java submissions use `Main` in the default package as the entry point. A submission retains its original language profile for rejudging.
+The Linux judge image supports C++17, Python 3, and Java 21. After applying migration `0010_java21` and rebuilding the judge image, Java 21 is available for practice, contests, and trial runs across the site. Java submissions use `Main` in the default package as the entry point. A submission retains its original language profile for rejudging.
 
 For native Windows development with C++17 and Python 3, download and extract the [go-judge v1.14.0 Windows amd64 release](https://github.com/criyle/go-judge/releases/tag/v1.14.0). Run the following command from the extraction directory.
 

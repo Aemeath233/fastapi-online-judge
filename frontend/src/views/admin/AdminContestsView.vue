@@ -16,7 +16,6 @@ import {
   type ContestStatus,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
-import { LANGUAGE_LABELS } from '@/api/problems'
 import ContestProblemBindings from '@/components/ContestProblemBindings.vue'
 import {
   newBindingRow,
@@ -55,7 +54,6 @@ const form = reactive<{
   registrationOpenAt: string
   registrationCloseAt: string
   penaltySeconds: number
-  allowedLanguages: string[]
   problems: ContestBindingRow[]
 }>({
   title: '',
@@ -65,7 +63,6 @@ const form = reactive<{
   registrationOpenAt: '',
   registrationCloseAt: '',
   penaltySeconds: 1200,
-  allowedLanguages: ['cpp17', 'python3'],
   problems: [newBindingRow({ label: 'A' })],
 })
 
@@ -117,7 +114,6 @@ function openCreate(): void {
   form.registrationOpenAt = ''
   form.registrationCloseAt = ''
   form.penaltySeconds = 1200
-  form.allowedLanguages = ['cpp17', 'python3']
   form.problems = [newBindingRow({ label: 'A' })]
   formError.value = ''
   dialogVisible.value = true
@@ -143,7 +139,6 @@ function validateForm(): string | null {
   if (form.penaltySeconds < 0 || form.penaltySeconds > 7200) {
     return '罚时须在 0–7200 秒之间'
   }
-  if (form.allowedLanguages.length === 0) return '至少选择一种语言'
   return validateBindingRows(form.problems)
 }
 
@@ -170,7 +165,6 @@ async function submitCreate(): Promise<void> {
     registration_open_at: registrationOpenAt,
     registration_close_at: fromDateTimeLocal(form.registrationCloseAt),
     penalty_seconds: form.penaltySeconds,
-    allowed_languages: [...form.allowedLanguages],
     problems: toContestProblemWrites(form.problems),
   }
   submitting.value = true
@@ -327,14 +321,6 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 
         <el-form-item label="罚时（秒）">
           <el-input-number v-model="form.penaltySeconds" :min="0" :max="7200" :step="60" />
-        </el-form-item>
-
-        <el-form-item label="允许语言">
-          <el-checkbox-group v-model="form.allowedLanguages">
-            <el-checkbox v-for="(label, key) in LANGUAGE_LABELS" :key="key" :value="key">
-              {{ label }}
-            </el-checkbox>
-          </el-checkbox-group>
         </el-form-item>
 
         <el-form-item label="题目绑定" required>

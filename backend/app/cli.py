@@ -32,7 +32,6 @@ from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.errors import AppError
 from app.core.security import PASSWORD_MIN_LENGTH
-from app.judge.execution import supports_language
 from app.models.judge import JudgeRun
 from app.models.problem import AuditLog, Problem, ProblemVersion, TestCase, TestSuite
 from app.models.user import User, UserSession
@@ -199,9 +198,6 @@ async def _seed_apply(
             hint_md=DEMO_HINT,
             samples=[problem_service.SampleInput.model_validate(s) for s in DEMO_SAMPLES],
             checker="tokens",
-            allowed_languages=[
-                key for key in problem_service.AVAILABLE_LANGUAGES if supports_language(key)
-            ],
             test_suite_id=suite.id,
             change_note="演示数据导入",
         ),

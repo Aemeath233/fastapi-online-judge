@@ -159,7 +159,8 @@ async def test_public_detail_shape(admin: httpx.AsyncClient, client: httpx.Async
         "output_bytes": 4194304,
     }
     assert body["checker"] == "tokens"
-    assert body["allowed_languages"] == ["cpp17", "python3"]
+    catalog = (await client.get("/api/v1/languages")).json()["items"]
+    assert body["allowed_languages"] == [row["language_key"] for row in catalog if row["enabled"]]
     assert body["version"]["id"] == version_id
     assert body["version"]["version_no"] == 1
     assert body["version"]["published_at"].endswith("Z")

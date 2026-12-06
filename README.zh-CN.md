@@ -83,7 +83,7 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 **Linux（生产与验收默认）**：使用 `deploy/judge` 构建的 `fastapi-oj-judge:1.14.0`，工作目录 `/w`，`/bin/sh` + `ulimit -f` 限制输出，`copyOutCached` 收集原始字节。编译与运行命令来自提交绑定的 `language_profiles`，历史提交重判仍使用原绑定的语言配置。
 
-支持 C++17、Python 3 和 Java 21。升级至 `0010_java21` 并重建判题镜像后，可以在题目草稿里勾选 Java 21 再发布。比赛还需在比赛配置允许 Java 21，并绑定支持它的题目版本。Java 以默认包的 `Main` 类为入口，多类编译结果打包为一个 JAR。Windows 原生沙箱继续使用 C++17 与 Python 3。
+支持 C++17、Python 3 和 Java 21。升级至 `0010_java21` 并重建判题镜像后，新旧题目练习、比赛和试运行均可使用 Java 21。Java 以默认包的 `Main` 类为入口，多类编译结果打包为一个 JAR。Windows 原生沙箱继续使用 C++17 与 Python 3。
 
 ```bash
 # go-judge 与 API/Worker 同机：compose.dev.yml 已发布 5050

@@ -11,7 +11,6 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
 from app.core.errors import AppError
-from app.judge.execution import supports_language
 from app.models import (
     JudgeRun,
     Problem,
@@ -37,7 +36,7 @@ from app.schemas.problem import (
     Tag as TagDto,
 )
 from app.schemas.solution import SolutionAuthor, SolutionItem, SolutionPage, SolutionWrite
-from app.services import audit
+from app.services import audit, language_service
 from app.services.attachments import attachment_response
 from app.services.practice_queries import (
     practice_ac_exists as _practice_ac_exists,
@@ -372,7 +371,7 @@ async def get_problem(slug: str, db: DbSession) -> ProblemDetail:
         samples=load_samples(version.samples),
         limits=Limits.model_validate(version.limits),
         checker=version.checker,  # type: ignore[arg-type]
-        allowed_languages=[key for key in version.allowed_languages if supports_language(key)],
+        allowed_languages=await language_service.enabled_keys(db),
         version=VersionRef(
             id=version.id,
             version_no=version.version_no,
