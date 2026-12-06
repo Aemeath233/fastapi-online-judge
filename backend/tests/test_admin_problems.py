@@ -142,6 +142,9 @@ async def test_import_rolls_back_when_the_publish_budget_is_exceeded(admin, clie
     assert error["details"]["worst_case_seconds"] == 250
     assert error["details"]["budget_seconds"] == 180
     assert "30 个测试点 × 7.5 秒" in error["message"]
+    wall, cases = error["details"]["errors"]
+    assert wall["path"] == "problem.json.limits.wall_ms" and "5166 ms" in wall["message"]
+    assert cases["path"] == "tests/" and "20 个" in cases["message"]
     async with session_scope() as db:
         assert await db.scalar(select(func.count()).select_from(Problem)) == 0
         assert await db.scalar(select(func.count()).select_from(SuiteModel)) == 0

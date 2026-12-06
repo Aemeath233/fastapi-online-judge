@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { ApiError } from '@/api/http'
 import { importProblemPackage, type AdminProblemDetail } from '@/api/problems'
 import { useAuthStore } from '@/stores/auth'
 
+type Issue = { message: string; path?: string }
+
 type Row = {
   id: number
   name: string
-  status: 'queued' | 'uploading' | 'imported' | 'failed'
+  status: 'queued' | 'uploading' | 'imported' | 'failed' | 'unconfirmed'
   problem?: Pick<AdminProblemDetail, 'id' | 'title' | 'slug' | 'visibility'>
   error?: string
-  issues?: Array<{ message: string; path?: string }>
+  issues?: Issue[]
 }
 
 const statusLabels: Record<Row['status'], string> = {
@@ -19,6 +21,7 @@ const statusLabels: Record<Row['status'], string> = {
   uploading: '导入中',
   imported: '已公开',
   failed: '失败',
+  unconfirmed: '待确认',
 }
 
 const open = defineModel<boolean>({ required: true })
@@ -28,6 +31,14 @@ const input = ref<HTMLInputElement | null>(null)
 const rows = ref<Row[]>([])
 const pending = ref(false)
 const dragging = ref(false)
+const summary = computed(() => {
+  const total = { queued: 0, uploading: 0, imported: 0, failed: 0, unconfirmed: 0 }
+  for (const row of rows.value) total[row.status] += 1
+  const parts = [`已导入 ${total.imported} 个`, `失败 ${total.failed} 个`]
+  if (total.unconfirmed) parts.push(`待确认 ${total.unconfirmed} 个`)
+  if (pending.value) parts.push(`待完成 ${total.queued + total.uploading} 个`)
+  return parts.join(' · ')
+})
 let generation = 0
 let nextId = 0
 
@@ -50,6 +61,27 @@ function choose(event: Event): void {
 function drop(event: DragEvent): void {
   dragging.value = false
   void upload(Array.from(event.dataTransfer?.files ?? []))
+}
+
+function importFailure(cause: unknown, file: File): Pick<Row, 'status' | 'error' | 'issues'> {
+  if (!(cause instanceof ApiError) || cause.code === 'REQUEST_TIMEOUT' || cause.status >= 500 ||
+    (cause.code === 'INVALID_RESPONSE' && cause.status < 400)) {
+    return { status: 'unconfirmed', error: '未能确认导入结果。请先在题目列表确认是否已发布，再决定是否重传此 ZIP。' }
+  }
+  const report = cause.details as { errors?: Issue[]; fields?: { field: string; message: string }[] } | null
+  if (Array.isArray(report?.errors) && report.errors.length) {
+    return { status: 'failed', error: cause.message, issues: report.errors }
+  }
+  if (Array.isArray(report?.fields) && report.fields.length) {
+    return {
+      status: 'failed', error: cause.message,
+      issues: report.fields.map(({ field, message }) => ({ path: field, message })),
+    }
+  }
+  if (cause.status === 413) {
+    return { status: 'failed', error: `这个 ZIP 有 ${file.size.toLocaleString('zh-CN')} 字节，超过站点上传限制。请缩小题包后重传。` }
+  }
+  return { status: 'failed', error: cause.message }
 }
 
 async function upload(files: File[]): Promise<void> {
@@ -92,12 +124,7 @@ async function upload(files: File[]): Promise<void> {
         imported = true
       } catch (cause) {
         if (!current()) return
-        row.status = 'failed'
-        row.error = cause instanceof ApiError ? cause.message : '网络错误，请重新选择此文件重试。'
-        if (cause instanceof ApiError) {
-          const report = cause.details as { errors?: Row['issues'] } | null
-          row.issues = report?.errors?.slice(0, 12)
-        }
+        Object.assign(row, importFailure(cause, entry.file))
       }
     }
   } finally {
@@ -147,7 +174,8 @@ async function upload(files: File[]): Promise<void> {
       </button>
     </div>
 
-    <ul v-if="rows.length" class="results" aria-label="导入结果" aria-live="polite">
+    <p v-if="rows.length" class="summary" role="status">{{ summary }}</p>
+    <ul v-if="rows.length" class="results" aria-label="导入结果">
       <li v-for="row in rows" :key="row.id">
         <div class="result-heading">
           <span>{{ row.name }}</span>
@@ -164,13 +192,23 @@ async function upload(files: File[]): Promise<void> {
             编辑题目：{{ row.problem.title }}
           </router-link>
         </div>
-        <div v-if="row.error" class="import-error">
-          <div>{{ row.error }}</div>
-          <ul v-if="row.issues?.length">
-            <li v-for="(issue, index) in row.issues" :key="index">
-              <code v-if="issue.path">{{ issue.path }} </code>{{ issue.message }}
+        <div v-if="row.error" class="failure-details">
+          <p class="import-error">{{ row.error }}</p>
+          <ul v-if="row.issues?.length" class="issues">
+            <li v-for="(issue, index) in row.issues.slice(0, 3)" :key="index">
+              <code v-if="issue.path">{{ issue.path }}</code>
+              <span>{{ issue.message }}</span>
             </li>
           </ul>
+          <details v-if="row.issues && row.issues.length > 3">
+            <summary>查看其余 {{ row.issues.length - 3 }} 处问题</summary>
+            <ul class="issues">
+              <li v-for="(issue, index) in row.issues.slice(3)" :key="index">
+                <code v-if="issue.path">{{ issue.path }}</code>
+                <span>{{ issue.message }}</span>
+              </li>
+            </ul>
+          </details>
         </div>
       </li>
     </ul>
@@ -221,11 +259,10 @@ async function upload(files: File[]): Promise<void> {
 }
 
 .results {
-  display: grid;
-  max-height: min(34vh, 280px);
+  max-height: min(42vh, 360px);
   overflow: auto;
   padding: 0;
-  margin: 14px 0 0;
+  margin: 0;
   list-style: none;
   border-top: 1px solid var(--line);
 }
@@ -258,4 +295,11 @@ async function upload(files: File[]): Promise<void> {
 .result-heading > .import-error {
   color: var(--danger);
 }
+
+.summary { margin: 14px 0 6px; color: var(--muted); }
+.failure-details p { margin: 4px 0; }
+.failure-details summary { cursor: pointer; margin-top: 5px; }
+.issues { list-style: none; padding: 0; margin: 4px 0 0; }
+.issues li { padding: 5px 8px; border-inline-start: 2px solid var(--line); }
+.issues code { display: block; font-size: .875em; font-weight: 600; color: var(--ink); }
 </style>

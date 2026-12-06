@@ -46,7 +46,7 @@ async def test_featured_import_editor_and_contest_attachment_snapshot(admin, cli
         admin, "POST", IMPORT_URL, files=package_for("missing-list", [first, "9223372036854775807"])
     )
     assert invalid.status_code == 422, invalid.text
-    assert invalid.json()["details"]["errors"][0]["path"] == "featured_list_ids"
+    assert invalid.json()["details"]["errors"][0]["path"] == "problem.json.featured_list_ids"
     assert (await admin.get("/api/v1/admin/problems", params={"q": "missing-list"})).json()[
         "total"
     ] == 0

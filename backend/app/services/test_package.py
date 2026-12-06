@@ -18,9 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import unquote
+from zlib import error as ZlibError
 
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+from pydantic_core import ErrorDetails
 
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -92,12 +94,15 @@ def _invalid(detail_code: str, message: str, path: str | None = None) -> Package
     return PackageError("TEST_SUITE_INVALID", "数据包校验失败", 422, [err])
 
 
-def _too_large(message: str) -> PackageError:
+def _too_large(message: str, path: str | None = None) -> PackageError:
+    error = {"code": "UPLOAD_TOO_LARGE", "message": message}
+    if path is not None:
+        error["path"] = path
     return PackageError(
         "UPLOAD_TOO_LARGE",
         "数据包体积超出限制",
         413,
-        [{"code": "UPLOAD_TOO_LARGE", "message": message}],
+        [error],
     )
 
 
@@ -238,12 +243,23 @@ def _read_import_package(
             except AppError as exc:
                 _raise(_invalid("ATTACHMENT_INVALID", exc.message, name))
             if entry.file_size > ATTACHMENT_FILE_BYTES:
-                _raise(_invalid("ATTACHMENT_INVALID", "单个附件最多 5 MiB", name))
+                _raise(
+                    _invalid(
+                        "ATTACHMENT_INVALID", f"附件为 {entry.file_size} 字节，上限为 5 MiB", name
+                    )
+                )
             attachment_entries.append((filename, entry))
             continue
         match = _IMPORT_CASE_PATH.fullmatch(name)
         if match is None or match[1] == "000":
-            _raise(_invalid("PATH_INVALID", "整题包条目不符合目录规范", name))
+            _raise(
+                _invalid(
+                    "PATH_INVALID",
+                    "文件位置或命名不对。请直接打包文件，"
+                    "测试点使用 tests/001.in 和 tests/001.out 这样的成对文件名。",
+                    name,
+                )
+            )
         cases.add(match[1])
 
     documents: dict[str, str] = {}
@@ -254,7 +270,7 @@ def _read_import_package(
                 continue
             _raise(_invalid("SCHEMA_VIOLATION", "ZIP 根目录缺少必需文件", name))
         if info.file_size > _IMPORT_TEXT_LIMIT:
-            _raise(_too_large(f"{name} 超过 256 KiB 上限"))
+            _raise(_too_large(f"文件为 {info.file_size} 字节，上限为 256 KiB", name))
         _check_regular_entry(info, name)
         target = extract_dir / name
         _extract_file(zf, info, target, limits, counters)
@@ -270,11 +286,34 @@ def _read_import_package(
         _raise(_invalid("SCHEMA_VIOLATION", "题面为空白或包含 NUL 字符", "statement.md"))
     try:
         values = json.loads(documents["problem.json"], object_pairs_hook=_unique_json_object)
-    except (ValueError, RecursionError):
-        _raise(_invalid("SCHEMA_VIOLATION", "JSON 语法无效或含重复字段", "problem.json"))
-    if not isinstance(values, dict) or type(values.get("format_version")) is not int:
+    except json.JSONDecodeError as exc:
         _raise(
-            _invalid("SCHEMA_VIOLATION", "format_version 必须是整数", "problem.json.format_version")
+            _invalid(
+                "SCHEMA_VIOLATION",
+                f"第 {exc.lineno} 行、第 {exc.colno} 列附近有 JSON 语法错误，"
+                "请检查双引号、逗号和括号。",
+                "problem.json",
+            )
+        )
+    except RecursionError:
+        _raise(
+            _invalid("SCHEMA_VIOLATION", "JSON 嵌套太深，请按示例重新整理配置。", "problem.json")
+        )
+    except ValueError as exc:
+        _raise(_invalid("SCHEMA_VIOLATION", str(exc), "problem.json"))
+    if not isinstance(values, dict):
+        _raise(
+            _invalid(
+                "SCHEMA_VIOLATION", "根节点须为 JSON 对象（用花括号包裹字段）。", "problem.json"
+            )
+        )
+    if type(values.get("format_version")) is not int:
+        _raise(
+            _invalid(
+                "SCHEMA_VIOLATION",
+                '请填写整数 1，例如 "format_version": 1。',
+                "problem.json.format_version",
+            )
         )
     if values["format_version"] != 1:
         _raise(_invalid("FORMAT_UNSUPPORTED", "整题包仅支持版本 1", "problem.json.format_version"))
@@ -288,12 +327,50 @@ def _read_import_package(
             [
                 {
                     "code": "SCHEMA_VIOLATION",
-                    "path": ".".join(("problem.json", *map(str, issue["loc"]))),
-                    "message": issue["msg"],
+                    "path": "problem.json"
+                    + "".join(
+                        f"[{part}]" if isinstance(part, int) else f".{part}"
+                        for part in issue["loc"]
+                    ),
+                    "message": _config_issue(issue),
                 }
                 for issue in exc.errors(include_input=False, include_url=False)
             ],
         ) from None
+    if not cases:
+        _raise(
+            _invalid("CASE_COUNT_ZERO", "至少放入一组测试点，例如 001.in 和 001.out。", "tests/")
+        )
+    if len(cases) > limits.max_cases:
+        _raise(
+            _invalid(
+                "TOO_MANY_CASES",
+                f"检测到 {len(cases)} 个测试点，上限为 {limits.max_cases} 个。",
+                "tests/",
+            )
+        )
+    missing = []
+    for key in sorted(cases):
+        input_path, answer_path = f"tests/{key}.in", f"tests/{key}.out"
+        if input_path not in entries and input_path + "/" not in entries:
+            missing.append(
+                {
+                    "code": "CASE_FILE_MISSING",
+                    "path": input_path,
+                    "message": f"缺少输入文件，请补上与 {answer_path} 配对的文件。",
+                }
+            )
+        if answer_path not in entries and answer_path + "/" not in entries:
+            missing.append(
+                {
+                    "code": "CASE_ANSWER_MISSING",
+                    "path": answer_path,
+                    "message": f"缺少输出文件，请补上与 {input_path} 配对的文件。",
+                }
+            )
+    if missing:
+        _raise(PackageError("TEST_SUITE_INVALID", "测试点文件未配对", 422, missing))
+
     manifest = {
         "format_version": 1,
         "cases": [
@@ -302,9 +379,22 @@ def _read_import_package(
         ],
     }
     if len(attachment_entries) > ATTACHMENT_COUNT:
-        _raise(_invalid("ATTACHMENT_INVALID", "一道题最多 10 个附件", _ATTACHMENT_ROOT))
-    if sum(entry.file_size for _, entry in attachment_entries) > ATTACHMENT_TOTAL_BYTES:
-        _raise(_invalid("ATTACHMENT_INVALID", "附件合计不能超过 15 MiB", _ATTACHMENT_ROOT))
+        _raise(
+            _invalid(
+                "ATTACHMENT_INVALID",
+                f"检测到 {len(attachment_entries)} 个附件，最多 10 个。",
+                _ATTACHMENT_ROOT,
+            )
+        )
+    attachment_bytes = sum(entry.file_size for _, entry in attachment_entries)
+    if attachment_bytes > ATTACHMENT_TOTAL_BYTES:
+        _raise(
+            _invalid(
+                "ATTACHMENT_INVALID",
+                f"附件合计 {attachment_bytes} 字节，上限为 15 MiB。",
+                _ATTACHMENT_ROOT,
+            )
+        )
     attachments = []
     for filename, entry in attachment_entries:
         target = extract_dir / entry.filename
@@ -321,13 +411,50 @@ def _read_import_package(
     return config, statement, json.dumps(manifest, separators=(",", ":")).encode(), attachments
 
 
+def _config_issue(issue: ErrorDetails) -> str:
+    context = issue.get("ctx", {})
+    match issue["type"]:
+        case "missing":
+            return "缺少必填字段。"
+        case "extra_forbidden":
+            return "不支持此字段，请检查拼写或删除。"
+        case "literal_error":
+            return f"允许的值为 {context['expected']}。"
+        case "string_pattern_mismatch":
+            if issue["loc"] == ("slug",):
+                return (
+                    "题目编号须以小写字母或数字开头，只能包含小写字母、数字和连字符，最长 64 字符。"
+                )
+            return f"格式须符合 {context['pattern']}。"
+        case "string_type":
+            return "须填写字符串。"
+        case "int_type":
+            return "须填写整数。"
+        case "list_type":
+            return "须填写 JSON 数组。"
+        case "model_type":
+            return "须填写 JSON 对象。"
+        case "greater_than_equal":
+            return f"不得小于 {context['ge']}。"
+        case "too_long":
+            return f"有 {context['actual_length']} 项，上限为 {context['max_length']} 项。"
+        case "too_short":
+            return f"有 {context['actual_length']} 项，至少需要 {context['min_length']} 项。"
+        case "string_too_long":
+            return f"最长 {context['max_length']} 个字符。"
+        case "string_too_short":
+            return f"至少填写 {context['min_length']} 个字符。"
+        case _:
+            return issue["msg"].removeprefix("Value error, ")
+
+
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("duplicate JSON field")
+            raise ValueError(f"存在重复字段 {key[:80]!r}，同名字段只能填写一次。")
         if not _valid_json_text(key) or not _valid_json_text(value):
-            raise ValueError("invalid text")
+            raise ValueError(f"字段 {key[:80]!r} 包含无效 Unicode 或 NUL 字符。")
         result[key] = value
     return result
 
@@ -365,25 +492,42 @@ def validate_package(
 
     zip_size = zip_path.stat().st_size
     if zip_size > limits.zip_max_bytes:
-        _raise(_too_large(f"ZIP 超过 {limits.zip_max_bytes} 字节上限"))
+        _raise(_too_large(f"ZIP 为 {zip_size} 字节，上限为 {limits.zip_max_bytes} 字节。", "ZIP"))
 
     try:
         zf = zipfile.ZipFile(zip_path)
-    except (zipfile.BadZipFile, OSError) as exc:
-        _raise(_invalid("SCHEMA_VIOLATION", f"ZIP 无法解析：{exc}"))
+    except (zipfile.BadZipFile, OSError):
+        _raise(_invalid("SCHEMA_VIOLATION", "无法读取 ZIP，请用 ZIP 格式重新压缩后上传。", "ZIP"))
 
     with zf:
         infos = zf.infolist()
         regular = [i for i in infos if not i.is_dir()]
         if len(regular) > limits.max_files:
-            _raise(_invalid("TOO_MANY_FILES", f"文件数超过 {limits.max_files} 上限"))
+            _raise(
+                _invalid(
+                    "TOO_MANY_FILES",
+                    f"包含 {len(regular)} 个文件，上限为 {limits.max_files} 个。",
+                    "ZIP",
+                )
+            )
         header_total = 0
         for info in regular:
             if info.file_size > limits.file_max_bytes:
-                _raise(_too_large("单文件解压大小超过上限"))
+                _raise(
+                    _too_large(
+                        f"解压后为 {info.file_size} 字节，"
+                        f"单文件上限为 {limits.file_max_bytes} 字节。",
+                        info.filename,
+                    )
+                )
             header_total += info.file_size
         if header_total > limits.total_max_bytes:
-            _raise(_too_large("解压总量超过上限"))
+            _raise(
+                _too_large(
+                    f"解压后共 {header_total} 字节，上限为 {limits.total_max_bytes} 字节。",
+                    "ZIP",
+                )
+            )
 
         # 跨平台条目冲突/别名先于任何落盘（R5）
         _check_entry_collisions(infos)
@@ -629,20 +773,37 @@ def _extract_file(
     dest.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     file_bytes = 0
-    with zf.open(info) as src, dest.open("wb") as dst:
-        while chunk := src.read(_CHUNK):
-            file_bytes += len(chunk)
-            counters["total_bytes"] += len(chunk)
-            if file_bytes > limits.file_max_bytes:
-                _raise(_too_large("单文件解压大小超过上限"))
-            if counters["total_bytes"] > limits.total_max_bytes:
-                _raise(_too_large("解压总量超过上限"))
-            if file_bytes > limits.ratio_floor_bytes:
-                compressed = max(1, info.compress_size)
-                if file_bytes / compressed > limits.ratio_max:
-                    _raise(_too_large("解压压缩率异常，疑似压缩炸弹"))
-            digest.update(chunk)
-            dst.write(chunk)
+    try:
+        with zf.open(info) as src, dest.open("wb") as dst:
+            while chunk := src.read(_CHUNK):
+                file_bytes += len(chunk)
+                counters["total_bytes"] += len(chunk)
+                if file_bytes > limits.file_max_bytes:
+                    _raise(
+                        _too_large(
+                            f"单文件解压大小超过 {limits.file_max_bytes} 字节。", info.filename
+                        )
+                    )
+                if counters["total_bytes"] > limits.total_max_bytes:
+                    _raise(
+                        _too_large(f"解压总量超过 {limits.total_max_bytes} 字节。", info.filename)
+                    )
+                if file_bytes > limits.ratio_floor_bytes:
+                    ratio = file_bytes / max(1, info.compress_size)
+                    if ratio > limits.ratio_max:
+                        _raise(
+                            _too_large(
+                                f"解压体积已达压缩后体积的 {ratio:g} 倍，"
+                                f"上限为 {limits.ratio_max} 倍。",
+                                info.filename,
+                            )
+                        )
+                digest.update(chunk)
+                dst.write(chunk)
+    except (zipfile.BadZipFile, EOFError, RuntimeError, ZlibError) as exc:
+        raise _invalid(
+            "SCHEMA_VIOLATION", "此文件无法解压，请检查源文件并重新打包。", info.filename
+        ) from exc
     return digest.hexdigest()
 
 

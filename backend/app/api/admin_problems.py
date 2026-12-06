@@ -88,7 +88,16 @@ async def _validated_upload(
                                 "UPLOAD_TOO_LARGE",
                                 "数据包体积超出限制",
                                 413,
-                                [{"code": "UPLOAD_TOO_LARGE", "message": "ZIP 超过大小上限"}],
+                                [
+                                    {
+                                        "code": "UPLOAD_TOO_LARGE",
+                                        "path": "ZIP",
+                                        "message": (
+                                            f"压缩包为 {file.size or written} 字节，"
+                                            f"上限为 {limits.zip_max_bytes} 字节。"
+                                        ),
+                                    }
+                                ],
                             )
                         fh.write(chunk)
             finally:
@@ -102,7 +111,15 @@ async def _validated_upload(
                     "TEST_SUITE_INVALID",
                     "ZIP 数据损坏、加密或压缩方式不受支持",
                     422,
-                    {"errors": [{"code": "SCHEMA_VIOLATION", "message": "无法读取 ZIP 条目"}]},
+                    {
+                        "errors": [
+                            {
+                                "code": "SCHEMA_VIOLATION",
+                                "path": "ZIP",
+                                "message": "无法读取压缩包内容，请使用未加密的 ZIP 格式重新压缩。",
+                            }
+                        ]
+                    },
                 ) from exc
             yield outcome
         except PackageError as exc:
@@ -112,6 +129,66 @@ async def _validated_upload(
         finally:
             zip_path.unlink(missing_ok=True)
             shutil.rmtree(extract_dir, ignore_errors=True)
+
+
+def _import_diagnostics(exc: AppError) -> AppError:
+    if exc.status_code != 422 or not isinstance(exc.details, dict):
+        return exc
+    details = dict(exc.details)
+    errors = details.get("errors") or [
+        {"code": exc.code, "message": item["message"], "path": item["field"]}
+        for item in details.get("fields", [])
+    ]
+    if exc.code == "BUDGET_EXCEEDED":
+        run_budget_ms = int(details["budget_seconds"] * 1000) - round(
+            (details["compile_seconds"] + details["overhead_seconds"]) * 1000
+        )
+        wall_ms = run_budget_ms // details["case_count"]
+        case_count = run_budget_ms // details["wall_ms"]
+        if wall_ms >= 100:
+            errors.append(
+                {
+                    "code": exc.code,
+                    "path": "limits.wall_ms",
+                    "message": (
+                        f"保留 {details['case_count']} 个测试点时，单点总耗时最多 {wall_ms} ms。"
+                    ),
+                }
+            )
+        if case_count >= 1:
+            errors.append(
+                {
+                    "code": exc.code,
+                    "path": "tests/",
+                    "message": (
+                        f"或保留 {details['wall_ms']} ms 的单点总耗时，"
+                        f"将测试点减至 {case_count} 个以内。"
+                    ),
+                }
+            )
+    if errors:
+        details["errors"] = []
+        for issue in errors:
+            path = issue.get("path", "")
+            if path == "statement_md":
+                path = "statement.md"
+            elif path.split(".", 1)[0] in ProblemPackageConfig.model_fields:
+                path = f"problem.json.{path}"
+            details["errors"].append({**issue, **({"path": path} if path else {})})
+    return AppError(exc.code, exc.message, exc.status_code, details, exc.headers)
+
+
+@asynccontextmanager
+async def _import_transaction(db: DbSession) -> AsyncIterator[None]:
+    async with storage.storage_write_lock():
+        try:
+            yield
+        except AppError as exc:
+            await db.rollback()
+            translated = _import_diagnostics(exc)
+            if translated is exc:
+                raise
+            raise translated from exc
 
 
 async def _store_suite(db: DbSession, outcome: dict[str, Any], actor_id: int) -> TestSuite:
@@ -251,7 +328,7 @@ async def admin_import_problem(
     request_id = getattr(request.state, "request_id", None)
     async with _validated_upload(file, import_problem=True) as outcome:
         config: ProblemPackageConfig = outcome["problem_config"]
-        async with storage.storage_write_lock():
+        async with _import_transaction(db):
             problem = await create_problem(
                 db, body=config, actor_id=user.id, request_id=request_id, advance_slug=True
             )
@@ -278,18 +355,14 @@ async def admin_import_problem(
                 actor_id=user.id,
                 request_id=request_id,
             )
-            try:
-                await publish_first_version(
-                    db,
-                    problem_id=problem.id,
-                    version_id=version.id,
-                    visibility=None,
-                    actor_id=user.id,
-                    request_id=request_id,
-                )
-            except AppError:
-                await db.rollback()
-                raise
+            await publish_first_version(
+                db,
+                problem_id=problem.id,
+                version_id=version.id,
+                visibility=None,
+                actor_id=user.id,
+                request_id=request_id,
+            )
             await audit.record(
                 db,
                 actor_id=user.id,

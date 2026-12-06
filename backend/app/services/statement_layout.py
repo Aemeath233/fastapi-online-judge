@@ -74,14 +74,18 @@ def embedded_samples(source: str) -> list[SampleInput]:
         if not kind:
             continue
         text = _fence_body(token, kind, lines)
+        assert token.map is not None
+        location = f"第 {token.map[0] + 1} 行"
         if kind == "json":
             try:
                 sample = SampleInput.model_validate(json.loads(text), strict=True, extra="forbid")
             except (ValueError, RecursionError):
-                raise ValueError("样例 JSON 需要字符串 input、output 和可选 explanation") from None
+                raise ValueError(
+                    f"{location}：样例 JSON 需要字符串 input、output 和可选 explanation"
+                ) from None
         elif kind == "input":
             if index >= len(tokens) or _fence_kind(tokens[index]) != "output":
-                raise ValueError("每个样例输入块后须紧跟样例输出块")
+                raise ValueError(f"{location}：样例输入块后须紧跟 oj-sample-output 输出块")
             output = _fence_body(tokens[index], "output", lines)
             index += 1
             note = None
@@ -90,7 +94,7 @@ def embedded_samples(source: str) -> list[SampleInput]:
                 index += 1
             sample = SampleInput(input=text, output=output, explanation=note)
         else:
-            raise ValueError("样例输出或说明须放在同组输入之后")
+            raise ValueError(f"{location}：样例输出或说明须放在同组输入之后")
         for value in (sample.input, sample.output, sample.explanation or ""):
             if "\x00" in value or any("\ud800" <= char <= "\udfff" for char in value):
                 raise ValueError("样例不可包含 NUL 或无效 Unicode 字符")

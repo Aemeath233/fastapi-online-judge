@@ -123,3 +123,39 @@ def test_zip_readme_matches_the_guide_and_is_excluded_from_test_data(tmp_path):
     assert not (tmp_path / "original/README.md").exists()
     assert [name for name, _ in original["attachments"]] == ["note.txt"]
     assert not (tmp_path / "original/attachments").exists()
+
+
+@pytest.mark.parametrize(
+    ("config_override", "skipped", "locations"),
+    [
+        ('{\n  "format_version": 1,\n}', set(), ["problem.json"]),
+        (
+            '{"format_version": 1, "slug": "Bad", "title": 5}',
+            set(),
+            ["problem.json.title", "problem.json.slug"],
+        ),
+        (None, {"tests/001.out", "tests/002.in"}, ["tests/001.out", "tests/002.in"]),
+    ],
+)
+def test_import_diagnostics_point_to_source_files_and_fields(
+    tmp_path, config_override, skipped, locations
+):
+    example = (
+        Path(__file__).resolve().parents[2] / "frontend/public/examples/problem-package-v1.zip"
+    )
+    archive = tmp_path / "invalid.zip"
+    with ZipFile(example) as source, ZipFile(archive, "w") as target:
+        for name in source.namelist():
+            if name not in skipped:
+                content = (
+                    config_override
+                    if name == "problem.json" and config_override
+                    else source.read(name)
+                )
+                target.writestr(name, content)
+    with pytest.raises(PackageError) as rejected:
+        validate_package(archive, tmp_path / "unpacked", import_problem=True)
+    errors = rejected.value.errors
+    assert [issue["path"] for issue in errors] == locations
+    if locations == ["problem.json"]:
+        assert "第 3 行、第 1 列" in errors[0]["message"]

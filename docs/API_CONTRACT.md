@@ -835,6 +835,8 @@ worst_case_seconds =
 
 ### 10.2.1 整题 ZIP 导入
 
+导入失败的 `details.errors` 尽量定位到 ZIP 内的文件或 `problem.json` 字段（数组以零基下标显示）。预算超限保留已有估算字段，并附说明单点耗时和测试点数两种调整方式的错误明细。HTTP 状态与顶层错误码沿用既有契约。
+
 整题包的文件结构及 `problem.json` 规范见 [整题导入规范](PROBLEM_PACKAGE.md)。仅管理员可使用，写操作核验 CSRF。服务端先校验 ZIP、元数据、题面和测试点，再在存储写锁中落位测试内容，同一数据库事务创建题目、版本、测试集与审计，并通过 §10.1 的发布校验发布首版。默认可见性为 `public`，ZIP 明确声明 `"visibility": "private"` 时发布为私有题。请求编号可用时照用；被占用时按数字尾缀递增并跳过已占用编号，保留原有数字位宽，或在无数字尾缀时依次追加 `-2`、`-3`。必要时截短前缀以满足 64 字符上限。数据库唯一约束保证并发导入分配不同编号，`problem.slug` 返回实际分配的编号，旧题目和版本保留。文件或配置无效返回 422 `TEST_SUITE_INVALID` 及 `details.errors[{code,message,path?}]`，超限返回 413 `UPLOAD_TOO_LARGE`。发布校验失败沿用 §10.1 的错误并回滚本次写入。
 
 整题 ZIP V1 可在 `statement.md` 写完整题面，省略 `problem.json` 中的 `input_spec_md`、`output_spec_md` 和 `hint_md`。旧包中的分栏字段仍可导入。

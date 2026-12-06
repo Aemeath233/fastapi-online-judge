@@ -86,3 +86,26 @@ it('拖放直接上传 ZIP，非 ZIP 在结果中标记失败', async () => {
   expect(wrapper.text()).toContain('已发布 · 私有')
   wrapper.unmount()
 })
+
+it('保留包的全部具体错误，并单独标记无法确认的上传结果', async () => {
+  const wrapper = render()
+  const errors = Array.from({ length: 14 }, (_, index) => ({
+    path: `tests/${index + 1}.out`, message: '缺少对应的输出文件',
+  }))
+  mocks.upload
+    .mockRejectedValueOnce(new ApiError({ code: 'TEST_SUITE_INVALID', message: '测试点文件未配对', details: { errors } }, 422))
+    .mockRejectedValueOnce(new ApiError({ code: 'REQUEST_TIMEOUT', message: '超时' }, 0))
+    .mockRejectedValueOnce(new ApiError({ code: 'INTERNAL_ERROR', message: '请求失败' }, 413))
+  await wrapper.get('.dropzone').trigger('drop', {
+    dataTransfer: { files: [new File([], 'cases.zip'), new File([], 'slow.zip'), new File(['1234'], 'large.zip')] },
+  })
+  await flushPromises()
+  const [cases, slow, large] = wrapper.findAll('.results > li')
+  expect(cases.text()).toContain('查看其余 11 处问题')
+  expect(cases.get('details').text()).toContain('tests/14.out')
+  expect(slow.text()).toContain('待确认')
+  expect(slow.text()).toContain('请先在题目列表确认是否已发布')
+  expect(large.text()).toContain('4 字节，超过站点上传限制')
+  expect(wrapper.get('[role=status]').text()).toContain('失败 2 个 · 待确认 1 个')
+  wrapper.unmount()
+})

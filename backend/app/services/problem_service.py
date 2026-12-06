@@ -547,17 +547,24 @@ def collect_publish_errors(version: ProblemVersion) -> list[dict[str, str]]:
     if version.test_suite_id is None:
         add("TEST_SUITE_REQUIRED", "发布前必须绑定测试数据包", "test_suite_id")
     langs = version.allowed_languages or []
-    if not langs or any(
-        lang not in AVAILABLE_LANGUAGES or not supports_language(lang) for lang in langs
-    ):
-        add("LANGUAGE_UNAVAILABLE", "允许语言为空或包含不可用语言", "allowed_languages")
+    unavailable = [
+        lang for lang in langs if lang not in AVAILABLE_LANGUAGES or not supports_language(lang)
+    ]
+    if not langs:
+        add("LANGUAGE_UNAVAILABLE", "至少选择一种可用的评测语言。", "allowed_languages")
+    elif unavailable:
+        add(
+            "LANGUAGE_UNAVAILABLE",
+            f"当前环境不支持 {', '.join(unavailable)}。",
+            "allowed_languages",
+        )
     limits = version.limits or {}
     for field_name, (low, high) in LIMIT_RANGES.items():
         value = limits.get(field_name)
         if not isinstance(value, int) or not (low <= value <= high):
             add(
                 "LIMIT_OUT_OF_RANGE",
-                f"{field_name} 超出允许范围 [{low}, {high}]",
+                f"当前值为 {value}，允许范围为 {low} 至 {high}。",
                 f"limits.{field_name}",
             )
     return errors
@@ -702,12 +709,15 @@ async def _publish_version_locked(
         .scalars()
         .all()
     )
-    if set(version.allowed_languages or []) - {profile.language_key for profile in profiles}:
+    disabled = sorted(
+        set(version.allowed_languages or []) - {profile.language_key for profile in profiles}
+    )
+    if disabled:
         _raise_publish(
             [
                 {
                     "code": "LANGUAGE_UNAVAILABLE",
-                    "message": "允许语言中有未启用的评测环境",
+                    "message": f"站点未启用 {', '.join(disabled)} 的评测环境，请改用已启用的语言。",
                     "path": "allowed_languages",
                 }
             ]
