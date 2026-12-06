@@ -110,10 +110,10 @@
 
 @keyframes oj-ac-glow {
   0% {
-    box-shadow: 0 0 0 0 var(--accent-glow);
+    box-shadow: 0 0 0 0 rgb(16 185 129 / 28%);
   }
   60% {
-    box-shadow: 0 0 0 8px rgb(15 150 108 / 0%);
+    box-shadow: 0 0 0 8px rgb(16 185 129 / 0%);
   }
   100% {
     box-shadow: var(--shadow-xs);

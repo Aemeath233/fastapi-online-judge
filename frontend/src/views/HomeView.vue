@@ -195,8 +195,8 @@ onMounted(() => {
   align-items: center;
   padding: clamp(24px, 4.5vw, 56px);
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, #0d3a2e 0%, #14503f 54%, #0f443d 100%);
-  color: #f2f9f4;
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 54%, #312e81 100%);
+  color: #f8fafc;
   box-shadow: var(--shadow-lg);
 }
 
@@ -213,7 +213,7 @@ onMounted(() => {
   height: 320px;
   top: -110px;
   right: 12%;
-  background: rgb(52 211 153 / 24%);
+  background: rgb(96 165 250 / 28%);
 }
 
 .hero-glow--b {
@@ -221,7 +221,7 @@ onMounted(() => {
   height: 260px;
   bottom: -100px;
   left: -40px;
-  background: rgb(45 212 191 / 16%);
+  background: rgb(129 140 248 / 22%);
   animation-delay: -5.5s;
 }
 
@@ -250,7 +250,7 @@ onMounted(() => {
   border-radius: 999px;
   background: rgb(255 255 255 / 12%);
   border: 1px solid rgb(255 255 255 / 18%);
-  color: #d8f5e5;
+  color: #dbeafe;
   font-size: 0.78rem;
   font-weight: 600;
   backdrop-filter: blur(8px);
@@ -267,7 +267,7 @@ onMounted(() => {
 .hero-intro p {
   max-width: 29rem;
   margin: 18px 0 0;
-  color: #cde6d8;
+  color: #cbd5e1;
   line-height: 1.75;
   font-size: 1rem;
 }
@@ -281,10 +281,11 @@ onMounted(() => {
 }
 
 .hero-primary {
-  --accent: #dff7eb;
-  --accent-strong: #ffffff;
-  --on-accent: #0c3b2e;
-  --accent-glow: rgb(223 247 235 / 26%);
+  --accent: #ffffff;
+  --accent-strong: #eff6ff;
+  --brand-gradient: linear-gradient(135deg, #ffffff, #eff6ff);
+  --on-accent: #1e3a8a;
+  --accent-glow: rgb(255 255 255 / 26%);
   min-height: 44px;
   padding: 10px 20px;
   border-radius: 12px;
@@ -308,7 +309,7 @@ onMounted(() => {
   border-radius: 12px;
   border: 1px solid rgb(255 255 255 / 22%);
   background: rgb(255 255 255 / 8%);
-  color: #eef9f2;
+  color: #eff6ff;
   font-size: 0.875rem;
   font-weight: 650;
   text-decoration: none;
