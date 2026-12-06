@@ -18,6 +18,7 @@ import ProblemSolutions from '@/components/ProblemSolutions.vue'
 import ProblemStudyActions from '@/components/ProblemStudyActions.vue'
 import PracticeTrial from '@/components/PracticeTrial.vue'
 import ProblemStatement from '@/components/ProblemStatement.vue'
+import { practiceAttachmentPath } from '@/api/attachments'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
   claimAnonymousDraft,
@@ -361,7 +362,8 @@ onBeforeUnmount(() => {
             </p>
           </header>
 
-          <ProblemStatement :markdown="statement" :samples="problem.samples" />
+          <ProblemStatement :markdown="statement" :samples="problem.samples"
+            :attachment-base="practiceAttachmentPath(problem.slug, problem.version.id)" />
         </article>
       </template>
 

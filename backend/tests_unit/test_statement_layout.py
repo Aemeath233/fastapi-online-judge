@@ -121,3 +121,5 @@ def test_zip_readme_matches_the_guide_and_is_excluded_from_test_data(tmp_path):
     assert original["content_hash"] == stripped["content_hash"]
     assert original["report"]["warnings"] == []
     assert not (tmp_path / "original/README.md").exists()
+    assert [name for name, _ in original["attachments"]] == ["note.txt"]
+    assert not (tmp_path / "original/attachments").exists()

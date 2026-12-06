@@ -52,6 +52,24 @@ it('用户题解保留代码，禁用原始 HTML 和外部图片', () => {
   expect(host.querySelector('pre code')?.textContent).toContain('#include <iostream>')
 })
 
+it('附件只解析正文的 Markdown 图片和链接，并使用当前版本路径', () => {
+  const host = document.createElement('div')
+  const html = renderProblemStatement([
+    '![图](attachment:map.png)',
+    '[下载](attachment:note.txt)',
+    '[无效](attachment:../other.txt)',
+    '<img src="attachment:other.png">',
+    '`[文本](attachment:note.txt)`',
+  ].join('\n\n'), (name) => `/api/v1/problems/sample/attachments/25/${name}`)
+  host.innerHTML = html.map((block) => 'html' in block ? block.html : '').join('')
+  expect(host.querySelector('img[alt="图"]')?.getAttribute('src')).toBe('/api/v1/problems/sample/attachments/25/map.png')
+  expect([...host.querySelectorAll('a[href]')].map((link) => link.getAttribute('href'))).toEqual([
+    '/api/v1/problems/sample/attachments/25/note.txt',
+  ])
+  expect(host.querySelector('img:not([alt])')?.hasAttribute('src')).toBe(false)
+  expect(host.querySelector('code')?.textContent).toBe('[文本](attachment:note.txt)')
+})
+
 /** 渲染为 DOM 并取文本，验证“显示出来的字符”而非 HTML 转义形式。 */
 function renderText(source: string): string {
   const host = document.createElement('div')

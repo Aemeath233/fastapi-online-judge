@@ -6,6 +6,7 @@ import 'katex/dist/katex.min.css'
 import MarkdownIt from 'markdown-it'
 
 import type { ProblemDetail, SampleInput } from '@/api/problems'
+import { attachmentName } from './attachments'
 
 const mathOptions = { trust: false, throwOnError: false, maxExpand: 300, maxSize: 20 }
 const md = new MarkdownIt({ html: true, linkify: true, breaks: true }).use(katex, mathOptions)
@@ -192,9 +193,22 @@ export function editableStatementSource(fields: StatementFields, samples: Statem
 
 type StatementBlock = { html: string } | { sampleOrdinal: number | null }
 
-export function renderProblemStatement(source: string): StatementBlock[] {
+export function renderProblemStatement(
+  source: string, attachmentUrl?: (filename: string) => string | undefined,
+): StatementBlock[] {
   const env = {}
   const tokens = md.parse(source, env)
+  for (const token of tokens) {
+    for (const child of token.children ?? []) {
+      const attribute = child.type === 'image' ? 'src' : child.type === 'link_open' ? 'href' : undefined
+      if (!attribute) continue
+      const url = child.attrGet(attribute)
+      if (typeof url !== 'string' || !url.startsWith('attachment:')) continue
+      const filename = url.slice('attachment:'.length)
+      const resolved = attachmentName(filename) ? attachmentUrl?.(filename) : undefined
+      if (resolved) child.attrSet(attribute, resolved)
+    }
+  }
   const render = (part: Token[]) => DOMPurify.sanitize(md.renderer.render(part, md.options, env))
   let samples: SampleBlock[]
   try {

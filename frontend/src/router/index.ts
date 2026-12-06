@@ -28,6 +28,11 @@ const router = createRouter({
       component: () => import('@/views/ProblemDetailView.vue'),
     },
     {
+      path: '/problems/featured/lists/:listId?',
+      name: 'featured-lists',
+      component: () => import('@/views/FeaturedListsView.vue'),
+    },
+    {
       path: '/submissions',
       name: 'submissions',
       component: () => import('@/views/SubmissionListView.vue'),
@@ -101,6 +106,12 @@ const router = createRouter({
       path: '/admin/problems/:id',
       name: 'admin-problem-detail',
       component: () => import('@/views/admin/AdminProblemDetailView.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true },
+    },
+    {
+      path: '/admin/problem-lists',
+      name: 'admin-featured-lists',
+      component: () => import('@/views/admin/AdminFeaturedListsView.vue'),
       meta: { requiresAuth: true, requiresAdmin: true },
     },
     {

@@ -16,6 +16,7 @@ import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
 import ProblemStatement from '@/components/ProblemStatement.vue'
+import { contestAttachmentPath } from '@/api/attachments'
 import ProblemWorkspace from '@/components/ProblemWorkspace.vue'
 import {
   claimAnonymousDraft,
@@ -324,7 +325,8 @@ onBeforeUnmount(() => {
             </p>
           </header>
 
-          <ProblemStatement :markdown="statement" :samples="problem.samples" />
+          <ProblemStatement :markdown="statement" :samples="problem.samples"
+            :attachment-base="contestAttachmentPath(problem.contest_id, problem.label, problem.version.id)" />
         </article>
       </template>
 

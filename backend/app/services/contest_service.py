@@ -630,6 +630,18 @@ async def contest_problems(
     )
 
 
+async def contest_attachment_version(
+    db: AsyncSession, *, contest: Contest, label: str, viewer: User | None
+) -> int | None:
+    await _require_problem_access(db, contest, viewer, await _now(db))
+    return await db.scalar(
+        select(ContestProblem.problem_version_id).where(
+            ContestProblem.contest_id == contest.id,
+            ContestProblem.label == label,
+        )
+    )
+
+
 async def contest_problem_detail(
     db: AsyncSession, *, contest: Contest, label: str, viewer: User | None
 ) -> ContestProblemDetail:

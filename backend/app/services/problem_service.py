@@ -50,7 +50,7 @@ from app.schemas.problem import (
 from app.schemas.problem import (
     Tag as TagDto,
 )
-from app.services import audit
+from app.services import attachments, audit, featured_lists
 from app.services.statement_layout import embedded_samples, sample_marker_error
 
 #: V1 固定语言（§2 language_key）
@@ -415,6 +415,8 @@ async def _create_version_locked(
         )
     db.add(version)
     await db.flush()
+    if source is not None:
+        await attachments.clone_attachments(db, source.id, version.id)
     await audit.record(
         db,
         actor_id=actor_id,
@@ -616,6 +618,12 @@ async def publish_problem_edit(
     await _patch_version_locked(
         db, version=version, body=body.version, actor_id=actor_id, request_id=request_id
     )
+    if body.attachments is not None:
+        await attachments.change_attachments(
+            db, version.id, attachments.decode_uploads(body.attachments), body.attachments.remove
+        )
+    if body.featured_list_ids is not None:
+        await featured_lists.set_featured_lists(db, problem.id, body.featured_list_ids)
     await _publish_version_locked(db, version=version, actor_id=actor_id, request_id=request_id)
     return problem, version
 

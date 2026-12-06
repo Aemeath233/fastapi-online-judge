@@ -23,7 +23,10 @@ from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
 from app.core.config import get_settings
+from app.core.errors import AppError
+from app.schemas.attachment import ATTACHMENT_COUNT, ATTACHMENT_FILE_BYTES, ATTACHMENT_TOTAL_BYTES
 from app.schemas.problem import ProblemPackageConfig
+from app.services.attachments import file_extension, image_type
 from app.services.manifest_schema import MANIFEST_SCHEMA
 from app.services.statement_layout import embedded_samples, sample_marker_error
 
@@ -32,6 +35,7 @@ _IMPORT_CASE_PATH = re.compile(r"tests/([0-9]{3})\.(in|out)")
 _IMPORT_TEXT_LIMIT = 256 * 1024
 _IMPORT_DOCUMENTS = ("problem.json", "statement.md")
 _IMPORT_README = "README.md"
+_ATTACHMENT_ROOT = "attachments/"
 _CHUNK = 65536
 #: 未引用文件告警上限（避免报告体失控）
 _MAX_WARNINGS = 100
@@ -209,14 +213,15 @@ def _read_import_package(
     extract_dir: Path,
     limits: PackageLimits,
     counters: dict[str, int],
-) -> tuple[ProblemPackageConfig, str, bytes]:
+) -> tuple[ProblemPackageConfig, str, bytes, list[tuple[str, bytes]]]:
     cases: set[str] = set()
+    attachment_entries = []
     for name, entry in entries.items():
         if entry.orig_filename != name:
             _raise(_invalid("PATH_INVALID", "ZIP 条目名包含 NUL 或不规范分隔符", name))
-        if name == "tests/" and entry.is_dir():
+        if name in ("tests/", _ATTACHMENT_ROOT) and entry.is_dir():
             if stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFDIR):
-                _raise(_invalid("FILE_TYPE_INVALID", "tests/ 必须是普通目录", name))
+                _raise(_invalid("FILE_TYPE_INVALID", "必须是普通目录", name))
             continue
         if entry.flag_bits & 1 or entry.compress_type not in (
             zipfile.ZIP_STORED,
@@ -224,6 +229,17 @@ def _read_import_package(
         ):
             _raise(_invalid("FILE_TYPE_INVALID", "仅支持普通未加密的 ZIP 条目", name))
         if name in _IMPORT_DOCUMENTS or name == _IMPORT_README:
+            continue
+        if name.startswith(_ATTACHMENT_ROOT):
+            filename = name.removeprefix(_ATTACHMENT_ROOT)
+            _check_regular_entry(entry, name)
+            try:
+                file_extension(filename)
+            except AppError as exc:
+                _raise(_invalid("ATTACHMENT_INVALID", exc.message, name))
+            if entry.file_size > ATTACHMENT_FILE_BYTES:
+                _raise(_invalid("ATTACHMENT_INVALID", "单个附件最多 5 MiB", name))
+            attachment_entries.append((filename, entry))
             continue
         match = _IMPORT_CASE_PATH.fullmatch(name)
         if match is None or match[1] == "000":
@@ -285,7 +301,24 @@ def _read_import_package(
             for key in sorted(cases)
         ],
     }
-    return config, statement, json.dumps(manifest, separators=(",", ":")).encode()
+    if len(attachment_entries) > ATTACHMENT_COUNT:
+        _raise(_invalid("ATTACHMENT_INVALID", "一道题最多 10 个附件", _ATTACHMENT_ROOT))
+    if sum(entry.file_size for _, entry in attachment_entries) > ATTACHMENT_TOTAL_BYTES:
+        _raise(_invalid("ATTACHMENT_INVALID", "附件合计不能超过 15 MiB", _ATTACHMENT_ROOT))
+    attachments = []
+    for filename, entry in attachment_entries:
+        target = extract_dir / entry.filename
+        _extract_file(zf, entry, target, limits, counters)
+        content = target.read_bytes()
+        target.unlink()
+        try:
+            image_type(filename, content)
+        except AppError as exc:
+            _raise(_invalid("ATTACHMENT_INVALID", exc.message, entry.filename))
+        attachments.append((filename, content))
+    if attachments:
+        (extract_dir / _ATTACHMENT_ROOT).rmdir()
+    return config, statement, json.dumps(manifest, separators=(",", ":")).encode(), attachments
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -361,7 +394,7 @@ def validate_package(
         counters = {"total_bytes": 0}
         metadata: dict[str, Any] = {}
         if import_problem:
-            config, statement, manifest_bytes = _read_import_package(
+            config, statement, manifest_bytes, attachments = _read_import_package(
                 zf, by_name, extract_dir, limits, counters
             )
             if marker_error := sample_marker_error(statement):
@@ -378,7 +411,11 @@ def validate_package(
                 config.samples = inline
             elif not config.samples:
                 _raise(_invalid("SCHEMA_VIOLATION", "至少需要一组样例", "problem.json.samples"))
-            metadata = {"problem_config": config, "statement_md": statement}
+            metadata = {
+                "problem_config": config,
+                "statement_md": statement,
+                "attachments": attachments,
+            }
             (extract_dir / "manifest.json").write_bytes(manifest_bytes)
         else:
             manifest_info = by_name.get("manifest.json")
@@ -540,6 +577,7 @@ def validate_package(
         referenced = set(ref_norm)
         if import_problem:
             referenced.update((*_IMPORT_DOCUMENTS, _IMPORT_README))
+            referenced.update(_ATTACHMENT_ROOT + filename for filename, _ in attachments)
         overflow = 0
         for info in infos:
             if info.is_dir() or info.filename == "manifest.json" or info.filename in referenced:

@@ -6,10 +6,16 @@
 
 ## ZIP 结构
 
+可选 `attachments/` 放题面图片和可下载文件。支持 PNG、JPEG、GIF、WebP、PDF、TXT、CSV、ZIP，文件名仅含 ASCII 字母、数字、点、下划线及连字符（最长 80 字符）。目录下直接放文件，最多 10 个，单文件不超过 5 MiB，合计不超过 15 MiB。在 `statement.md` 中使用 `![示意图](attachment:diagram.png)` 或 `[下载说明](attachment:notes.pdf)`。
+
+需要导入后自动加入精选题单时，先在「管理 → 精选题单」创建题单并复制其编号，再在 `problem.json` 中写 `"featured_list_ids": ["12", "34"]`。最多填 30 个不同编号，按字符串填写实际编号。省略该字段则不加入题单。不存在的编号会导致该题导入失败。个人收藏和私人题单不能通过题包指定。编号只在生成这些编号的站点有效。
+
 ```text
 problem.json
 statement.md
 README.md           # 可选，供出题者和 AI 阅读
+attachments/        # 可选，放供做题者查看的题面附件
+  note.txt
 tests/
   001.in
   001.out
@@ -22,7 +28,7 @@ tests/
 
 - 数学公式支持 `$...$`（行内）和 `$$...$$`（单独一段）。例如 `可供$15$头牛吃$20$天` 与 `$a \le 10^9$`。需要显示美元符号时可写 `\$`，代码块照常显示原文。
 - `tests/` 只放成对的 `.in` 和 `.out`。相同编号表示同一个测试点，使用 `001` 到 `999` 三位数字。按编号升序评测，可以跳号。每包至少一对，默认上限 500 对。空输入和空答案允许用零字节文件表达。
-- `README.md` 用 UTF-8 编码，可从示例包原样保留或省略。它只作参考。服务端按测试文件名生成内部清单，拒绝脚本、图片、嵌套 ZIP、符号链接、目录别名和重复路径。
+- `README.md` 用 UTF-8 编码，可从示例包原样保留或省略。它只作参考。服务端按测试文件名生成内部清单。题面附件里的 ZIP 只供下载，服务端不会解开它。整题包拒绝符号链接、目录别名、重复路径及规范外的文件。
 - `problem.json`、`statement.md` 和 `README.md` 各不超过 256 KiB。默认 ZIP 上限 100 MiB、全部解压上限 512 MiB、单个测试文件上限 16 MiB、最多 2,000 个 ZIP 条目。单文件解压大小超过 1 MiB 时，另有 200 倍压缩倍率上限。
 
 ## problem.json 示例
@@ -34,6 +40,7 @@ tests/
   "title": "两个整数的和",
   "difficulty": "easy",
   "tags": ["入门"],
+  "featured_list_ids": [],
   "checker": "tokens",
   "allowed_languages": ["cpp17", "python3"],
   "limits": {
@@ -55,6 +62,7 @@ tests/
 | `hint_md` | 可选的旧版提示字段，可直接将提示写在 `statement.md` 的相应位置 |
 | `difficulty` | 可选，`easy`、`medium` 或 `hard`，默认 `easy` |
 | `tags` | 可选，最多 8 个标签，默认空 |
+| `featured_list_ids` | 可选，最多 30 个不同的站内精选题单编号，例如 `["12", "34"]`。示例包留空以便在任何新站导入 |
 | `checker` | 可选，`tokens` 按空白分隔比较，`exact` 按原始字节比较；默认 `tokens` |
 | `allowed_languages` | 可选，支持 `cpp17`、`python3` 和 Linux 判题的 `java21`，至少选择一种且不得重复。省略时默认前两种 |
 | `limits` | 可选，使用示例中的四个正整数字段，单位为毫秒和字节。省略的字段采用示例值，发布时按系统预算复核 |
@@ -137,6 +145,8 @@ ZIP 结构最多允许 500 个测试点，发布时仍须同时符合上述时�
 题目主题、难度和规模按我补充的要求执行。题面使用中文，给出明确输入范围、输出要求和边界。
 用一篇 Markdown 编排题面。把输入输出规则和样例都写在合适的位置，每组样例使用相邻的 oj-sample-input / oj-sample-output 围栏，说明可用 oj-sample-note。此时 problem.json 省略 samples。
 用机器可读的 JSON 写配置，format_version 固定为整数 1，slug 使用小写编号。编号占用时导入器会自动顺延。
+如果我给了精选题单编号，把这些编号作为十进制字符串写进 featured_list_ids 数组。未指定时留空或省略，不要编造编号。
+需要图片或可下载文件时，放在 attachments/ 并用 attachment:文件名 在 Markdown 引用。正式测试数据仍只放 tests/。
 在本地用参考解生成每一个 .out，复算公开样例。
 测试集覆盖最小值、最大值、重复元素和能区分常见错误解的情况，按题意选择适用项。
 打包前按测试点数 × wall_ms ≤ 155000 计算发布预算，并核对 ZIP 大小、测试文件大小和允许的语言环境。

@@ -22,7 +22,7 @@ from app.models import (
     Tag,
     User,
 )
-from app.schemas.common import Page, PositiveBigId
+from app.schemas.common import Page, PositiveBigId, parse_positive_big_id
 from app.schemas.problem import (
     ContextInfo,
     Difficulty,
@@ -38,6 +38,7 @@ from app.schemas.problem import (
 )
 from app.schemas.solution import SolutionAuthor, SolutionItem, SolutionPage, SolutionWrite
 from app.services import audit
+from app.services.attachments import attachment_response
 from app.services.practice_queries import (
     practice_ac_exists as _practice_ac_exists,
 )
@@ -381,6 +382,26 @@ async def get_problem(slug: str, db: DbSession) -> ProblemDetail:
         status=problem.status,  # type: ignore[arg-type]
         context=ContextInfo(contest_id=None, label=None),
     )
+
+
+@problems_router.get("/{slug}/attachments/{version_id}/{filename}", response_class=Response)
+async def get_problem_attachment(
+    slug: str, version_id: str, filename: str, db: DbSession
+) -> Response:
+    try:
+        version = parse_positive_big_id(version_id)
+    except ValueError:
+        raise AppError("NOT_FOUND", "附件不存在", 404) from None
+    current = await db.scalar(
+        select(Problem.published_version_id).where(
+            Problem.slug == slug,
+            _public_filter(),
+            Problem.published_version_id == version,
+        )
+    )
+    if current is None:
+        raise AppError("NOT_FOUND", "附件不存在", 404)
+    return await attachment_response(db, current, filename)
 
 
 __all__ = ["problems_router", "tags_router"]

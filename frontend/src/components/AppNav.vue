@@ -68,6 +68,7 @@ async function onLogout(): Promise<void> {
             <summary class="menu-trigger">管理</summary>
             <div class="menu-panel" @click="closeMenus">
               <router-link to="/admin/problems">题目管理</router-link>
+              <router-link to="/admin/problem-lists">精选题单</router-link>
               <router-link to="/admin/contests">比赛管理</router-link>
               <router-link to="/admin/users">用户管理</router-link>
               <router-link to="/admin/ops">运维</router-link>

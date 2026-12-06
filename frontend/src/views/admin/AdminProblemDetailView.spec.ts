@@ -110,6 +110,7 @@ function mountView() {
     global: {
       directives: { loading: {} },
       stubs: {
+        'router-link': true,
         'el-button': ElButtonStub,
         'el-alert': { template: '<div class="alert"><slot /></div>' },
         'el-card': { template: '<section><slot name="header" /><slot /></section>' },
@@ -252,7 +253,7 @@ describe('AdminProblemDetailView 页面归属', () => {
     mocks.uploadTestSuite.mockReturnValue(upload.promise)
     const wrapper = mountView()
     await flushPromises()
-    const fileInput = wrapper.find('input[type="file"]')
+    const fileInput = wrapper.find('input[type="file"][accept=".zip"]')
     Object.defineProperty(fileInput.element, 'files', {
       configurable: true,
       value: [new File(['zip'], 'data.zip', { type: 'application/zip' })],
@@ -400,7 +401,7 @@ describe('AdminProblemDetailView 页面归属', () => {
       await flushPromises()
       await wrapper.get('input').setValue('保留标题')
       await wrapper.get('textarea').setValue('保留题面')
-      const fileInput = wrapper.get('input[type="file"]')
+      const fileInput = wrapper.get('input[type="file"][accept=".zip"]')
       Object.defineProperty(fileInput.element, 'files', {
         configurable: true,
         value: [new File(['zip'], 'data.zip')],
@@ -415,6 +416,29 @@ describe('AdminProblemDetailView 页面归属', () => {
       await flushPromises()
       expect(mocks.uploadTestSuite).toHaveBeenCalledOnce()
       expect(mocks.publishProblemEdit.mock.calls.map(([, body]) => body.version.test_suite_id)).toEqual([suiteId, suiteId])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('附件留在当前表单中，发布失败后重试仍发送同一份内容', async () => {
+    mocks.publishProblemEdit.mockRejectedValue(new ApiError({ code: 'VALIDATION_ERROR', message: '请检查题面' }, 422))
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const input = wrapper.get('input[type="file"][multiple]')
+      Object.defineProperty(input.element, 'files', {
+        configurable: true, value: [new File(['notes'], 'note.txt', { type: 'text/plain' })],
+      })
+      await input.trigger('change')
+      await vi.waitFor(() => expect(wrapper.text()).toContain('note.txt'))
+      expect(mocks.publishProblemEdit).not.toHaveBeenCalled()
+      await buttonByText(wrapper, '发布')!.trigger('click')
+      await flushPromises()
+      await buttonByText(wrapper, '发布')!.trigger('click')
+      await flushPromises()
+      const changes = { remove: [], add: [{ filename: 'note.txt', content_base64: 'bm90ZXM=' }] }
+      expect(mocks.publishProblemEdit.mock.calls.map(([, body]) => body.attachments)).toEqual([changes, changes])
     } finally {
       wrapper.unmount()
     }

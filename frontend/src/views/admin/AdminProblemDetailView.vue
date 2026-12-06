@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
+import { adminAttachmentPath, attachmentExtension, attachmentName, ATTACHMENT_EXTENSIONS, ATTACHMENT_IMAGES, readAttachment } from '@/api/attachments'
+import { listFeaturedLists, type FeaturedListSummary } from '@/api/featuredLists'
 import { ApiError } from '@/api/http'
 import { editableStatementSource, formatStatementSample, inspectStatementSamples, problemStatementSource, sampleMarkerError } from '@/api/markdown'
 import {
@@ -42,7 +44,8 @@ const problemForm = reactive<{
   difficulty: Difficulty
   visibility: Visibility
   tagsText: string
-}>({ title: '', slug: '', difficulty: 'easy', visibility: 'private', tagsText: '' })
+  featuredListIds: string[]
+}>({ title: '', slug: '', difficulty: 'easy', visibility: 'private', tagsText: '', featuredListIds: [] })
 
 const versionForm = reactive<{
   statement_md: string
@@ -116,8 +119,19 @@ function scopeValid(scope: OperationScope): boolean {
   )
 }
 const uploadReport = ref<ValidationReport | null>(null)
+const featuredLists = shallowRef<FeaturedListSummary[] | null>(null)
+const featuredError = ref('')
+const featuredLoading = ref(false)
 const uploadError = ref('')
 const testDataInput = ref<HTMLInputElement | null>(null)
+const attachmentInput = ref<HTMLInputElement | null>(null)
+const attachmentError = ref('')
+const attachmentReading = ref(false)
+const removedAttachments = ref<string[]>([])
+const stagedAttachments = shallowRef<{ filename: string; size: number; is_image: boolean; content_base64: string }[]>([])
+const acceptAttachments = ATTACHMENT_EXTENSIONS.map((extension) => `.${extension}`).join(',')
+const maxAttachmentFile = 5 * 1024 * 1024
+const maxAttachmentTotal = 15 * 1024 * 1024
 const publishErrors = ref<{ code: string; message: string; path?: string | null }[]>([])
 const activeTab = ref<'content' | 'settings' | 'package'>('content')
 const selectedFile = ref<File | null>(null)
@@ -127,6 +141,10 @@ const statementInput = useTemplateRef<InputInstance>('statementInput')
 const isArchived = computed(() => problem.value?.status === 'archived')
 const canEdit = computed(() => Boolean(version.value) && !isArchived.value)
 const writing = computed(() => publishing.value || archiving.value)
+const busy = computed(() => writing.value || attachmentReading.value)
+const existingAttachments = computed(() => (version.value?.attachments ?? []).filter(({ filename }) =>
+  !removedAttachments.value.includes(filename)))
+const attachmentRows = computed(() => [...existingAttachments.value, ...stagedAttachments.value])
 const layout = computed(() => inspectStatementSamples(versionForm.statement_md))
 const previewSamples = computed(() => canEdit.value ? layout.value.samples : version.value?.samples ?? [])
 const layoutError = computed(() => layout.value.error || sampleMarkerError(versionForm.statement_md))
@@ -134,6 +152,7 @@ const initialProblemForm = ref('')
 const initialVersionForm = ref('')
 const formChanged = computed(() => canEdit.value && (
   selectedFile.value !== null ||
+  attachmentReading.value || stagedAttachments.value.length > 0 || removedAttachments.value.length > 0 ||
   JSON.stringify(problemForm) !== initialProblemForm.value ||
   JSON.stringify(versionForm) !== initialVersionForm.value
 ))
@@ -159,6 +178,10 @@ function resetPageState(): void {
   initialProblemForm.value = ''
   initialVersionForm.value = ''
   selectedFile.value = null
+  resetAttachments()
+  featuredLists.value = null
+  featuredError.value = ''
+  featuredLoading.value = false
   loading.value = false
   errorMessage.value = ''
   publishing.value = false
@@ -173,6 +196,7 @@ function resetPageState(): void {
   problemForm.difficulty = 'easy'
   problemForm.visibility = 'private'
   problemForm.tagsText = ''
+  problemForm.featuredListIds = []
 }
 
 async function loadProblem(scope: OperationScope = captureScope()): Promise<void> {
@@ -218,6 +242,7 @@ function fillProblem(detail: AdminProblemDetail) {
   problemForm.difficulty = detail.difficulty
   problemForm.visibility = detail.visibility
   problemForm.tagsText = detail.tags.map((tag) => tag.name).join(', ')
+  problemForm.featuredListIds = [...(detail.featured_list_ids ?? [])]
   initialProblemForm.value = JSON.stringify(problemForm)
 }
 
@@ -235,6 +260,7 @@ function fillVersion(detail: AdminVersionDetail) {
   versionForm.test_suite_id = detail.test_suite_id ?? null
   initialVersionForm.value = JSON.stringify(versionForm)
   selectedFile.value = null
+  resetAttachments()
   uploadReport.value = null
   uploadError.value = ''
   publishErrors.value = []
@@ -245,10 +271,110 @@ function writeInScope<T>(scope: OperationScope, send: (csrf: string) => Promise<
 }
 
 function discardChanges(): void {
-  if (!problem.value || !version.value || writing.value) return
+  if (!problem.value || !version.value || busy.value) return
   if (!window.confirm('确定丢弃本次修改？')) return
   fillProblem(problem.value)
   fillVersion(version.value)
+}
+
+async function loadFeaturedLists() {
+  if (featuredLoading.value || featuredLists.value !== null || !canEdit.value) return
+  const scope = captureScope()
+  const valid = () => scopeValid(scope)
+  featuredLoading.value = true
+  featuredError.value = ''
+  try {
+    const result = await listFeaturedLists({ notifyUnauthorized: valid }, true)
+    if (valid()) featuredLists.value = result.items
+  } catch (cause) {
+    if (valid()) featuredError.value = cause instanceof ApiError ? cause.message : '读取精选题单失败'
+  } finally {
+    if (valid()) featuredLoading.value = false
+  }
+}
+
+function resetAttachments() {
+  removedAttachments.value = []
+  stagedAttachments.value = []
+  attachmentReading.value = false
+  attachmentError.value = ''
+}
+
+async function onAttachmentChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length || !canEdit.value || loading.value || busy.value) return
+  const scope = captureScope(version.value?.id)
+  attachmentError.value = ''
+  const names = [...attachmentRows.value.map((file) => file.filename), ...files.map((file) => file.name)]
+  if (names.length > 10 || new Set(names.map((name) => name.toLowerCase())).size !== names.length) {
+    attachmentError.value = '一道题最多 10 个附件，文件名不能重复。'
+    return
+  }
+  for (const file of files) {
+    if (!attachmentName(file.name) || !ATTACHMENT_EXTENSIONS.includes(attachmentExtension(file.name))) {
+      attachmentError.value = `${file.name} 的文件名或格式无效。请使用英文文件名及支持的后缀。`
+      return
+    }
+    if (!file.size || file.size > maxAttachmentFile) {
+      attachmentError.value = `${file.name} 必须非空且不超过 5 MiB。`
+      return
+    }
+  }
+  const total = [...attachmentRows.value, ...files].reduce((size, file) => size + file.size, 0)
+  if (total > maxAttachmentTotal) {
+    attachmentError.value = '附件合计不能超过 15 MiB。'
+    return
+  }
+  attachmentReading.value = true
+  try {
+    const staged = await Promise.all(files.map(async (file) => ({
+      filename: file.name,
+      size: file.size,
+      is_image: Boolean(ATTACHMENT_IMAGES[attachmentExtension(file.name)]),
+      content_base64: await readAttachment(file),
+    })))
+    if (scopeValid(scope)) stagedAttachments.value = [...stagedAttachments.value, ...staged]
+  } catch (cause) {
+    if (scopeValid(scope)) attachmentError.value = cause instanceof Error ? cause.message : '读取附件失败'
+  } finally {
+    if (scopeValid(scope)) attachmentReading.value = false
+  }
+}
+
+function removeAttachment(filename: string) {
+  if (!canEdit.value || busy.value) return
+  if (stagedAttachments.value.some((file) => file.filename === filename)) {
+    stagedAttachments.value = stagedAttachments.value.filter((file) => file.filename !== filename)
+  } else {
+    removedAttachments.value = [...removedAttachments.value, filename]
+  }
+  attachmentError.value = ''
+}
+
+function previewAttachment(filename: string): string | undefined {
+  const added = stagedAttachments.value.find((file) => file.filename === filename)
+  if (added?.is_image) {
+    return `data:${ATTACHMENT_IMAGES[attachmentExtension(filename)]};base64,${added.content_base64}`
+  }
+  if (version.value && existingAttachments.value.some((file) => file.filename === filename)) {
+    return `${adminAttachmentPath(version.value.id)}/${encodeURIComponent(filename)}`
+  }
+}
+
+async function insertAttachment(filename: string, image: boolean) {
+  if (busy.value) return
+  showStatementPreview.value = false
+  await nextTick()
+  const field = statementInput.value?.textarea
+  if (!field || !canEdit.value) return
+  const text = `${image ? '!' : ''}[${filename}](attachment:${filename})`
+  const { selectionStart: start, selectionEnd: end, value } = field
+  versionForm.statement_md = value.slice(0, start) + text + value.slice(end)
+  await nextTick()
+  field.focus()
+  field.setSelectionRange(start + text.length, start + text.length)
 }
 
 async function insertSample(): Promise<void> {
@@ -276,7 +402,7 @@ async function insertSample(): Promise<void> {
 
 async function publish() {
   const base = version.value
-  if (!base || !canPublish.value || loading.value || writing.value) return
+  if (!base || !canPublish.value || loading.value || busy.value) return
   if (layoutError.value) {
     activeTab.value = 'content'
     ElMessage.error(layoutError.value)
@@ -286,6 +412,14 @@ async function publish() {
   const body: PublishProblemEditRequest = {
     base_version_id: base.id,
     base_version_status: base.status,
+    ...(JSON.stringify(problemForm.featuredListIds) === JSON.stringify(problem.value?.featured_list_ids ?? [])
+      ? {} : { featured_list_ids: [...problemForm.featuredListIds] }),
+    ...(removedAttachments.value.length || stagedAttachments.value.length ? {
+      attachments: {
+        remove: [...removedAttachments.value],
+        add: stagedAttachments.value.map(({ filename, content_base64 }) => ({ filename, content_base64 })),
+      },
+    } : {}),
     problem: {
       title: problemForm.title.trim(),
       slug: problemForm.slug.trim(),
@@ -414,6 +548,10 @@ watch(
   { immediate: true },
 )
 
+watch([activeTab, canEdit], () => {
+  if (activeTab.value === 'settings') void loadFeaturedLists()
+})
+
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', guardUnload)
   disposed = true
@@ -450,9 +588,9 @@ onBeforeUnmount(() => {
         <div class="actions">
           <el-button @click="router.push('/admin/problems')">返回列表</el-button>
           <template v-if="!isArchived">
-            <el-button type="danger" text :disabled="loading || writing" @click="onArchive">归档</el-button>
-            <el-button v-if="formChanged" :disabled="writing" @click="discardChanges">放弃修改</el-button>
-            <el-button type="primary" :loading="publishing" :disabled="!canPublish || loading || writing" @click="publish">
+            <el-button type="danger" text :disabled="loading || busy" @click="onArchive">归档</el-button>
+            <el-button v-if="formChanged" :disabled="busy" @click="discardChanges">放弃修改</el-button>
+            <el-button type="primary" :loading="publishing" :disabled="!canPublish || loading || busy" @click="publish">
               发布
             </el-button>
           </template>
@@ -493,11 +631,31 @@ onBeforeUnmount(() => {
                   </div>
                   <el-input v-if="canEdit && !showStatementPreview" ref="statementInput"
                     v-model="versionForm.statement_md" type="textarea" :rows="14" />
-                  <ProblemStatement v-else class="preview" :markdown="versionForm.statement_md" :samples="previewSamples" />
+                  <ProblemStatement v-else class="preview" :markdown="versionForm.statement_md" :samples="previewSamples"
+                    :attachment-url="previewAttachment" />
                   <p v-if="layoutError" role="alert" class="state">{{ layoutError }}</p>
                 </div>
               </el-form-item>
-
+              <div class="attachment-heading">
+                <h3>题面附件</h3>
+                <input ref="attachmentInput" type="file" multiple :accept="acceptAttachments" hidden @change="onAttachmentChange" />
+                <el-button v-if="canEdit" size="small" :loading="attachmentReading" :disabled="busy"
+                  @click="attachmentInput?.click()">添加附件</el-button>
+              </div>
+              <p v-if="attachmentError" class="state" role="alert">{{ attachmentError }}</p>
+              <ul v-if="attachmentRows.length" class="attachment-rows">
+                <li v-for="file in attachmentRows" :key="file.filename">
+                  <a v-if="existingAttachments.some(({ filename }) => filename === file.filename)"
+                    :href="previewAttachment(file.filename)" :download="file.filename">{{ file.filename }}</a>
+                  <span v-else>{{ file.filename }}</span>
+                  <div v-if="canEdit" class="actions">
+                    <el-button size="small" :disabled="busy" @click="insertAttachment(file.filename, file.is_image)">
+                      {{ file.is_image ? '插入图片' : '插入链接' }}
+                    </el-button>
+                    <el-button size="small" text type="danger" :disabled="busy" @click="removeAttachment(file.filename)">移除</el-button>
+                  </div>
+                </li>
+              </ul>
             </el-form>
           </el-tab-pane>
 
@@ -520,6 +678,19 @@ onBeforeUnmount(() => {
                     <el-radio value="private">私有</el-radio>
                     <el-radio value="public">公开</el-radio>
                   </el-radio-group>
+                </el-form-item>
+                <el-form-item label="所属精选题单">
+                  <el-select v-model="problemForm.featuredListIds" multiple filterable clearable
+                    aria-label="所属精选题单" placeholder="选择题单" :multiple-limit="30"
+                    :loading="featuredLoading" :disabled="featuredLists === null">
+                    <el-option v-for="list in featuredLists ?? []" :key="list.id"
+                      :label="`${list.name}（${list.id}）`" :value="list.id" />
+                  </el-select>
+                  <div class="featured-tools">
+                    <router-link :to="{ name: 'admin-featured-lists' }">管理精选题单</router-link>
+                    <span v-if="featuredError" role="alert">{{ featuredError }}</span>
+                    <el-button v-if="featuredError" size="small" @click="loadFeaturedLists">重试</el-button>
+                  </div>
                 </el-form-item>
               </div>
 
@@ -604,6 +775,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.attachment-heading, .attachment-rows li, .featured-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+}
+.attachment-heading, .attachment-rows li { justify-content: space-between; }
+.attachment-heading h3 { font-size: 1rem; margin: 0; }
+.attachment-rows { list-style: none; padding: 0; margin: 8px 0 0; }
+.attachment-rows li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.featured-tools { margin-top: 6px; }
 .admin-detail {
   min-height: 240px;
 }

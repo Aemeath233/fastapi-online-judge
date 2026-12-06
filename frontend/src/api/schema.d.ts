@@ -357,6 +357,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/featured-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Featured Lists */
+        get: operations["list_featured_lists_api_v1_featured_lists_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/featured-lists/{list_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Featured List */
+        get: operations["get_featured_list_api_v1_featured_lists__list_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -451,6 +485,23 @@ export interface paths {
         };
         /** Get Problem */
         get: operations["get_problem_api_v1_problems__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/problems/{slug}/attachments/{version_id}/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Problem Attachment */
+        get: operations["get_problem_attachment_api_v1_problems__slug__attachments__version_id___filename__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -554,6 +605,23 @@ export interface paths {
         };
         /** Get Contest Problem */
         get: operations["get_contest_problem_api_v1_contests__contest_id__problems__label__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/contests/{contest_id}/problems/{label}/attachments/{version_id}/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Contest Attachment */
+        get: operations["get_contest_attachment_api_v1_contests__contest_id__problems__label__attachments__version_id___filename__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -960,6 +1028,23 @@ export interface paths {
         patch: operations["admin_patch_version_api_v1_admin_versions__version_id__patch"];
         trace?: never;
     };
+    "/api/v1/admin/versions/{version_id}/attachments/{filename}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Get Attachment */
+        get: operations["admin_get_attachment_api_v1_admin_versions__version_id__attachments__filename__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/versions/{version_id}/publish": {
         parameters: {
             query?: never;
@@ -1009,6 +1094,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/featured-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Featured Lists */
+        get: operations["list_featured_lists_api_v1_admin_featured_lists_get"];
+        put?: never;
+        /** Create Featured List */
+        post: operations["create_featured_list_api_v1_admin_featured_lists_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/featured-lists/{list_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Featured List */
+        delete: operations["delete_featured_list_api_v1_admin_featured_lists__list_id__delete"];
+        options?: never;
+        head?: never;
+        /** Rename Featured List */
+        patch: operations["rename_featured_list_api_v1_admin_featured_lists__list_id__patch"];
         trace?: never;
     };
     "/api/v1/admin/submissions/{submission_id}/rejudge": {
@@ -1497,6 +1618,8 @@ export interface components {
             versions?: components["schemas"]["AdminVersionSummary"][];
             /** Created At */
             created_at: string;
+            /** Featured List Ids */
+            featured_list_ids?: string[];
         };
         /**
          * AdminResetCredentialsResponse
@@ -1559,6 +1682,8 @@ export interface components {
             created_at: string;
             /** Published At */
             published_at?: string | null;
+            /** Attachments */
+            attachments?: components["schemas"]["AttachmentInfo"][];
         };
         /** AdminVersionSummary */
         AdminVersionSummary: {
@@ -1579,6 +1704,29 @@ export interface components {
             change_note?: string | null;
             /** Is Current */
             is_current: boolean;
+        };
+        /** AttachmentChanges */
+        AttachmentChanges: {
+            /** Remove */
+            remove?: string[];
+            /** Add */
+            add?: components["schemas"]["AttachmentUpload"][];
+        };
+        /** AttachmentInfo */
+        AttachmentInfo: {
+            /** Filename */
+            filename: string;
+            /** Size */
+            size: number;
+            /** Is Image */
+            is_image: boolean;
+        };
+        /** AttachmentUpload */
+        AttachmentUpload: {
+            /** Filename */
+            filename: string;
+            /** Content Base64 */
+            content_base64: string;
         };
         /** AuditLogItem */
         AuditLogItem: {
@@ -2096,6 +2244,53 @@ export interface components {
             /** Available */
             available: boolean;
         };
+        /** FeaturedListCatalog */
+        FeaturedListCatalog: {
+            /** Items */
+            items: components["schemas"]["FeaturedListSummary"][];
+        };
+        /** FeaturedListDetail */
+        FeaturedListDetail: {
+            /** Items */
+            items: components["schemas"]["FeaturedProblem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            list: components["schemas"]["FeaturedListSummary"];
+            /** Solved */
+            solved: number | null;
+            next_problem: components["schemas"]["FeaturedProblem"] | null;
+        };
+        /** FeaturedListRef */
+        FeaturedListRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** FeaturedListSummary */
+        FeaturedListSummary: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Total */
+            total: number;
+        };
+        /** FeaturedProblem */
+        FeaturedProblem: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /** Practice Status */
+            practice_status: ("solved" | "attempted" | "unattempted") | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -2523,6 +2718,9 @@ export interface components {
             base_version_status: "draft" | "published";
             problem: components["schemas"]["UpdateProblemRequest"];
             version: components["schemas"]["UpdateVersionRequest"];
+            /** Featured List Ids */
+            featured_list_ids?: string[] | null;
+            attachments?: components["schemas"]["AttachmentChanges"] | null;
         };
         /** PublishProblemEditResponse */
         PublishProblemEditResponse: {
@@ -4035,6 +4233,60 @@ export interface operations {
             };
         };
     };
+    list_featured_lists_api_v1_featured_lists_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturedListCatalog"];
+                };
+            };
+        };
+    };
+    get_featured_list_api_v1_featured_lists__list_id__get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturedListDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tags_api_v1_tags_get: {
         parameters: {
             query?: never;
@@ -4211,6 +4463,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProblemDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_problem_attachment_api_v1_problems__slug__attachments__version_id___filename__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                version_id: string;
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4432,6 +4715,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ContestProblemDetail"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_contest_attachment_api_v1_contests__contest_id__problems__label__attachments__version_id___filename__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contest_id: string;
+                label: string;
+                version_id: string;
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -5426,6 +5741,36 @@ export interface operations {
             };
         };
     };
+    admin_get_attachment_api_v1_admin_versions__version_id__attachments__filename__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_publish_version_api_v1_admin_versions__version_id__publish_post: {
         parameters: {
             query?: never;
@@ -5511,6 +5856,121 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ValidationReport"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_featured_lists_api_v1_admin_featured_lists_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturedListCatalog"];
+                };
+            };
+        };
+    };
+    create_featured_list_api_v1_admin_featured_lists_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyListName"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeaturedListRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_featured_list_api_v1_admin_featured_lists__list_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_featured_list_api_v1_admin_featured_lists__list_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyListName"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

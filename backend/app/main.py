@@ -18,6 +18,7 @@ from app.api import admin_problems as admin_problem_routes
 from app.api import admin_settings as admin_settings_routes
 from app.api import auth as auth_routes
 from app.api import contests as contest_routes
+from app.api import featured_lists as featured_list_routes
 from app.api import health as health_routes
 from app.api import problems as problem_routes
 from app.api import rankings as ranking_routes
@@ -97,6 +98,9 @@ def create_app() -> FastAPI:
     app.include_router(
         study_list_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
     )
+    app.include_router(
+        featured_list_routes.router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
+    )
     # 公开题库（仅 GET；安全方法在依赖内放行）
     app.include_router(
         problem_routes.tags_router, prefix="/api/v1", dependencies=[Depends(csrf_protect)]
@@ -128,6 +132,11 @@ def create_app() -> FastAPI:
     )
     app.include_router(
         admin_problem_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]
+    )
+    app.include_router(
+        featured_list_routes.admin_router,
+        prefix="/api/v1",
+        dependencies=[Depends(admin_write_guard)],
     )
     app.include_router(
         admin_judge_routes.router, prefix="/api/v1", dependencies=[Depends(admin_write_guard)]

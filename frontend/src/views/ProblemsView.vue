@@ -235,6 +235,7 @@ onBeforeUnmount(() => {
   <section class="problems">
     <header class="page-head">
       <h1>题库</h1>
+      <router-link class="oj-button" :to="{ name: 'featured-lists' }">精选题单</router-link>
     </header>
 
     <form class="filters" aria-label="筛选题目" @submit.prevent="search">
@@ -348,6 +349,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.page-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
 .filters {
   display: flex;
   flex-wrap: wrap;

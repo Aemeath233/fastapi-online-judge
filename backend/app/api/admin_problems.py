@@ -21,7 +21,7 @@ from app import storage
 from app.api.deps import AdminUser, DbSession
 from app.core.errors import AppError
 from app.models import Problem, ProblemVersion, TestCase, TestSuite
-from app.schemas.common import Page
+from app.schemas.common import Page, parse_positive_big_id
 from app.schemas.problem import (
     AdminProblemDetail,
     AdminVersionDetail,
@@ -46,7 +46,7 @@ from app.schemas.problem import (
     VersionListResponse,
     Visibility,
 )
-from app.services import audit, rankings
+from app.services import attachments, audit, featured_lists, rankings
 from app.services.problem_service import (
     archive_problem,
     create_problem,
@@ -138,12 +138,9 @@ def _escape_like(value: str) -> str:
 
 def _parse_id(raw: str) -> int:
     try:
-        value = int(raw)
+        return parse_positive_big_id(raw)
     except ValueError as exc:
         raise AppError("NOT_FOUND", "资源不存在", 404) from exc
-    if value <= 0:
-        raise AppError("NOT_FOUND", "资源不存在", 404)
-    return value
 
 
 async def _get_problem(db: DbSession, raw: str) -> Problem:
@@ -174,9 +171,19 @@ async def _admin_detail(
 ) -> AdminProblemDetail:
     tag_map = await tags_for_problems(db, [problem.id])
     versions = await _problem_versions(db, problem.id)
-    return problem_detail(
+    detail = problem_detail(
         problem, tag_map.get(problem.id, []), versions, include_versions=include_versions
     )
+    detail.featured_list_ids = await featured_lists.featured_ids(db, problem.id)
+    return detail
+
+
+async def _admin_version_detail(
+    db: DbSession, version: ProblemVersion, current_id: int | None
+) -> AdminVersionDetail:
+    detail = version_detail(version, current_id)
+    detail.attachments = await attachments.list_attachments(db, version.id)
+    return detail
 
 
 @router.get("/problems", response_model=Page[AdminProblemDetail])
@@ -249,6 +256,10 @@ async def admin_import_problem(
                 db, body=config, actor_id=user.id, request_id=request_id, advance_slug=True
             )
             [version] = await _problem_versions(db, problem.id)
+            if config.featured_list_ids:
+                await featured_lists.set_featured_lists(db, problem.id, config.featured_list_ids)
+            if outcome["attachments"]:
+                await attachments.change_attachments(db, version.id, outcome["attachments"])
             suite = await _store_suite(db, outcome, user.id)
             await patch_version(
                 db,
@@ -417,7 +428,7 @@ async def admin_publish_problem_edit(
         )
         response = PublishProblemEditResponse(
             problem=await _admin_detail(db, problem, include_versions=True),
-            version=version_detail(version, version.id),
+            version=await _admin_version_detail(db, version, version.id),
         )
         await db.commit()
     await rankings.invalidate_practice_cache()
@@ -462,7 +473,7 @@ async def admin_create_version(
             request_id=getattr(request.state, "request_id", None),
         )
         await db.commit()
-    return version_detail(version, problem.published_version_id)
+    return await _admin_version_detail(db, version, problem.published_version_id)
 
 
 @router.get("/problems/{problem_id}/versions", response_model=VersionListResponse)
@@ -478,7 +489,13 @@ async def admin_get_version(version_id: str, db: DbSession) -> AdminVersionDetai
     version = await _get_version(db, version_id)
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None
-    return version_detail(version, problem.published_version_id)
+    return await _admin_version_detail(db, version, problem.published_version_id)
+
+
+@router.get("/versions/{version_id}/attachments/{filename}", response_class=Response)
+async def admin_get_attachment(version_id: str, filename: str, db: DbSession) -> Response:
+    version = await _get_version(db, version_id)
+    return await attachments.attachment_response(db, version.id, filename)
 
 
 @router.patch("/versions/{version_id}", response_model=AdminVersionDetail)
@@ -501,7 +518,7 @@ async def admin_patch_version(
         await db.commit()
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None
-    return version_detail(version, problem.published_version_id)
+    return await _admin_version_detail(db, version, problem.published_version_id)
 
 
 @router.post("/versions/{version_id}/publish", response_model=AdminVersionDetail)
@@ -520,7 +537,7 @@ async def admin_publish_version(
     await rankings.invalidate_practice_cache()
     problem = await db.get(Problem, version.problem_id)
     assert problem is not None
-    return version_detail(version, problem.published_version_id)
+    return await _admin_version_detail(db, version, problem.published_version_id)
 
 
 @router.post(

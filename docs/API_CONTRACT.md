@@ -258,6 +258,14 @@ Verdict 语义与方案 §8.1 一致：
 
 ## 4. 题目、标签与语言
 
+### 4.0 题面附件与精选题单
+
+- 题面可用 `![说明](attachment:diagram.png)` 或 `[下载](attachment:data.txt)` 引用当前题目版本的附件。文件名使用 ASCII 字母、数字、点、下划线及连字符，最长 80 字符。每个版本最多 10 个文件，单文件最多 5 MiB，合计最多 15 MiB。PNG、JPEG、GIF、WebP 验证格式后可内嵌，其余允许类型以下载方式返回。
+- `GET /problems/{slug}/attachments/{version_id}/{filename}` 仅返回当前公开发布版本的附件。`GET /contests/{contest_id}/problems/{label}/attachments/{version_id}/{filename}` 沿用比赛题面访问规则，只读取比赛绑定版本。`GET /admin/versions/{version_id}/attachments/{filename}` 仅管理员可用。资源不可访问返回 404，附件响应不缓存。
+- 管理版本详情增加 `attachments` 元数据（`filename`、`size`、`is_image`）。统一发布请求可附 `attachments: {remove: string[], add: {filename, content_base64}[]}`。省略附件字段则继承编辑基准，增删与发布同事务。移除附件只影响新发布版本。
+- `GET /featured-lists` 与 `GET /featured-lists/{list_id}` 为站内精选题单。详情按题目编号升序分页，按本人有效练习结果显示进度与下一道未通过题。匿名可读，其进度为空。仅公开已发布题目出现在详情和统计中。
+- `/admin/featured-lists` 提供列表和创建，`/admin/featured-lists/{list_id}` 提供改名和删除。删除只移除题单和关联。管理题目详情返回 `featured_list_ids`，统一发布请求可提供该字段替换题目归属。题包 `problem.json` 可提供同一字段，最多 30 个互不重复的精选题单 ID，按十进制字符串发送。无效或不存在的编号导致整题发布或导入失败。个人题单接口继续按账号隔离。
+
 ### 4.1 DTO
 
 **Tag**：`{id: string, name: string}`，两字段均非空。

@@ -119,8 +119,8 @@ async def clean_state():
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "TRUNCATE TABLE smtp_settings, email_challenges, password_reset_tokens, "
-                "user_sessions, users, tags "
+                "TRUNCATE TABLE featured_lists, attachment_blobs, smtp_settings, email_challenges, "
+                "password_reset_tokens, user_sessions, users, tags "
                 "RESTART IDENTITY CASCADE"
             )
         )

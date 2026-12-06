@@ -879,6 +879,93 @@
         }
       }
     },
+    "/api/v1/featured-lists": {
+      "get": {
+        "tags": [
+          "featured-lists"
+        ],
+        "summary": "List Featured Lists",
+        "operationId": "list_featured_lists_api_v1_featured_lists_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturedListCatalog"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/featured-lists/{list_id}": {
+      "get": {
+        "tags": [
+          "featured-lists"
+        ],
+        "summary": "Get Featured List",
+        "operationId": "get_featured_list_api_v1_featured_lists__list_id__get",
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturedListDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tags": {
       "get": {
         "tags": [
@@ -1287,6 +1374,59 @@
         }
       }
     },
+    "/api/v1/problems/{slug}/attachments/{version_id}/{filename}": {
+      "get": {
+        "tags": [
+          "problems"
+        ],
+        "summary": "Get Problem Attachment",
+        "operationId": "get_problem_attachment_api_v1_problems__slug__attachments__version_id___filename__get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/rankings/practice": {
       "get": {
         "tags": [
@@ -1647,6 +1787,68 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/contests/{contest_id}/problems/{label}/attachments/{version_id}/{filename}": {
+      "get": {
+        "tags": [
+          "contests"
+        ],
+        "summary": "Get Contest Attachment",
+        "operationId": "get_contest_attachment_api_v1_contests__contest_id__problems__label__attachments__version_id___filename__get",
+        "parameters": [
+          {
+            "name": "contest_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Contest Id"
+            }
+          },
+          {
+            "name": "label",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Label"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -3326,6 +3528,50 @@
         }
       }
     },
+    "/api/v1/admin/versions/{version_id}/attachments/{filename}": {
+      "get": {
+        "tags": [
+          "admin-problems"
+        ],
+        "summary": "Admin Get Attachment",
+        "operationId": "admin_get_attachment_api_v1_admin_versions__version_id__attachments__filename__get",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/versions/{version_id}/publish": {
       "post": {
         "tags": [
@@ -3448,6 +3694,144 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/featured-lists": {
+      "get": {
+        "tags": [
+          "admin-featured-lists"
+        ],
+        "summary": "List Featured Lists",
+        "operationId": "list_featured_lists_api_v1_admin_featured_lists_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturedListCatalog"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin-featured-lists"
+        ],
+        "summary": "Create Featured List",
+        "operationId": "create_featured_list_api_v1_admin_featured_lists_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyListName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturedListRef"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/featured-lists/{list_id}": {
+      "patch": {
+        "tags": [
+          "admin-featured-lists"
+        ],
+        "summary": "Rename Featured List",
+        "operationId": "rename_featured_list_api_v1_admin_featured_lists__list_id__patch",
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyListName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-featured-lists"
+        ],
+        "summary": "Delete Featured List",
+        "operationId": "delete_featured_list_api_v1_admin_featured_lists__list_id__delete",
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -4929,6 +5313,13 @@
           "created_at": {
             "type": "string",
             "title": "Created At"
+          },
+          "featured_list_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Featured List Ids"
           }
         },
         "type": "object",
@@ -5096,6 +5487,13 @@
               }
             ],
             "title": "Published At"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInfo"
+            },
+            "type": "array",
+            "title": "Attachments"
           }
         },
         "type": "object",
@@ -5181,6 +5579,74 @@
           "is_current"
         ],
         "title": "AdminVersionSummary"
+      },
+      "AttachmentChanges": {
+        "properties": {
+          "remove": {
+            "items": {
+              "type": "string",
+              "maxLength": 80,
+              "minLength": 3
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Remove"
+          },
+          "add": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentUpload"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Add"
+          }
+        },
+        "type": "object",
+        "title": "AttachmentChanges"
+      },
+      "AttachmentInfo": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "is_image": {
+            "type": "boolean",
+            "title": "Is Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "size",
+          "is_image"
+        ],
+        "title": "AttachmentInfo"
+      },
+      "AttachmentUpload": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 3,
+            "title": "Filename"
+          },
+          "content_base64": {
+            "type": "string",
+            "maxLength": 6990508,
+            "title": "Content Base64"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "content_base64"
+        ],
+        "title": "AttachmentUpload"
       },
       "AuditLogItem": {
         "properties": {
@@ -6684,6 +7150,161 @@
         ],
         "title": "EmailStatusResponse"
       },
+      "FeaturedListCatalog": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeaturedListSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "FeaturedListCatalog"
+      },
+      "FeaturedListDetail": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeaturedProblem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "list": {
+            "$ref": "#/components/schemas/FeaturedListSummary"
+          },
+          "solved": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solved"
+          },
+          "next_problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeaturedProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "list",
+          "solved",
+          "next_problem"
+        ],
+        "title": "FeaturedListDetail"
+      },
+      "FeaturedListRef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FeaturedListRef"
+      },
+      "FeaturedListSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "total"
+        ],
+        "title": "FeaturedListSummary"
+      },
+      "FeaturedProblem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "practice_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "solved",
+                  "attempted",
+                  "unattempted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Practice Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "practice_status"
+        ],
+        "title": "FeaturedProblem"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -7916,6 +8537,33 @@
           },
           "version": {
             "$ref": "#/components/schemas/UpdateVersionRequest"
+          },
+          "featured_list_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$",
+                  "description": "十进制字符串 ID，兼容 JSON 整数；范围 1..9223372036854775807"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Featured List Ids"
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttachmentChanges"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

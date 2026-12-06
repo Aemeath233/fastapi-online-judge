@@ -5,8 +5,16 @@ import { computed } from 'vue'
 import { renderProblemStatement, renderSolutionMarkdown } from '@/api/markdown'
 import type { ProblemDetail } from '@/api/problems'
 
-const props = defineProps<{ markdown: string; samples: ProblemDetail['samples'] }>()
-const body = computed(() => renderProblemStatement(props.markdown).map((block) => {
+const props = defineProps<{
+  markdown: string
+  samples: ProblemDetail['samples']
+  attachmentBase?: string
+  attachmentUrl?: (name: string) => string | undefined
+}>()
+const body = computed(() => renderProblemStatement(props.markdown, (filename) =>
+  props.attachmentUrl ? props.attachmentUrl(filename) :
+    props.attachmentBase ? `${props.attachmentBase}/${encodeURIComponent(filename)}` : undefined,
+).map((block) => {
   if ('html' in block) return block
   const legacy = block.sampleOrdinal === null
   return { legacy, samples: legacy ? props.samples : props.samples.filter(({ ordinal }) => ordinal === block.sampleOrdinal) }

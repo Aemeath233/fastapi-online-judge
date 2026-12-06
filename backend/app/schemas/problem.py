@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 
+from app.schemas.attachment import AttachmentChanges, AttachmentInfo
 from app.schemas.common import BigId, PositiveBigId, UTCDateTime
 
 Difficulty = Literal["easy", "medium", "hard"]
@@ -15,6 +16,17 @@ Checker = Literal["tokens", "exact"]
 VersionStatus = Literal["draft", "published"]
 LanguageKey = Literal["cpp17", "python3", "java21"]
 PracticeStatus = Literal["solved", "attempted", "unattempted"]
+
+
+def _unique_featured_ids(ids: list[int]) -> list[int]:
+    if len(ids) != len(set(ids)):
+        raise ValueError("精选题单编号不能重复")
+    return ids
+
+
+FeaturedListIds = Annotated[
+    list[PositiveBigId], Field(max_length=30), AfterValidator(_unique_featured_ids)
+]
 
 #: V1 固定语言（display_name；`GET /languages` 按契约 §11 留待 P3 追加实值）
 LANGUAGE_LABELS: dict[str, str] = {"cpp17": "C++17", "python3": "Python 3", "java21": "Java 21"}
@@ -193,6 +205,7 @@ class AdminVersionDetail(BaseModel):
     is_current: bool
     created_at: UTCDateTime
     published_at: UTCDateTime | None = None
+    attachments: list[AttachmentInfo] = Field(default_factory=list)
 
 
 class AdminProblemDetail(BaseModel):
@@ -208,6 +221,7 @@ class AdminProblemDetail(BaseModel):
     versions_count: int
     versions: list[AdminVersionSummary] = Field(default_factory=list)
     created_at: UTCDateTime
+    featured_list_ids: list[BigId] = Field(default_factory=list)
 
 
 class CreateProblemRequest(BaseModel):
@@ -221,6 +235,7 @@ class CreateProblemRequest(BaseModel):
 class ProblemPackageConfig(CreateProblemRequest):
     format_version: Literal[1]
     visibility: Visibility = "public"
+    featured_list_ids: FeaturedListIds = Field(default_factory=list)
     input_spec_md: str = ""
     output_spec_md: str = ""
     hint_md: str | None = None
@@ -276,6 +291,8 @@ class PublishProblemEditRequest(BaseModel):
     base_version_status: VersionStatus
     problem: UpdateProblemRequest
     version: UpdateVersionRequest
+    featured_list_ids: FeaturedListIds | None = None
+    attachments: AttachmentChanges | None = None
 
 
 class PublishProblemEditResponse(BaseModel):

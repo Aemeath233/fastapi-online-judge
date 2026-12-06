@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, Header, Query, Request, Response
 from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession, get_optional_user
@@ -26,6 +26,7 @@ from app.schemas.submission import (
     SubmissionSummary,
 )
 from app.services import contest_service, contest_standings, submission_service
+from app.services.attachments import attachment_response
 from app.services.submission_service import validate_idempotency_key
 
 router = APIRouter(prefix="/contests", tags=["contests"])
@@ -101,6 +102,30 @@ async def get_contest_problem(
     return await contest_service.contest_problem_detail(
         db, contest=contest, label=label, viewer=viewer
     )
+
+
+@router.get(
+    "/{contest_id}/problems/{label}/attachments/{version_id}/{filename}", response_class=Response
+)
+async def get_contest_attachment(
+    contest_id: str, label: str, version_id: str, filename: str, request: Request, db: DbSession
+) -> Response:
+    try:
+        version = parse_positive_big_id(version_id)
+        viewer = await get_optional_user(request, db)
+        contest = await _load_contest(db, contest_id)
+        bound = await contest_service.contest_attachment_version(
+            db, contest=contest, label=label, viewer=viewer
+        )
+    except ValueError:
+        raise AppError("NOT_FOUND", "附件不存在", 404) from None
+    except AppError as exc:
+        if exc.status_code not in (401, 403, 404):
+            raise
+        raise AppError("NOT_FOUND", "附件不存在", 404) from None
+    if bound is None or bound != version:
+        raise AppError("NOT_FOUND", "附件不存在", 404)
+    return await attachment_response(db, bound, filename)
 
 
 @router.post("/{contest_id}/submissions", response_model=SubmissionAccepted, status_code=202)
