@@ -53,9 +53,9 @@ cd frontend && pnpm install --frozen-lockfile && pnpm dev   # http://127.0.0.1:5
 
 ### 整题 ZIP 导入
 
-在「管理 → 题目管理 → 导入整题 ZIP」多选或拖入 ZIP。校验通过的题目直接发布，默认公开。导入失败时，弹窗逐包指出出错的文件或字段，并在适用时给出限制和修改方法。规范包含可直接交给 AI 的提示词。 [整题 ZIP 规范 V1](docs/PROBLEM_PACKAGE.md)
+在「管理 → 题目管理 → 导入整题 ZIP」多选或拖入 ZIP。校验通过的题目直接发布，默认公开。导入失败时，弹窗逐包指出出错的文件或字段，并在适用时给出限制和修改方法。规范包含可直接交给 AI 的提示词。 [整题 ZIP 规范 V2](docs/PROBLEM_PACKAGE.md)
 
-图片和下载文件可以放在 `attachments/` 下，用 Markdown 在题面任意位置引用。需要自动归入多个精选题单时，从「管理 → 精选题单」复制本站的编号，在 `problem.json` 中填写 `"featured_list_ids": ["12", "34"]`。管理员也可以在题目设置里修改所属题单。用户自建题单与收藏仅本人可见。 [示例 ZIP](frontend/public/examples/problem-package-v1.zip)
+图片和下载文件可以放在 `attachments/` 下，用 Markdown 在题面任意位置引用。需要自动归入多个精选题单时，从「管理 → 精选题单」复制本站的编号，在 `problem.json` 中填写 `"featured_list_ids": ["12", "34"]`。管理员也可以在题目设置里修改所属题单。用户自建题单与收藏仅本人可见。 [示例 ZIP (V2)](frontend/public/examples/problem-package-v2.zip)
 
 ### 账号管理与密码恢复
 

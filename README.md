@@ -68,7 +68,7 @@ Open [the local app](http://127.0.0.1:5173). The API exposes `/api/v1/health/liv
 
 In the admin console, open **题目管理** (Problems) and select **导入整题 ZIP** (Import problem ZIP). Select or drop several ZIP files to import them in one batch. Valid packages publish immediately and are public by default. For each rejected ZIP, the dialog identifies the affected file or field and gives limits or a suggested correction where applicable. [Problem package format](docs/PROBLEM_PACKAGE.md)
 
-Add images and downloadable files under `attachments/` and reference them from the Markdown statement. To add imported problems to one or more featured lists, copy the list IDs from **精选题单** (Featured Lists) and put them in `problem.json` as `"featured_list_ids": ["12", "34"]`, using IDs from your own site. Admins can edit list membership from the problem settings. Users' personal lists and favorites are visible only to their owners. [Example ZIP](frontend/public/examples/problem-package-v1.zip)
+Add images and downloadable files under `attachments/` and reference them from the Markdown statement. To add imported problems to one or more featured lists, copy the list IDs from **精选题单** (Featured Lists) and put them in `problem.json` as `"featured_list_ids": ["12", "34"]`, using IDs from your own site. Admins can edit list membership from the problem settings. Users' personal lists and favorites are visible only to their owners. [Example ZIP (V2)](frontend/public/examples/problem-package-v2.zip)
 
 ### Accounts and password recovery
 
