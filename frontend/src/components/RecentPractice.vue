@@ -4,7 +4,7 @@ import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { LANGUAGE_LABELS, listProblems } from '@/api/problems'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import OjIcon from '@/components/OjIcon.vue'
-import { legacyPracticeDrafts, recentPracticeDrafts, type RecentDraft } from '@/composables/drafts'
+import { recentPracticeDrafts, type RecentDraft } from '@/composables/drafts'
 import { useAuthStore } from '@/stores/auth'
 
 interface Row extends RecentDraft {
@@ -17,7 +17,6 @@ const auth = useAuthStore()
 const rows = shallowRef<Row[]>([])
 const loading = ref(false)
 const failed = ref(false)
-const legacy = shallowRef<ReturnType<typeof legacyPracticeDrafts>>([])
 let sequence = 0
 
 async function load() {
@@ -30,7 +29,6 @@ async function load() {
   failed.value = false
   loading.value = false
   const recent = id ? recentPracticeDrafts(id) : []
-  legacy.value = id && !props.compact ? legacyPracticeDrafts(id) : []
   if (!recent.length) return
   loading.value = true
   try {
@@ -84,13 +82,6 @@ onBeforeUnmount(() => { sequence += 1 })
         </router-link>
       </li>
     </ul>
-    <details v-if="legacy.length" class="legacy-drafts">
-      <summary>旧版草稿（{{ legacy.length }}）</summary>
-      <details v-for="item in legacy" :key="`${item.slug}:${item.language}`">
-        <summary>{{ item.slug }} · {{ LANGUAGE_LABELS[item.language] ?? item.language }}</summary>
-        <pre>{{ item.source }}</pre>
-      </details>
-    </details>
   </section>
 </template>
 
@@ -227,31 +218,5 @@ onBeforeUnmount(() => { sequence += 1 })
 .recent-list a:hover .row-arrow {
   color: var(--accent-strong);
   transform: translate(2px, -2px);
-}
-
-.legacy-drafts {
-  padding: 12px 18px;
-  border-top: 1px solid var(--line);
-}
-
-.legacy-drafts summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.legacy-drafts details {
-  margin: 8px 0 0 12px;
-}
-
-.legacy-drafts pre {
-  max-height: 16rem;
-  overflow: auto;
-  white-space: pre-wrap;
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--subtle);
-  font-family: var(--mono);
-  font-size: 0.8125rem;
 }
 </style>

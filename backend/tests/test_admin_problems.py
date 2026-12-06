@@ -48,7 +48,7 @@ IMPORT_URL = "/api/v1/admin/problems/import"
 BATCH_PUBLISH_URL = "/api/v1/admin/problems/publish-batch"
 BATCH_UPDATE_URL = "/api/v1/admin/problems/update-batch"
 IMPORT_EXAMPLE = (
-    Path(__file__).resolve().parents[2] / "frontend/public/examples/problem-package-v1.zip"
+    Path(__file__).resolve().parents[2] / "frontend/public/examples/problem-package-v2.zip"
 )
 
 
@@ -67,14 +67,15 @@ async def test_problem_zip_import_publishes_public_problem_with_bound_suite(admi
     detail = body["problem"]
     assert detail["status"] == "published" and detail["visibility"] == "public"
     assert detail["draft_version"] is None
-    assert body["report"]["case_count"] == 2 and body["report"]["warnings"] == []
+    assert body["report"]["case_count"] == 3 and body["report"]["warnings"] == []
     version_id = detail["published_version"]["id"]
     response = await admin.get(f"/api/v1/admin/versions/{version_id}")
     version = response.json()
     assert "给定两个整数" in version["statement_md"]
-    assert "oj-sample-input" in version["statement_md"]
+    assert "::sample[1 基础示例]" in version["statement_md"]
     assert version["input_spec_md"] == version["output_spec_md"] == ""
     assert [sample["output"] for sample in version["samples"]] == ["5\n", "0\n"]
+    assert [sample["ref"] for sample in version["samples"]] == ["1", "2"]
     assert version["checker"] == "tokens" and version["status"] == "published"
     suite_id = version["test_suite_id"]
     async with session_scope() as db:
@@ -83,7 +84,8 @@ async def test_problem_zip_import_publishes_public_problem_with_bound_suite(admi
         content = storage.content_dir(suite.storage_key)
         assert not (content / "problem.json").exists()
         assert not (content / "README.md").exists()
-        assert (content / "tests/002.out").read_bytes() == b"0\n"
+        assert not (content / "AI_GUIDE.md").exists()
+        assert (content / "tests/2.out").read_bytes() == b"0\n"
     public = await client.get(f"/api/v1/problems/{detail['slug']}")
     assert public.status_code == 200 and public.json()["version"]["id"] == version_id
     listing = await client.get("/api/v1/problems")
@@ -98,14 +100,17 @@ async def test_problem_zip_import_publishes_public_problem_with_bound_suite(admi
     ] == suite_id
 
 
-async def test_problem_zip_publishes_explicit_private_problem_with_legacy_samples(admin, client):
+async def test_problem_zip_publishes_explicit_private_problem_with_inline_samples(admin, client):
     archive = io.BytesIO()
-    statement = "给定两个整数 $a$、$b$。\n\n[[samples]]\n\n## 提示\n\n输出它们的和。\n"
+    statement = (
+        "给定两个整数 $a$、$b$。\n\n"
+        "```input1 样例\n2 3\n```\n\n```output1\n5\n```\n\n"
+        "## 提示\n\n输出它们的和。\n"
+    )
     with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
         config = json.loads(source.read("problem.json"))
         config["visibility"] = "private"
-        config["allowed_languages"] = ["obsolete-language"]
-        config["samples"] = [{"input": "2 3\n", "output": "5\n"}]
+        config["checker"] = "float"
         target.writestr("problem.json", json.dumps(config))
         target.writestr("statement.md", statement)
         for name in source.namelist():
@@ -120,8 +125,9 @@ async def test_problem_zip_publishes_explicit_private_problem_with_legacy_sample
     version_id = problem["published_version"]["id"]
     version = (await admin.get(f"/api/v1/admin/versions/{version_id}")).json()
     assert version["statement_md"].strip() == statement.strip()
+    assert version["checker"] == "float"
     assert version["input_spec_md"] == version["output_spec_md"] == ""
-    assert version["hint_md"] is None and version["samples"][0]["output"] == "5\n"
+    assert version["hint_md"] is None and version["samples"][0]["output"] == "5"
 
 
 async def test_import_rolls_back_when_the_publish_budget_is_exceeded(admin, client):
@@ -132,8 +138,8 @@ async def test_import_rolls_back_when_the_publish_budget_is_exceeded(admin, clie
         target.writestr("problem.json", json.dumps(config))
         target.writestr("statement.md", source.read("statement.md"))
         for index in range(1, 31):
-            target.writestr(f"tests/{index:03}.in", b"2 3\n")
-            target.writestr(f"tests/{index:03}.out", b"5\n")
+            target.writestr(f"tests/{index}.in", b"2 3\n")
+            target.writestr(f"tests/{index}.out", b"5\n")
 
     response = await write(admin, "POST", IMPORT_URL, files=_import_file(archive.getvalue()))
     assert response.status_code == 422, response.text
@@ -165,13 +171,13 @@ async def test_invalid_problem_zip_creates_no_rows(admin, mutation, expected_cod
     archive = io.BytesIO()
     with ZipFile(IMPORT_EXAMPLE) as source, ZipFile(archive, "w") as target:
         for name in source.namelist():
-            if mutation == "missing-answer" and name == "tests/002.out":
+            if mutation == "missing-answer" and name == "tests/2.out":
                 continue
             contents = source.read(name)
             if mutation == "invalid-statement" and name == "statement.md":
                 contents = b"\xff"
             if mutation == "duplicate-config-key" and name == "problem.json":
-                contents = contents.replace(b"{", b'{"format_version":1,', 1)
+                contents = contents.replace(b"{", b'{"format_version":2,', 1)
             target.writestr(name, contents)
         if mutation == "script":
             target.writestr("solution.py", "print(0)")
@@ -381,7 +387,7 @@ async def test_batch_update_validates_every_id_before_writing(admin):
 async def test_publish_problem_edit_is_atomic_and_preserves_previous_snapshot(admin, client):
     problem_id, base_id, suite_id = await publish_flow(admin, slug="direct-edit")
     url = f"/api/v1/admin/problems/{problem_id}/publish"
-    statement = "修改后的题面\n\n~~~oj-sample-input\n\n~~~\n\n~~~oj-sample-output\n10\n~~~"
+    statement = "修改后的题面\n\n~~~input1\n\n~~~\n\n~~~output1\n10\n~~~"
     body = {
         "base_version_id": base_id,
         "base_version_status": "published",
@@ -404,7 +410,7 @@ async def test_publish_problem_edit_is_atomic_and_preserves_previous_snapshot(ad
     assert saved["problem"]["tags"][0]["name"] == "数学"
     assert saved["version"]["statement_md"] == statement
     assert saved["version"]["samples"] == [
-        {"ordinal": 1, "input": "", "output": "10", "explanation": None}
+        {"ordinal": 1, "input": "", "output": "10", "title": None, "ref": None, "explanation": None}
     ]
     assert saved["version"]["test_suite_id"] == suite_id
     assert saved["version"]["id"] != base_id

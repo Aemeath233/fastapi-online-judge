@@ -271,15 +271,20 @@ onBeforeUnmount(() => {
   height: 34px;
   place-items: center;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  border: 1px solid var(--btn-primary-border);
+  background: var(--brand-gradient);
   color: var(--on-accent);
-  box-shadow: 0 4px 12px var(--accent-glow);
+  box-shadow: 0 2px 6px var(--accent-glow);
   transition: transform var(--dur-fast) var(--ease-spring), box-shadow var(--dur-fast) ease;
+}
+
+:global(:root[data-theme='dark']) .brand-mark {
+  box-shadow: none;
 }
 
 .brand:hover .brand-mark {
   transform: rotate(-6deg) scale(1.06);
-  box-shadow: 0 6px 16px var(--accent-glow);
+  box-shadow: 0 4px 10px var(--accent-glow);
 }
 
 .links {

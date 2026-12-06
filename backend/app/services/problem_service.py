@@ -49,7 +49,7 @@ from app.schemas.problem import (
     Tag as TagDto,
 )
 from app.services import attachments, audit, featured_lists, language_service
-from app.services.statement_layout import embedded_samples, sample_marker_error
+from app.services.statement_layout import resolve_statement_samples
 
 #: V1 固定语言（§2 language_key）
 #: 发布预算边界（§10.1「预算不超限」；[可逆] 默认值）
@@ -460,22 +460,29 @@ async def _patch_version_locked(
     samples = body.samples
     if fields & {"statement_md", "samples"}:
         statement = body.statement_md if body.statement_md is not None else version.statement_md
+        pool = (
+            body.samples
+            if body.samples is not None
+            else [SampleInput.model_validate(item) for item in (version.samples or [])]
+        )
         try:
-            inline = embedded_samples(statement)
-            if inline:
-                if samples is not None and samples != inline:
+            resolved = resolve_statement_samples(statement, pool)
+            if resolved:
+                if samples is not None and any(s.ref is not None for s in resolved):
+                    # 导入或显式同步时传入与引用指令 + 内联围栏对应的完整样例列表
+                    samples = resolved
+                elif samples is not None and len(samples) != len(resolved):
                     raise ValueError("样例已在题面定义，请直接修改题面中的样例")
-                samples = inline
+                else:
+                    samples = resolved
             elif samples is None and statement != version.statement_md:
-                if embedded_samples(version.statement_md):
+                if version.samples:
                     samples = []
         except ValueError as exc:
             raise _field_error("statement_md", str(exc)) from exc
 
     # R4：Markdown 字段保存原始源文，HTML 清洗由前端统一渲染入口完成
     if "statement_md" in fields and body.statement_md is not None:
-        if error := sample_marker_error(body.statement_md):
-            raise _field_error("statement_md", error)
         version.statement_md = body.statement_md
     if "input_spec_md" in fields and body.input_spec_md is not None:
         version.input_spec_md = body.input_spec_md
@@ -529,12 +536,11 @@ def collect_publish_errors(version: ProblemVersion) -> list[dict[str, str]]:
 
     if not version.statement_md.strip():
         add("STATEMENT_EMPTY", "题面不能为空", "statement_md")
-    elif marker_error := sample_marker_error(version.statement_md):
-        add("SAMPLE_MARKER_INVALID", marker_error, "statement_md")
     else:
+        existing = [SampleInput.model_validate(item) for item in (version.samples or [])]
         try:
-            inline = embedded_samples(version.statement_md)
-            if inline and version.samples != _dump_samples(inline):
+            resolved = resolve_statement_samples(version.statement_md, existing)
+            if resolved and _dump_samples(resolved) != _dump_samples(existing):
                 add("SAMPLE_BLOCK_INVALID", "题面样例待同步，请重新编辑并发布", "statement_md")
         except ValueError as exc:
             add("SAMPLE_BLOCK_INVALID", str(exc), "statement_md")
@@ -767,6 +773,8 @@ def _dump_samples(samples: list[SampleInput]) -> list[dict[str, Any]]:
             "ordinal": idx + 1,
             "input": s.input,
             "output": s.output,
+            "title": s.title,
+            "ref": s.ref,
             "explanation": s.explanation,
         }
         for idx, s in enumerate(samples)

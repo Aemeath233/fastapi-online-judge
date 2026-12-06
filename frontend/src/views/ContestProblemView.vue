@@ -11,7 +11,6 @@ import {
   type SubmissionAccepted,
 } from '@/api/contests'
 import { ApiError } from '@/api/http'
-import { problemStatementSource } from '@/api/markdown'
 import { getLanguages, type Language } from '@/api/users'
 import CodeEditor from '@/components/CodeEditor.vue'
 import InlineSubmissionResult from '@/components/InlineSubmissionResult.vue'
@@ -62,7 +61,7 @@ const label = computed(() => String(route.params.label ?? ''))
 // 旧草稿仍按旧比赛上下文保存，避免写进新比赛的草稿键
 const draftContext = computed(() => `contest:${problem.value?.contest_id ?? contestId.value}`)
 
-const statement = computed(() => problem.value ? problemStatementSource(problem.value) : '')
+const statement = computed(() => problem.value?.statement_md ?? '')
 
 const availableLanguages = computed(() => languages.value
   .filter((item) => item.enabled)
@@ -100,9 +99,9 @@ function restoreDraft(followLoginLanguage = true): void {
   if (staged && (followLoginLanguage || staged.language === language.value) &&
     availableLanguages.value.some((item) => item.key === staged.language)) {
     language.value = staged.language
-    loadSource(problem.value.slug, staged.source, `contest:${problem.value.contest_id}`)
+    loadSource(staged.source)
   } else {
-    loadSource(problem.value.slug, undefined, `contest:${problem.value.contest_id}`)
+    loadSource()
   }
 }
 

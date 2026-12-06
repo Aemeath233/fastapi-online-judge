@@ -120,28 +120,6 @@ if __name__ == "__main__":
 `,
 }
 
-export function loadLegacyDraft(key: DraftKey, slug: string): string | null {
-  const user = key.userId ?? 'anon'
-  try {
-    return localStorage.getItem(`oj:draft:v1:${user}:${slug}:${key.language}:${key.context}`)
-  } catch {
-    return null
-  }
-}
-
-export function legacyPracticeDrafts(userId: string): { slug: string; language: string; source: string }[] {
-  const prefix = `oj:draft:v1:${userId}:`
-  try {
-    return Object.keys(localStorage).filter((key) => key.startsWith(prefix)).flatMap((key) => {
-      const [slug, language, context] = key.slice(prefix.length).split(':')
-      const source = localStorage.getItem(key)
-      return context === 'practice' && slug && language && source !== null ? [{ slug, language, source }] : []
-    })
-  } catch {
-    return []
-  }
-}
-
 
 const handoffKey = (problemId: string, context: string) => `oj:draft-login:${problemId}:${context}`
 interface LoginDraft {
@@ -418,7 +396,7 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
     return undefined
   }
 
-  function loadSource(legacySlug: string, anonymousSource?: string, legacyContext?: string): void {
+  function loadSource(anonymousSource?: string): void {
     flushDraft()
     undoSource.value = null
     recoverable.value = null
@@ -451,9 +429,6 @@ export function useProblemDraft(source: Ref<string>, getKey: () => DraftKey | nu
       } else if (saved !== anonymousSource) {
         recoverable.value = { source: anonymousSource, label: '登录前的草稿' }
       }
-    } else if (saved === null) {
-      const legacy = legacySlug && loadLegacyDraft({ ...key, context: legacyContext ?? key.context }, legacySlug)
-      if (legacy) recoverable.value = { source: legacy, label: '旧草稿' }
     }
   }
 

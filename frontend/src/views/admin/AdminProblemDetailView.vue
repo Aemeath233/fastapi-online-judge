@@ -6,7 +6,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { adminAttachmentPath, attachmentExtension, attachmentName, ATTACHMENT_EXTENSIONS, ATTACHMENT_IMAGES, readAttachment } from '@/api/attachments'
 import { listFeaturedLists, type FeaturedListSummary } from '@/api/featuredLists'
 import { ApiError } from '@/api/http'
-import { editableStatementSource, formatStatementSample, inspectStatementSamples, problemStatementSource, sampleMarkerError } from '@/api/markdown'
+import { formatInlineSampleSnippet, inspectStatementSamples, nextSampleNumber } from '@/api/markdown'
 import {
   DIFFICULTY_LABELS,
   PROBLEM_STATUS_LABELS,
@@ -142,9 +142,9 @@ const busy = computed(() => writing.value || attachmentReading.value)
 const existingAttachments = computed(() => (version.value?.attachments ?? []).filter(({ filename }) =>
   !removedAttachments.value.includes(filename)))
 const attachmentRows = computed(() => [...existingAttachments.value, ...stagedAttachments.value])
-const layout = computed(() => inspectStatementSamples(versionForm.statement_md))
-const previewSamples = computed(() => canEdit.value ? layout.value.samples : version.value?.samples ?? [])
-const layoutError = computed(() => layout.value.error || sampleMarkerError(versionForm.statement_md))
+const layout = computed(() => inspectStatementSamples(versionForm.statement_md, version.value?.samples ?? []))
+const previewSamples = computed(() => layout.value.samples.length ? layout.value.samples : version.value?.samples ?? [])
+const layoutError = computed(() => layout.value.error)
 const initialProblemForm = ref('')
 const initialVersionForm = ref('')
 const formChanged = computed(() => canEdit.value && (
@@ -245,9 +245,7 @@ function fillProblem(detail: AdminProblemDetail) {
 
 function fillVersion(detail: AdminVersionDetail) {
   version.value = detail
-  versionForm.statement_md = isArchived.value
-    ? problemStatementSource(detail)
-    : editableStatementSource(detail, detail.samples)
+  versionForm.statement_md = detail.statement_md
   versionForm.cpu_ms = detail.limits.cpu_ms
   versionForm.wall_ms = detail.limits.wall_ms
   versionForm.memory_bytes = detail.limits.memory_bytes
@@ -373,7 +371,7 @@ async function insertAttachment(filename: string, image: boolean) {
   field.setSelectionRange(start + text.length, start + text.length)
 }
 
-async function insertSample(): Promise<void> {
+async function insertTextAtLine(snippet: string, cursorOffset?: number): Promise<void> {
   const field = statementInput.value?.textarea
   if (!field) return
   const source = field.value
@@ -381,27 +379,35 @@ async function insertSample(): Promise<void> {
   const offset = lineEnd === -1 ? source.length : lineEnd
   const before = source.slice(0, offset)
   const after = source.slice(offset)
-  const sample = formatStatementSample({ input: '', output: '' })
   const prefix = before ? before + '\n\n' : ''
-  const updated = prefix + sample + (after ? '\n\n' + after : '\n')
-  const next = inspectStatementSamples(updated)
-  if (next.error || next.samples.length !== layout.value.samples.length + 1) {
-    ElMessage.warning(next.error || '请把光标放到正文的空行，再插入样例')
-    return
-  }
-  versionForm.statement_md = updated
+  versionForm.statement_md = prefix + snippet + (after ? '\n\n' + after : '\n')
   await nextTick()
-  const position = prefix.length + sample.indexOf('\n') + 1
+  const pos = prefix.length + (cursorOffset ?? snippet.length)
   field.focus()
-  field.setSelectionRange(position, position)
+  field.setSelectionRange(pos, pos)
+}
+
+async function insertSample(): Promise<void> {
+  const ordinal = nextSampleNumber(versionForm.statement_md)
+  const sample = formatInlineSampleSnippet(ordinal)
+  await insertTextAtLine(sample, sample.indexOf('\n') + 1)
+}
+
+async function insertSampleRef(): Promise<void> {
+  const snippet = '::sample[1 示例标题]'
+  await insertTextAtLine(snippet, snippet.indexOf('[') + 1)
 }
 
 async function publish() {
   const base = version.value
   if (!base || !canPublish.value || loading.value || busy.value) return
-  if (layoutError.value) {
+  const checked = inspectStatementSamples(versionForm.statement_md, base.samples ?? [], {
+    requireResolvedRefs: !selectedFile.value,
+  })
+  const blockingError = layoutError.value || checked.error
+  if (blockingError) {
     activeTab.value = 'content'
-    ElMessage.error(layoutError.value)
+    ElMessage.error(blockingError)
     return
   }
   const scope = captureScope(base.id)
@@ -616,18 +622,33 @@ onBeforeUnmount(() => {
               <el-form-item label="标题">
                 <el-input v-model="problemForm.title" />
               </el-form-item>
-              <el-form-item label="题面（Markdown）">
+              <el-form-item label="题面（Markdown，支持 ```input1 / ```output1 与 ::sample[1]）">
                 <div class="statement-field">
                   <div v-if="canEdit" class="statement-toolbar">
-                    <el-button size="small" @click="showStatementPreview = !showStatementPreview">
+                    <el-button size="small" class="mobile-preview-toggle" @click="showStatementPreview = !showStatementPreview">
                       {{ showStatementPreview ? '编辑正文' : '预览题面' }}
                     </el-button>
-                    <el-button v-if="!showStatementPreview" size="small" @click="insertSample">插入样例</el-button>
+                    <el-button v-if="!showStatementPreview" size="small" @click="insertSample">插入样例块</el-button>
+                    <el-button v-if="!showStatementPreview" size="small" @click="insertSampleRef">插入文件引用</el-button>
                   </div>
-                  <el-input v-if="canEdit && !showStatementPreview" ref="statementInput"
-                    v-model="versionForm.statement_md" type="textarea" :rows="14" />
-                  <ProblemStatement v-else class="preview" :markdown="versionForm.statement_md" :samples="previewSamples"
-                    :attachment-url="previewAttachment" />
+                  <div class="statement-split" :class="{ 'is-preview-only': showStatementPreview || !canEdit }">
+                    <el-input
+                      v-if="canEdit"
+                      ref="statementInput"
+                      v-model="versionForm.statement_md"
+                      type="textarea"
+                      :rows="18"
+                      class="statement-editor"
+                      :class="{ 'is-hidden-mobile': showStatementPreview }"
+                    />
+                    <ProblemStatement
+                      class="preview"
+                      :class="{ 'is-hidden-mobile': canEdit && !showStatementPreview }"
+                      :markdown="versionForm.statement_md"
+                      :samples="previewSamples"
+                      :attachment-url="previewAttachment"
+                    />
+                  </div>
                   <p v-if="layoutError" role="alert" class="state">{{ layoutError }}</p>
                 </div>
               </el-form-item>
@@ -708,6 +729,7 @@ onBeforeUnmount(() => {
                 <el-form-item label="比对方式">
                   <el-select v-model="versionForm.checker">
                     <el-option label="tokens（按空白分隔比较）" value="tokens" />
+                    <el-option label="float（浮点数容差 1e-6）" value="float" />
                     <el-option label="exact（逐字节）" value="exact" />
                   </el-select>
                 </el-form-item>
@@ -832,7 +854,34 @@ onBeforeUnmount(() => {
 .statement-field { display: grid; gap: 10px; width: 100%; min-width: 0; }
 .statement-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .statement-toolbar .el-button + .el-button { margin-left: 0; }
-.preview { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.statement-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+.statement-split.is-preview-only {
+  grid-template-columns: minmax(0, 1fr);
+}
+.statement-editor :deep(textarea) {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.preview {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  max-height: 520px;
+  overflow: auto;
+}
+.mobile-preview-toggle { display: none; }
+@media (max-width: 960px) {
+  .mobile-preview-toggle { display: inline-flex; }
+  .statement-split { grid-template-columns: minmax(0, 1fr); }
+  .is-hidden-mobile { display: none; }
+}
 
 .upload-row {
   display: flex;

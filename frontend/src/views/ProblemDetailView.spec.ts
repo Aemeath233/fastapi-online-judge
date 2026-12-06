@@ -274,19 +274,6 @@ describe('ProblemDetailView 草稿切换', () => {
     expect(editorValue(await mountView())).toBe('')
   })
 
-  it('旧草稿仅以恢复按钮出现，恢复后写入新键并可撤销', async () => {
-    localStorage.setItem('oj:draft:v1:1:a-plus-b:cpp17:practice', 'legacy-only')
-    const current = await mountView()
-    const original = editorValue(current)
-    expect(original).not.toBe('legacy-only')
-    expect(current.text()).not.toContain('legacy-only')
-    await current.findAll('button').find((button) => button.text() === '恢复旧草稿')!.trigger('click')
-    expect(editorValue(current)).toBe('legacy-only')
-    expect(localStorage.getItem(key('1', 'cpp17'))).toBe('legacy-only')
-    await current.findAll('button').find((button) => button.text() === '撤销恢复')!.trigger('click')
-    expect(editorValue(current)).toBe(original)
-  })
-
   it('存储拒绝写入时保留编辑内容并提示保存失败', async () => {
     const current = await mountView()
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

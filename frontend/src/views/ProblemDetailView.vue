@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
-import { problemStatementSource } from '@/api/markdown'
 import {
   DIFFICULTY_LABELS,
   getProblem,
@@ -66,7 +65,7 @@ let submitEpoch = 0
 let disposed = false
 let loadGeneration = 0
 
-const statement = computed(() => problem.value ? problemStatementSource(problem.value) : '')
+const statement = computed(() => problem.value?.statement_md ?? '')
 
 const availableLanguages = computed(() => languages.value
   .filter((item) => item.enabled)
@@ -106,9 +105,9 @@ function restoreDraft(followLoginLanguage = true): void {
   if (staged && (followLoginLanguage || staged.language === language.value) &&
     availableLanguages.value.some((item) => item.key === staged.language)) {
     language.value = staged.language
-    loadSource(problem.value.slug, staged.source)
+    loadSource(staged.source)
   } else {
-    loadSource(problem.value.slug)
+    loadSource()
   }
 }
 

@@ -1689,7 +1689,7 @@ export interface components {
              * Checker
              * @enum {string}
              */
-            checker: "tokens" | "exact";
+            checker: "tokens" | "exact" | "float";
             /** Allowed Languages */
             allowed_languages: string[];
             /** Test Suite Id */
@@ -1999,7 +1999,7 @@ export interface components {
              * Checker
              * @enum {string}
              */
-            checker: "tokens" | "exact";
+            checker: "tokens" | "exact" | "float";
             /** Allowed Languages */
             allowed_languages: string[];
             version: components["schemas"]["VersionRef"];
@@ -2653,7 +2653,7 @@ export interface components {
              * Checker
              * @enum {string}
              */
-            checker: "tokens" | "exact";
+            checker: "tokens" | "exact" | "float";
             /** Allowed Languages */
             allowed_languages: string[];
             version: components["schemas"]["VersionRef"];
@@ -2936,18 +2936,28 @@ export interface components {
             input: string;
             /** Output */
             output: string;
+            /** Title */
+            title?: string | null;
+            /** Ref */
+            ref?: string | null;
             /** Explanation */
             explanation?: string | null;
         };
         /**
          * SampleInput
-         * @description 写入侧样例：ordinal 由服务端按数组序 1..n 赋值。
+         * @description 写入侧样例：ordinal 由服务端按出现顺序 1..n 赋值；ref 标识引用自文件的数据点。
          */
         SampleInput: {
+            /** Ordinal */
+            ordinal?: number | null;
             /** Input */
             input: string;
             /** Output */
             output: string;
+            /** Title */
+            title?: string | null;
+            /** Ref */
+            ref?: string | null;
             /** Explanation */
             explanation?: string | null;
         };
@@ -3461,7 +3471,7 @@ export interface components {
             samples?: components["schemas"]["SampleInput"][] | null;
             limits?: components["schemas"]["Limits"] | null;
             /** Checker */
-            checker?: ("tokens" | "exact") | null;
+            checker?: ("tokens" | "exact" | "float") | null;
             /**
              * Allowed Languages
              * @deprecated

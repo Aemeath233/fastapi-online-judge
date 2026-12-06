@@ -326,11 +326,12 @@ describe('AdminProblemDetailView 页面归属', () => {
     }
   })
 
-  it('旧样例进入正文编辑，发布只提交这一份样例源文', async () => {
+  it('题面内嵌样例直接提交 statement_md，不回传 samples', async () => {
     mocks.adminGetProblem.mockResolvedValue(problem('1', false))
     mocks.adminGetVersion.mockResolvedValue({
-      ...versionDetail, status: 'published', statement_md: '正文\n\n[[samples]]\n\n提示',
-      samples: [{ ordinal: 1, input: '', output: '10', explanation: null }],
+      ...versionDetail, status: 'published',
+      statement_md: '正文\n\n~~~input1\n\n~~~\n\n~~~output1\n10\n~~~\n\n提示',
+      samples: [{ ordinal: 1, input: '', output: '10', title: null, ref: null, explanation: null }],
     })
     mocks.publishProblemEdit.mockResolvedValue(null)
     const wrapper = mountView()
@@ -338,7 +339,7 @@ describe('AdminProblemDetailView 页面归属', () => {
       await flushPromises()
       const editor = wrapper.get('textarea')
       expect(wrapper.findAll('textarea')).toHaveLength(1)
-      expect(editor.element.value.indexOf('oj-sample-output')).toBeLessThan(editor.element.value.indexOf('提示'))
+      expect(editor.element.value.indexOf('output1')).toBeLessThan(editor.element.value.indexOf('提示'))
       const changed = editor.element.value.replace('10', '11')
       await editor.setValue(changed)
       await buttonByText(wrapper, '发布')!.trigger('click')

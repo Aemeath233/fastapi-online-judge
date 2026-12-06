@@ -5507,7 +5507,8 @@
             "type": "string",
             "enum": [
               "tokens",
-              "exact"
+              "exact",
+              "float"
             ],
             "title": "Checker"
           },
@@ -6464,7 +6465,8 @@
             "type": "string",
             "enum": [
               "tokens",
-              "exact"
+              "exact",
+              "float"
             ],
             "title": "Checker"
           },
@@ -8359,7 +8361,8 @@
             "type": "string",
             "enum": [
               "tokens",
-              "exact"
+              "exact",
+              "float"
             ],
             "title": "Checker"
           },
@@ -9254,6 +9257,28 @@
             "type": "string",
             "title": "Output"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
           "explanation": {
             "anyOf": [
               {
@@ -9276,6 +9301,17 @@
       },
       "SampleInput": {
         "properties": {
+          "ordinal": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordinal"
+          },
           "input": {
             "type": "string",
             "title": "Input"
@@ -9283,6 +9319,28 @@
           "output": {
             "type": "string",
             "title": "Output"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
           },
           "explanation": {
             "anyOf": [
@@ -9302,7 +9360,7 @@
           "output"
         ],
         "title": "SampleInput",
-        "description": "写入侧样例：ordinal 由服务端按数组序 1..n 赋值。"
+        "description": "写入侧样例：ordinal 由服务端按出现顺序 1..n 赋值；ref 标识引用自文件的数据点。"
       },
       "SmtpSettingsRequest": {
         "properties": {
@@ -10911,7 +10969,8 @@
                 "type": "string",
                 "enum": [
                   "tokens",
-                  "exact"
+                  "exact",
+                  "float"
                 ]
               },
               {

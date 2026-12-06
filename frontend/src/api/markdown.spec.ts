@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { editableStatementSource, formatStatementSample, inspectStatementSamples, problemStatementSource, renderMarkdown, renderProblemStatement, renderSolutionMarkdown, sampleMarkerError } from '@/api/markdown'
+import { formatInlineSampleSnippet, inspectStatementSamples, nextSampleNumber, renderMarkdown, renderProblemStatement, renderSolutionMarkdown } from '@/api/markdown'
 
 describe('renderMarkdown XSS 清洗', () => {
   it('剥离 script / 内联事件 / 危险协议', () => {
@@ -141,36 +141,20 @@ describe('题面公式与样例位置', () => {
     expect(host.textContent).toContain('后续正文')
   })
 
-  it('样例只认顶层独立标记，标记两侧共享 Markdown 链接定义', () => {
+  it('::sample[ref] 只认顶层独立指令，指令两侧共享 Markdown 链接定义', () => {
     const statement = [
-      '```text', '[[samples]]', '```', '', '> [[samples]]', '',
-      '[说明][link]', '', '[[samples]]', '', '## 提示', '', '[link]: https://example.com',
+      '```text', '::sample[1]', '```', '', '行内 `::sample[1]` 保持原文。', '',
+      '[说明][link]', '', '::sample[1 基础示例]', '', '## 提示', '', '[link]: https://example.com',
     ].join('\n')
     const blocks = renderProblemStatement(statement)
-    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('<code class="language-text">[[samples]]')
-    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('<blockquote>')
-    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('href="https://example.com"')
-    expect(blocks[2] && "html" in blocks[2] && blocks[2].html).toContain('<h2>提示</h2>')
+    expect(blocks[0]).toMatchObject({ kind: 'html' })
+    expect(blocks[0] && 'html' in blocks[0] && blocks[0].html).toContain('<code class="language-text">::sample[1]')
+    expect(blocks[0] && 'html' in blocks[0] && blocks[0].html).toContain('<code>::sample[1]</code>')
+    expect(blocks[0] && 'html' in blocks[0] && blocks[0].html).toContain('href="https://example.com"')
+    expect(blocks[1]).toEqual({ kind: 'ref-sample', ordinal: 1, ref: '1', title: '基础示例' })
+    expect(blocks[2]).toMatchObject({ kind: 'html' })
+    expect(blocks[2] && 'html' in blocks[2] && blocks[2].html).toContain('<h2>提示</h2>')
   })
-
-  it('旧字段合并时保留输入输出，将提示放在样例下面', () => {
-    const source = problemStatementSource({
-      statement_md: '## 描述\n\n已有题面', input_spec_md: '无', output_spec_md: '输出整数', hint_md: '提示文本',
-    })
-    const blocks = renderProblemStatement(source)
-    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('<h2>描述</h2>')
-    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('输入格式')
-    expect(blocks[0] && "html" in blocks[0] && blocks[0].html).toContain('输出整数')
-    expect(blocks[2] && "html" in blocks[2] && blocks[2].html).toContain('提示文本')
-  })
-})
-
-
-it('作者保存时识别重复、嵌套或行内的标记，代码中的标记为字面值', () => {
-  for (const source of ['[[samples]]\n\n[[samples]]', '> [[samples]]', '- [[samples]]', '文字 [[samples]]']) {
-    expect(sampleMarkerError(source)).not.toBe('')
-  }
-  expect(sampleMarkerError('正文\n\n[[samples]]\n\n`[[samples]]`')).toBe('')
 })
 
 it('样例说明渲染公式并清洗不可信 HTML', () => {
@@ -181,48 +165,56 @@ it('样例说明渲染公式并清洗不可信 HTML', () => {
   expect(host.querySelector('img')).toBeNull()
 })
 
-it('多组正文样例按原位置显示，保留空输入、空行和说明', () => {
-  const first = formatStatementSample({ input: '', output: '10\n', explanation: '说明 $n$' })
-  const second = formatStatementSample({ input: '  1 2', output: '3' })
-  const statement = ['开头', first, '## 补充说明', second, '结尾'].join('\n\n')
-  expect(inspectStatementSamples(statement)).toEqual({
-    error: '',
-    samples: [
-      { ordinal: 1, input: '', output: '10\n', explanation: '说明 $n$' },
-      { ordinal: 2, input: '  1 2', output: '3', explanation: null },
-    ],
-  })
-  expect(renderProblemStatement(statement)).toEqual([
-    { html: expect.stringContaining('开头') },
-    { sampleOrdinal: 1 },
-    { html: expect.stringContaining('补充说明') },
-    { sampleOrdinal: 2 },
-    { html: expect.stringContaining('结尾') },
+it('相邻与分隔的 Hydro 编号围栏按原位置渲染，且可与 ::sample[ref] 混排', () => {
+  const blankSnippet = formatInlineSampleSnippet(1)
+  expect(blankSnippet).toContain('```input1')
+  expect(blankSnippet).toContain('```output1')
+  const statement = [
+    '开头',
+    '```input1 空输入\n\n```\n\n```output1\n10\n\n```',
+    '## 数据范围',
+    '```input2 分离样本\n  1 2\n```',
+    '中间文字',
+    '```output2\n3\n```',
+    '::sample[edge 边界测试]',
+    '结尾',
+  ].join('\n\n')
+  const inspected = inspectStatementSamples(statement, [
+    { ordinal: 1, ref: 'edge', title: null, input: '100 200\n', output: '300\n', explanation: null },
+  ])
+  expect(inspected.error).toBe('')
+  expect(inspected.samples).toEqual([
+    { ordinal: 1, input: '', output: '10\n', title: '空输入', ref: null, explanation: null },
+    { ordinal: 2, input: '  1 2', output: '3', title: '分离样本', ref: null, explanation: null },
+    { ordinal: 3, input: '100 200\n', output: '300\n', title: '边界测试', ref: 'edge', explanation: null },
+  ])
+  expect(nextSampleNumber(statement)).toBe(3)
+
+  const blocks = renderProblemStatement(statement)
+  expect(blocks).toEqual([
+    { kind: 'html', html: expect.stringContaining('开头') },
+    { kind: 'inline-pair', ordinal: 1, id: 1, title: '空输入', input: '', output: '10\n' },
+    { kind: 'html', html: expect.stringContaining('数据范围') },
+    { kind: 'inline-input', ordinal: 2, id: 2, title: '分离样本', input: '  1 2' },
+    { kind: 'html', html: expect.stringContaining('中间文字') },
+    { kind: 'inline-output', ordinal: 2, id: 2, title: '分离样本', output: '3' },
+    { kind: 'ref-sample', ordinal: 3, ref: 'edge', title: '边界测试' },
+    { kind: 'html', html: expect.stringContaining('结尾') },
   ])
 })
 
-it('转换旧样例时保留原位置、回车和反引号', () => {
-  const original = [{ ordinal: 1, input: '1\r\n', output: '', explanation: null },
-    { ordinal: 2, input: '```', output: '2', explanation: null }]
-  const source = editableStatementSource({
-    statement_md: '正文\n\n[[samples]]\n\n提示',
-    input_spec_md: '', output_spec_md: '', hint_md: null,
-  }, original)
-  expect(inspectStatementSamples(source).samples).toEqual(original)
-  expect(renderProblemStatement(source)).toEqual([
-    { html: expect.stringContaining('正文') },
-    { sampleOrdinal: 1 },
-    { sampleOrdinal: 2 },
-    { html: expect.stringContaining('提示') },
-  ])
-})
-
-it('拒绝落单输出、未闭合围栏、嵌套样例和混用旧标记', () => {
-  const sample = formatStatementSample({ input: '', output: '10' })
+it('拒绝缺配对、未闭合、嵌套、编号超限、重复引用与缺失引用', () => {
   for (const source of [
-    '~~~oj-sample-output\n10\n~~~',
-    '~~~oj-sample-input\n1',
-    sample.split('\n').map((line) => '> ' + line).join('\n'),
-    sample + '\n\n[[samples]]',
-  ]) expect(inspectStatementSamples(source).error).toContain('样例')
+    '```output1\n10\n```',
+    '```input1\n1',
+    '> ```input1\n> 1\n> ```\n\n> ```output1\n> 2\n> ```',
+    '```input21\n1\n```\n\n```output21\n1\n```',
+    '::sample[1]\n\n::sample[1]',
+    '行内文字 ::sample[1]',
+    '> ::sample[1]',
+  ]) {
+    expect(inspectStatementSamples(source).error).not.toBe('')
+  }
+  expect(inspectStatementSamples('::sample[missing]', [], { requireResolvedRefs: true }).error).toContain('missing')
+  expect(inspectStatementSamples('::sample[missing]').error).toBe('')
 })

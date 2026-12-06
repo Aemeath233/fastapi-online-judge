@@ -146,8 +146,8 @@ async function upload(files: File[]): Promise<void> {
     :close-on-press-escape="!pending"
   >
     <p class="description">
-      校验通过后直接发布，默认公开。题包可包含题面附件和精选题单编号。
-      <a href="/examples/problem-package-v1.zip" download>下载示例</a>
+      上传 V2 整题 ZIP，校验通过后立即发布。支持在题面中用 <code>```input1</code>/<code>```output1</code> 或 <code>::sample[1]</code> 直接引用测试数据。
+      <a href="/examples/problem-package-v2.zip" download>下载 V2 示例（含 AI 造题指南）</a>
     </p>
     <input
       ref="input"

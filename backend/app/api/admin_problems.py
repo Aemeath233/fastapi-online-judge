@@ -343,10 +343,7 @@ async def admin_import_problem(
                 version=version,
                 body=UpdateVersionRequest(
                     statement_md=outcome["statement_md"],
-                    input_spec_md=config.input_spec_md,
-                    output_spec_md=config.output_spec_md,
-                    hint_md=config.hint_md,
-                    samples=config.samples,
+                    samples=outcome["samples"],
                     limits=config.limits,
                     checker=config.checker,
                     test_suite_id=suite.id,

@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   draftStorageKey,
   LANGUAGE_TEMPLATES,
-  legacyPracticeDrafts,
   loadDraft,
   loadPreferredLanguage,
   recentPracticeDrafts,
@@ -54,8 +53,7 @@ describe('本地草稿隔离', () => {
     expect(loadPreferredLanguage('2')).toBeNull()
   })
 
-  it('继续做题按稳定 ID 恢复最近语言，旧版 Slug 草稿可单独查看', () => {
-    localStorage.setItem('oj:draft:v1:1:legacy:python3:practice', 'print(42)')
+  it('继续做题按稳定 ID 恢复最近语言', () => {
     localStorage.setItem(draftStorageKey({ ...base, problemId: '2' }), 'another draft')
     localStorage.setItem(draftStorageKey(base), 'int main() {}')
     const current = { ...base, language: 'python3' }
@@ -68,7 +66,6 @@ describe('本地草稿隔离', () => {
       ['1', 'python3'],
       ['2', 'cpp17'],
     ])
-    expect(legacyPracticeDrafts('1')).toEqual([{ slug: 'legacy', language: 'python3', source: 'print(42)' }])
     localStorage.removeItem(draftStorageKey(current))
     expect(recentPracticeDrafts('1').find(({ problemId }) => problemId === base.problemId)?.language).toBe('cpp17')
   })

@@ -195,9 +195,14 @@ onMounted(() => {
   align-items: center;
   padding: clamp(24px, 4.5vw, 56px);
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 54%, #312e81 100%);
+  background: linear-gradient(135deg, #0c4a6e 0%, #0284c7 56%, #0369a1 100%);
   color: #f8fafc;
   box-shadow: var(--shadow-lg);
+}
+
+:global(:root[data-theme='dark']) .home-hero {
+  background: linear-gradient(135deg, #0f1d2c 0%, #10324c 58%, #132a40 100%);
+  border: 1px solid var(--line);
 }
 
 .hero-glow {
@@ -213,7 +218,7 @@ onMounted(() => {
   height: 320px;
   top: -110px;
   right: 12%;
-  background: rgb(96 165 250 / 28%);
+  background: rgb(125 211 252 / 24%);
 }
 
 .hero-glow--b {
@@ -221,7 +226,7 @@ onMounted(() => {
   height: 260px;
   bottom: -100px;
   left: -40px;
-  background: rgb(129 140 248 / 22%);
+  background: rgb(56 189 248 / 18%);
   animation-delay: -5.5s;
 }
 
@@ -250,7 +255,7 @@ onMounted(() => {
   border-radius: 999px;
   background: rgb(255 255 255 / 12%);
   border: 1px solid rgb(255 255 255 / 18%);
-  color: #dbeafe;
+  color: #e0f2fe;
   font-size: 0.78rem;
   font-weight: 600;
   backdrop-filter: blur(8px);
@@ -267,7 +272,7 @@ onMounted(() => {
 .hero-intro p {
   max-width: 29rem;
   margin: 18px 0 0;
-  color: #cbd5e1;
+  color: #e0f2fe;
   line-height: 1.75;
   font-size: 1rem;
 }
@@ -281,11 +286,11 @@ onMounted(() => {
 }
 
 .hero-primary {
-  --accent: #ffffff;
-  --accent-strong: #eff6ff;
-  --brand-gradient: linear-gradient(135deg, #ffffff, #eff6ff);
-  --on-accent: #1e3a8a;
-  --accent-glow: rgb(255 255 255 / 26%);
+  --btn-primary-bg: #ffffff;
+  --btn-primary-hover: #f0f9ff;
+  --btn-primary-border: transparent;
+  --on-accent: #0369a1;
+  --accent-glow: rgb(255 255 255 / 22%);
   min-height: 44px;
   padding: 10px 20px;
   border-radius: 12px;
@@ -309,7 +314,7 @@ onMounted(() => {
   border-radius: 12px;
   border: 1px solid rgb(255 255 255 / 22%);
   background: rgb(255 255 255 / 8%);
-  color: #eff6ff;
+  color: #f0f9ff;
   font-size: 0.875rem;
   font-weight: 650;
   text-decoration: none;

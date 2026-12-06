@@ -27,17 +27,25 @@ from pydantic_core import ErrorDetails
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.schemas.attachment import ATTACHMENT_COUNT, ATTACHMENT_FILE_BYTES, ATTACHMENT_TOTAL_BYTES
-from app.schemas.problem import ProblemPackageConfig
+from app.schemas.problem import ProblemPackageConfig, SampleInput
 from app.services.attachments import file_extension, image_type
 from app.services.manifest_schema import MANIFEST_SCHEMA
-from app.services.statement_layout import embedded_samples, sample_marker_error
+from app.services.statement_layout import (
+    SampleDirective,
+    parse_statement,
+    resolve_statement_samples,
+)
 
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_IMPORT_CASE_PATH = re.compile(r"tests/([0-9]{3})\.(in|out)")
+_IMPORT_CASE_PATH = re.compile(r"tests/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.(in|out)")
+_IMPORT_SAMPLE_PATH = re.compile(r"samples/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.(in|out)")
+_NATURAL_PART_RE = re.compile(r"([0-9]+)")
 _IMPORT_TEXT_LIMIT = 256 * 1024
 _IMPORT_DOCUMENTS = ("problem.json", "statement.md")
-_IMPORT_README = "README.md"
+_IMPORT_DOCS_OPTIONAL = ("README.md", "AI_GUIDE.md")
 _ATTACHMENT_ROOT = "attachments/"
+_SAMPLE_ROOT = "samples/"
+_MAX_SAMPLES = 20
 _CHUNK = 65536
 #: 未引用文件告警上限（避免报告体失控）
 _MAX_WARNINGS = 100
@@ -212,19 +220,80 @@ def _file_meta(path: Path) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
+def _natural_key(name: str) -> list[tuple[int, int | str]]:
+    """自然排序键：把连续数字段按整数比较，其余按小写文本比较（1, 2, 10）。"""
+    parts: list[tuple[int, int | str]] = []
+    for seg in _NATURAL_PART_RE.split(name.casefold()):
+        if not seg:
+            continue
+        if seg.isdigit():
+            parts.append((0, int(seg)))
+        else:
+            parts.append((1, seg))
+    return parts
+
+
+def _read_zip_text(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    limits: PackageLimits,
+    counters: dict[str, int],
+    *,
+    max_bytes: int = _IMPORT_TEXT_LIMIT,
+) -> str:
+    """在内存流中校验大小、压缩率与 UTF-8，不落盘临时文件。"""
+    if info.file_size > max_bytes or info.file_size > limits.file_max_bytes:
+        cap = min(max_bytes, limits.file_max_bytes)
+        _raise(_too_large(f"文件为 {info.file_size} 字节，上限为 {cap} 字节", info.filename))
+    chunks: list[bytes] = []
+    file_bytes = 0
+    try:
+        with zf.open(info) as src:
+            while chunk := src.read(_CHUNK):
+                file_bytes += len(chunk)
+                counters["total_bytes"] += len(chunk)
+                cap = min(max_bytes, limits.file_max_bytes)
+                if file_bytes > cap:
+                    _raise(_too_large(f"文件解压大小超过 {cap} 字节。", info.filename))
+                if counters["total_bytes"] > limits.total_max_bytes:
+                    msg = f"解压总量超过 {limits.total_max_bytes} 字节。"
+                    _raise(_too_large(msg, info.filename))
+                if file_bytes > limits.ratio_floor_bytes:
+                    ratio = file_bytes / max(1, info.compress_size)
+                    if ratio > limits.ratio_max:
+                        msg = (
+                            f"解压体积已达压缩后体积的 {ratio:g} 倍，"
+                            f"上限为 {limits.ratio_max} 倍。"
+                        )
+                        _raise(_too_large(msg, info.filename))
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, EOFError, RuntimeError, ZlibError) as exc:
+        raise _invalid(
+            "SCHEMA_VIOLATION", "此文件无法解压，请检查源文件并重新打包。", info.filename
+        ) from exc
+    try:
+        text = b"".join(chunks).decode("utf-8-sig")
+    except UnicodeDecodeError:
+        _raise(_invalid("SCHEMA_VIOLATION", "文件必须使用 UTF-8 编码", info.filename))
+    if "\x00" in text or any(0xD800 <= ord(ch) <= 0xDFFF for ch in text):
+        _raise(_invalid("SCHEMA_VIOLATION", "文件内容包含 NUL 或无效 Unicode 字符", info.filename))
+    return text
+
+
 def _read_import_package(
     zf: zipfile.ZipFile,
     entries: dict[str, zipfile.ZipInfo],
     extract_dir: Path,
     limits: PackageLimits,
     counters: dict[str, int],
-) -> tuple[ProblemPackageConfig, str, bytes, list[tuple[str, bytes]]]:
+) -> tuple[ProblemPackageConfig, str, list[SampleInput], bytes, list[tuple[str, bytes]], set[str]]:
     cases: set[str] = set()
+    file_samples: set[str] = set()
     attachment_entries = []
     for name, entry in entries.items():
         if entry.orig_filename != name:
             _raise(_invalid("PATH_INVALID", "ZIP 条目名包含 NUL 或不规范分隔符", name))
-        if name in ("tests/", _ATTACHMENT_ROOT) and entry.is_dir():
+        if name in ("tests/", _SAMPLE_ROOT, _ATTACHMENT_ROOT) and entry.is_dir():
             if stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFDIR):
                 _raise(_invalid("FILE_TYPE_INVALID", "必须是普通目录", name))
             continue
@@ -233,7 +302,7 @@ def _read_import_package(
             zipfile.ZIP_DEFLATED,
         ):
             _raise(_invalid("FILE_TYPE_INVALID", "仅支持普通未加密的 ZIP 条目", name))
-        if name in _IMPORT_DOCUMENTS or name == _IMPORT_README:
+        if name in _IMPORT_DOCUMENTS or name in _IMPORT_DOCS_OPTIONAL:
             continue
         if name.startswith(_ATTACHMENT_ROOT):
             filename = name.removeprefix(_ATTACHMENT_ROOT)
@@ -250,40 +319,34 @@ def _read_import_package(
                 )
             attachment_entries.append((filename, entry))
             continue
-        match = _IMPORT_CASE_PATH.fullmatch(name)
-        if match is None or match[1] == "000":
-            _raise(
-                _invalid(
-                    "PATH_INVALID",
-                    "文件位置或命名不对。请直接打包文件，"
-                    "测试点使用 tests/001.in 和 tests/001.out 这样的成对文件名。",
-                    name,
-                )
+        if match := _IMPORT_CASE_PATH.fullmatch(name):
+            _check_regular_entry(entry, name)
+            cases.add(match[1])
+            continue
+        if sample_match := _IMPORT_SAMPLE_PATH.fullmatch(name):
+            _check_regular_entry(entry, name)
+            file_samples.add(sample_match[1])
+            continue
+        _raise(
+            _invalid(
+                "PATH_INVALID",
+                "文件位置或命名不对。请将文件直接放在 ZIP 根目录，"
+                "测试点放在 tests/ 下按同名 .in/.out 配对（如 1.in 与 1.out）。",
+                name,
             )
-        cases.add(match[1])
+        )
 
     documents: dict[str, str] = {}
-    for name in (*_IMPORT_DOCUMENTS, _IMPORT_README):
+    for name in _IMPORT_DOCUMENTS:
         info = entries.get(name)
         if info is None:
-            if name == _IMPORT_README:
-                continue
             _raise(_invalid("SCHEMA_VIOLATION", "ZIP 根目录缺少必需文件", name))
-        if info.file_size > _IMPORT_TEXT_LIMIT:
-            _raise(_too_large(f"文件为 {info.file_size} 字节，上限为 256 KiB", name))
         _check_regular_entry(info, name)
-        target = extract_dir / name
-        _extract_file(zf, info, target, limits, counters)
-        try:
-            documents[name] = target.read_bytes().decode("utf-8-sig")
-        except UnicodeDecodeError:
-            _raise(_invalid("SCHEMA_VIOLATION", "文件必须使用 UTF-8", name))
-        finally:
-            target.unlink(missing_ok=True)
+        documents[name] = _read_zip_text(zf, info, limits, counters)
 
     statement = documents["statement.md"]
-    if not statement.strip() or "\x00" in statement:
-        _raise(_invalid("SCHEMA_VIOLATION", "题面为空白或包含 NUL 字符", "statement.md"))
+    if not statement.strip():
+        _raise(_invalid("SCHEMA_VIOLATION", "题面不能为空白", "statement.md"))
     try:
         values = json.loads(documents["problem.json"], object_pairs_hook=_unique_json_object)
     except json.JSONDecodeError as exc:
@@ -311,12 +374,18 @@ def _read_import_package(
         _raise(
             _invalid(
                 "SCHEMA_VIOLATION",
-                '请填写整数 1，例如 "format_version": 1。',
+                '请填写整数 2，例如 "format_version": 2。',
                 "problem.json.format_version",
             )
         )
-    if values["format_version"] != 1:
-        _raise(_invalid("FORMAT_UNSUPPORTED", "整题包仅支持版本 1", "problem.json.format_version"))
+    if values["format_version"] != 2:
+        _raise(
+            _invalid(
+                "FORMAT_UNSUPPORTED",
+                "整题包仅支持 V2（format_version: 2）",
+                "problem.json.format_version",
+            )
+        )
     try:
         config = ProblemPackageConfig.model_validate(values, strict=True, extra="forbid")
     except ValidationError as exc:
@@ -337,22 +406,28 @@ def _read_import_package(
                 for issue in exc.errors(include_input=False, include_url=False)
             ],
         ) from None
-    if not cases:
+
+    ordered_cases = sorted(cases, key=_natural_key)
+    if not ordered_cases:
         _raise(
-            _invalid("CASE_COUNT_ZERO", "至少放入一组测试点，例如 001.in 和 001.out。", "tests/")
+            _invalid(
+                "CASE_COUNT_ZERO",
+                "至少放入一组测试点，例如 tests/1.in 和 tests/1.out。",
+                "tests/",
+            )
         )
-    if len(cases) > limits.max_cases:
+    if len(ordered_cases) > limits.max_cases:
         _raise(
             _invalid(
                 "TOO_MANY_CASES",
-                f"检测到 {len(cases)} 个测试点，上限为 {limits.max_cases} 个。",
+                f"检测到 {len(ordered_cases)} 个测试点，上限为 {limits.max_cases} 个。",
                 "tests/",
             )
         )
     missing = []
-    for key in sorted(cases):
+    for key in ordered_cases:
         input_path, answer_path = f"tests/{key}.in", f"tests/{key}.out"
-        if input_path not in entries and input_path + "/" not in entries:
+        if input_path not in entries or entries[input_path].is_dir():
             missing.append(
                 {
                     "code": "CASE_FILE_MISSING",
@@ -360,7 +435,7 @@ def _read_import_package(
                     "message": f"缺少输入文件，请补上与 {answer_path} 配对的文件。",
                 }
             )
-        if answer_path not in entries and answer_path + "/" not in entries:
+        if answer_path not in entries or entries[answer_path].is_dir():
             missing.append(
                 {
                     "code": "CASE_ANSWER_MISSING",
@@ -371,11 +446,106 @@ def _read_import_package(
     if missing:
         _raise(PackageError("TEST_SUITE_INVALID", "测试点文件未配对", 422, missing))
 
+    ordered_file_samples = sorted(file_samples, key=_natural_key)
+    missing_samples = []
+    for key in ordered_file_samples:
+        in_path, out_path = f"samples/{key}.in", f"samples/{key}.out"
+        if in_path not in entries or entries[in_path].is_dir():
+            missing_samples.append(
+                {
+                    "code": "SAMPLE_FILE_MISSING",
+                    "path": in_path,
+                    "message": f"缺少样例输入文件，请补上与 {out_path} 配对的文件。",
+                }
+            )
+        if out_path not in entries or entries[out_path].is_dir():
+            missing_samples.append(
+                {
+                    "code": "SAMPLE_FILE_MISSING",
+                    "path": out_path,
+                    "message": f"缺少样例输出文件，请补上与 {in_path} 配对的文件。",
+                }
+            )
+    if missing_samples:
+        _raise(PackageError("TEST_SUITE_INVALID", "样例文件未配对", 422, missing_samples))
+
+    try:
+        layout = parse_statement(statement)
+    except ValueError as exc:
+        _raise(_invalid("SAMPLE_BLOCK_INVALID", str(exc), "statement.md"))
+
+    file_sample_pool: list[SampleInput] = []
+    referenced_sample_keys: set[str] = set()
+    case_key_lookup = {key.casefold(): key for key in ordered_cases}
+    sample_key_lookup = {key.casefold(): key for key in ordered_file_samples}
+    extra_sample_paths: set[str] = set()
+
+    for key in ordered_file_samples:
+        in_path, out_path = f"samples/{key}.in", f"samples/{key}.out"
+        extra_sample_paths.update((in_path, out_path))
+
+    for item in layout.items:
+        if not isinstance(item, SampleDirective):
+            continue
+        norm_ref = item.ref.casefold()
+        if sample_key := sample_key_lookup.get(norm_ref):
+            in_path, out_path = f"samples/{sample_key}.in", f"samples/{sample_key}.out"
+        elif case_key := case_key_lookup.get(norm_ref):
+            in_path, out_path = f"tests/{case_key}.in", f"tests/{case_key}.out"
+        else:
+            _raise(
+                _invalid(
+                    "SAMPLE_REF_MISSING",
+                    f"第 {item.line} 行：引用的样例 `{item.ref}` 在 samples/ 与 tests/ "
+                    "中均不存在（需同时存在 .in 与 .out）",
+                    "statement.md",
+                )
+            )
+        referenced_sample_keys.add(norm_ref)
+        in_text = _read_zip_text(zf, entries[in_path], limits, counters)
+        out_text = _read_zip_text(zf, entries[out_path], limits, counters)
+        file_sample_pool.append(
+            SampleInput(input=in_text, output=out_text, title=item.title, ref=item.ref)
+        )
+
+    try:
+        resolved_samples = resolve_statement_samples(statement, file_sample_pool)
+    except ValueError as exc:
+        _raise(_invalid("SAMPLE_BLOCK_INVALID", str(exc), "statement.md"))
+
+    # 未在正文显式写 ::sample[...] 的 samples/ 独立文件样例，也自动追加到末尾
+    for key in ordered_file_samples:
+        if key.casefold() in referenced_sample_keys:
+            continue
+        in_text = _read_zip_text(zf, entries[f"samples/{key}.in"], limits, counters)
+        out_text = _read_zip_text(zf, entries[f"samples/{key}.out"], limits, counters)
+        resolved_samples.append(SampleInput(input=in_text, output=out_text, ref=key))
+
+    if not resolved_samples:
+        _raise(
+            _invalid(
+                "SAMPLE_BLOCK_INVALID",
+                "至少需要一组样例：请在 statement.md 中使用 ```input1 / ```output1 "
+                "或 ::sample[1]（引用 tests/ 或 samples/）",
+                "statement.md",
+            )
+        )
+    if len(resolved_samples) > _MAX_SAMPLES:
+        _raise(
+            _invalid(
+                "SAMPLE_BLOCK_INVALID",
+                f"题面与 samples/ 合计最多包含 {_MAX_SAMPLES} 组样例",
+                "statement.md",
+            )
+        )
+    for idx, sample in enumerate(resolved_samples, start=1):
+        sample.ordinal = idx
+
     manifest = {
         "format_version": 1,
         "cases": [
             {"id": key, "input": f"tests/{key}.in", "answer": f"tests/{key}.out"}
-            for key in sorted(cases)
+            for key in ordered_cases
         ],
     }
     if len(attachment_entries) > ATTACHMENT_COUNT:
@@ -408,7 +578,14 @@ def _read_import_package(
         attachments.append((filename, content))
     if attachments:
         (extract_dir / _ATTACHMENT_ROOT).rmdir()
-    return config, statement, json.dumps(manifest, separators=(",", ":")).encode(), attachments
+    return (
+        config,
+        statement,
+        resolved_samples,
+        json.dumps(manifest, separators=(",", ":")).encode(),
+        attachments,
+        extra_sample_paths,
+    )
 
 
 def _config_issue(issue: ErrorDetails) -> str:
@@ -537,27 +714,15 @@ def validate_package(
         extract_dir.mkdir(parents=True, exist_ok=True)
         counters = {"total_bytes": 0}
         metadata: dict[str, Any] = {}
+        extra_sample_paths: set[str] = set()
         if import_problem:
-            config, statement, manifest_bytes, attachments = _read_import_package(
-                zf, by_name, extract_dir, limits, counters
+            config, statement, resolved_samples, manifest_bytes, attachments, extra_sample_paths = (
+                _read_import_package(zf, by_name, extract_dir, limits, counters)
             )
-            if marker_error := sample_marker_error(statement):
-                _raise(_invalid("SAMPLE_MARKER_INVALID", marker_error, "statement.md"))
-            try:
-                inline = embedded_samples(statement)
-            except ValueError as exc:
-                _raise(_invalid("SAMPLE_BLOCK_INVALID", str(exc), "statement.md"))
-            if inline:
-                if config.samples:
-                    _raise(
-                        _invalid("SAMPLE_BLOCK_INVALID", "样例仅填写一处", "problem.json.samples")
-                    )
-                config.samples = inline
-            elif not config.samples:
-                _raise(_invalid("SCHEMA_VIOLATION", "至少需要一组样例", "problem.json.samples"))
             metadata = {
                 "problem_config": config,
                 "statement_md": statement,
+                "samples": resolved_samples,
                 "attachments": attachments,
             }
             (extract_dir / "manifest.json").write_bytes(manifest_bytes)
@@ -720,8 +885,9 @@ def validate_package(
         warnings: list[dict[str, str]] = []
         referenced = set(ref_norm)
         if import_problem:
-            referenced.update((*_IMPORT_DOCUMENTS, _IMPORT_README))
+            referenced.update((*_IMPORT_DOCUMENTS, *_IMPORT_DOCS_OPTIONAL))
             referenced.update(_ATTACHMENT_ROOT + filename for filename, _ in attachments)
+            referenced.update(extra_sample_paths)
         overflow = 0
         for info in infos:
             if info.is_dir() or info.filename == "manifest.json" or info.filename in referenced:

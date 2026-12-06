@@ -16,14 +16,42 @@ const props = defineProps<{
 const copiedKey = ref<string | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 
-const body = computed(() => renderProblemStatement(props.markdown, (filename) =>
-  props.attachmentUrl ? props.attachmentUrl(filename) :
-    props.attachmentBase ? `${props.attachmentBase}/${encodeURIComponent(filename)}` : undefined,
-).map((block) => {
-  if ('html' in block) return block
-  const legacy = block.sampleOrdinal === null
-  return { legacy, samples: legacy ? props.samples : props.samples.filter(({ ordinal }) => ordinal === block.sampleOrdinal) }
-}))
+const blocks = computed(() =>
+  renderProblemStatement(props.markdown, (filename) =>
+    props.attachmentUrl
+      ? props.attachmentUrl(filename)
+      : props.attachmentBase
+        ? `${props.attachmentBase}/${encodeURIComponent(filename)}`
+        : undefined,
+  ),
+)
+
+function findSampleByRef(refKey: string, ordinal: number) {
+  const lower = refKey.toLowerCase()
+  return (
+    props.samples.find((s) => s.ref?.toLowerCase() === lower) ??
+    (/^\d+$/.test(refKey) ? props.samples.find((s) => String(s.ordinal) === refKey) : undefined) ??
+    props.samples.find((s) => s.ordinal === ordinal)
+  )
+}
+
+const unplacedSamples = computed(() => {
+  const placedInlineOrdinals = new Set<number>()
+  const placedRefs = new Set<string>()
+  for (const block of blocks.value) {
+    if (block.kind === 'inline-pair' || block.kind === 'inline-input') {
+      placedInlineOrdinals.add(block.ordinal)
+    } else if (block.kind === 'ref-sample') {
+      placedRefs.add(block.ref.toLowerCase())
+      placedInlineOrdinals.add(block.ordinal)
+    }
+  }
+  return props.samples.filter((sample) => {
+    if (sample.ref && placedRefs.has(sample.ref.toLowerCase())) return false
+    if (placedInlineOrdinals.has(sample.ordinal)) return false
+    return true
+  })
+})
 
 async function copy(text: string, label: string, key: string): Promise<void> {
   try {
@@ -44,40 +72,140 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 
 <template>
   <div class="problem-statement">
-    <template v-for="(block, index) in body" :key="index">
-      <div v-if="'html' in block" v-show="block.html" class="markdown" v-html="block.html" />
-      <section v-else-if="block.samples.length" class="sample-section" aria-label="样例">
-        <h2 v-if="block.legacy">样例</h2>
-        <el-card v-for="sample in block.samples" :key="sample.ordinal" class="sample" shadow="never">
+    <template v-for="(block, index) in blocks" :key="index">
+      <div v-if="block.kind === 'html'" v-show="block.html" class="markdown" v-html="block.html" />
+
+      <section v-else-if="block.kind === 'inline-pair'" class="sample-section" aria-label="样例">
+        <el-card class="sample" shadow="never">
           <div class="sample-head">
-            <strong>样例 {{ sample.ordinal }}</strong>
+            <strong>
+              样例 {{ block.ordinal }}
+              <span v-if="block.title" class="sample-subtitle">· {{ block.title }}</span>
+            </strong>
             <div class="sample-actions">
               <el-button
                 size="small"
-                :class="{ 'is-copied': copiedKey === `in-${sample.ordinal}` }"
-                @click="copy(sample.input, '输入', `in-${sample.ordinal}`)"
+                :class="{ 'is-copied': copiedKey === `in-${block.ordinal}` }"
+                @click="copy(block.input, '输入', `in-${block.ordinal}`)"
               >
-                <OjIcon :name="copiedKey === `in-${sample.ordinal}` ? 'check' : 'copy'" :size="13" />
-                <span>{{ copiedKey === `in-${sample.ordinal}` ? '已复制' : '复制输入' }}</span>
+                <OjIcon :name="copiedKey === `in-${block.ordinal}` ? 'check' : 'copy'" :size="13" />
+                <span>{{ copiedKey === `in-${block.ordinal}` ? '已复制' : '复制输入' }}</span>
               </el-button>
               <el-button
                 size="small"
-                :class="{ 'is-copied': copiedKey === `out-${sample.ordinal}` }"
-                @click="copy(sample.output, '输出', `out-${sample.ordinal}`)"
+                :class="{ 'is-copied': copiedKey === `out-${block.ordinal}` }"
+                @click="copy(block.output, '输出', `out-${block.ordinal}`)"
               >
-                <OjIcon :name="copiedKey === `out-${sample.ordinal}` ? 'check' : 'copy'" :size="13" />
-                <span>{{ copiedKey === `out-${sample.ordinal}` ? '已复制' : '复制输出' }}</span>
+                <OjIcon :name="copiedKey === `out-${block.ordinal}` ? 'check' : 'copy'" :size="13" />
+                <span>{{ copiedKey === `out-${block.ordinal}` ? '已复制' : '复制输出' }}</span>
               </el-button>
             </div>
           </div>
           <div class="sample-body">
-            <div><p class="caption">输入</p><pre>{{ sample.input }}</pre></div>
-            <div><p class="caption">输出</p><pre>{{ sample.output }}</pre></div>
+            <div><p class="caption">输入</p><pre>{{ block.input }}</pre></div>
+            <div><p class="caption">输出</p><pre>{{ block.output }}</pre></div>
           </div>
-          <div v-if="sample.explanation" class="markdown explanation" v-html="renderSolutionMarkdown(sample.explanation)" />
         </el-card>
       </section>
+
+      <section v-else-if="block.kind === 'inline-input' || block.kind === 'inline-output'" class="sample-section" aria-label="样例">
+        <el-card class="sample" shadow="never">
+          <div class="sample-head">
+            <strong>
+              样例 {{ block.ordinal }} · {{ block.kind === 'inline-input' ? '输入' : '输出' }}
+              <span v-if="block.title" class="sample-subtitle">（{{ block.title }}）</span>
+            </strong>
+            <div class="sample-actions">
+              <el-button
+                size="small"
+                :class="{ 'is-copied': copiedKey === `${block.kind}-${block.ordinal}` }"
+                @click="copy(block.kind === 'inline-input' ? block.input : block.output, block.kind === 'inline-input' ? '输入' : '输出', `${block.kind}-${block.ordinal}`)"
+              >
+                <OjIcon :name="copiedKey === `${block.kind}-${block.ordinal}` ? 'check' : 'copy'" :size="13" />
+                <span>{{ copiedKey === `${block.kind}-${block.ordinal}` ? '已复制' : (block.kind === 'inline-input' ? '复制输入' : '复制输出') }}</span>
+              </el-button>
+            </div>
+          </div>
+          <pre class="single-pre">{{ block.kind === 'inline-input' ? block.input : block.output }}</pre>
+        </el-card>
+      </section>
+
+      <section v-else-if="block.kind === 'ref-sample'" class="sample-section" aria-label="样例">
+        <template v-for="matched in [findSampleByRef(block.ref, block.ordinal)]" :key="block.ref">
+          <el-card v-if="matched" class="sample" shadow="never">
+            <div class="sample-head">
+              <strong>
+                样例 {{ matched.ordinal }}
+                <span v-if="block.title || matched.title" class="sample-subtitle">· {{ block.title ?? matched.title }}</span>
+              </strong>
+              <div class="sample-actions">
+                <el-button
+                  size="small"
+                  :class="{ 'is-copied': copiedKey === `in-${matched.ordinal}` }"
+                  @click="copy(matched.input, '输入', `in-${matched.ordinal}`)"
+                >
+                  <OjIcon :name="copiedKey === `in-${matched.ordinal}` ? 'check' : 'copy'" :size="13" />
+                  <span>{{ copiedKey === `in-${matched.ordinal}` ? '已复制' : '复制输入' }}</span>
+                </el-button>
+                <el-button
+                  size="small"
+                  :class="{ 'is-copied': copiedKey === `out-${matched.ordinal}` }"
+                  @click="copy(matched.output, '输出', `out-${matched.ordinal}`)"
+                >
+                  <OjIcon :name="copiedKey === `out-${matched.ordinal}` ? 'check' : 'copy'" :size="13" />
+                  <span>{{ copiedKey === `out-${matched.ordinal}` ? '已复制' : '复制输出' }}</span>
+                </el-button>
+              </div>
+            </div>
+            <div class="sample-body">
+              <div><p class="caption">输入</p><pre>{{ matched.input }}</pre></div>
+              <div><p class="caption">输出</p><pre>{{ matched.output }}</pre></div>
+            </div>
+            <div v-if="matched.explanation" class="markdown explanation" v-html="renderSolutionMarkdown(matched.explanation)" />
+          </el-card>
+          <div v-else class="ref-placeholder">
+            引用样例 <code>{{ block.ref }}</code>
+            <span v-if="block.title">· {{ block.title }}</span>
+            <span class="placeholder-hint">（需由题包中的 samples/ 或 tests/ 提供）</span>
+          </div>
+        </template>
+      </section>
     </template>
+
+    <section v-if="unplacedSamples.length" class="sample-section" aria-label="样例">
+      <h2>样例</h2>
+      <el-card v-for="sample in unplacedSamples" :key="sample.ordinal" class="sample" shadow="never">
+        <div class="sample-head">
+          <strong>
+            样例 {{ sample.ordinal }}
+            <span v-if="sample.title" class="sample-subtitle">· {{ sample.title }}</span>
+          </strong>
+          <div class="sample-actions">
+            <el-button
+              size="small"
+              :class="{ 'is-copied': copiedKey === `in-${sample.ordinal}` }"
+              @click="copy(sample.input, '输入', `in-${sample.ordinal}`)"
+            >
+              <OjIcon :name="copiedKey === `in-${sample.ordinal}` ? 'check' : 'copy'" :size="13" />
+              <span>{{ copiedKey === `in-${sample.ordinal}` ? '已复制' : '复制输入' }}</span>
+            </el-button>
+            <el-button
+              size="small"
+              :class="{ 'is-copied': copiedKey === `out-${sample.ordinal}` }"
+              @click="copy(sample.output, '输出', `out-${sample.ordinal}`)"
+            >
+              <OjIcon :name="copiedKey === `out-${sample.ordinal}` ? 'check' : 'copy'" :size="13" />
+              <span>{{ copiedKey === `out-${sample.ordinal}` ? '已复制' : '复制输出' }}</span>
+            </el-button>
+          </div>
+        </div>
+        <div class="sample-body">
+          <div><p class="caption">输入</p><pre>{{ sample.input }}</pre></div>
+          <div><p class="caption">输出</p><pre>{{ sample.output }}</pre></div>
+        </div>
+        <div v-if="sample.explanation" class="markdown explanation" v-html="renderSolutionMarkdown(sample.explanation)" />
+      </el-card>
+    </section>
   </div>
 </template>
 
@@ -114,7 +242,8 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 }
 .markdown :deep(.katex-display) { overflow-x: auto; overflow-y: hidden; padding-block: 0.15em; }
 .markdown :deep(pre),
-.sample-body pre {
+.sample-body pre,
+.single-pre {
   max-width: 100%;
   margin: 0;
   padding: 10px 12px;
@@ -125,16 +254,17 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   font-family: var(--mono);
   font-size: 0.86rem;
 }
-.sample-section { margin-block: 18px; }
+.single-pre { margin-top: 10px; }
+.sample-section { margin-block: 14px; }
 .sample-section:last-child { margin-bottom: 0; }
-.sample-section h2 { margin: 0; font-size: 1.08rem; font-weight: 750; }
+.sample-section h2 { margin: 0 0 8px; font-size: 1.08rem; font-weight: 750; }
 .sample {
-  margin-top: 12px;
   border-radius: 12px;
   --el-card-padding: 14px;
   --el-card-border-color: var(--line);
   transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
+.sample + .sample { margin-top: 12px; }
 .sample:hover {
   border-color: var(--line-strong);
   box-shadow: var(--shadow-xs);
@@ -149,6 +279,10 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
 .sample-head {
   justify-content: space-between;
   font-size: 0.875rem;
+}
+.sample-subtitle {
+  color: var(--muted);
+  font-weight: 500;
 }
 .sample-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .sample-actions :deep(.el-button > span) {
@@ -173,6 +307,21 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
   margin: 6px 0;
   color: var(--muted);
   font-size: 0.8125rem;
+}
+.ref-placeholder {
+  padding: 12px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  color: var(--ink-secondary);
+  font-size: 13px;
+}
+.ref-placeholder code {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+.placeholder-hint {
+  color: var(--muted);
 }
 @media (max-width: 480px) {
   .sample-body { grid-template-columns: minmax(0, 1fr); }

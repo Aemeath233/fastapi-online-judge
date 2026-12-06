@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from app.core.config import get_settings
@@ -49,6 +50,7 @@ async def _run_trial_case(
         output_path, error_path = execution.output_paths
         output_names: tuple[str, ...]
         error_names: tuple[str, ...]
+        files: list[Any]
         if execution.name == "windows":
             args = [*execution.shell, *spec.run_argv, ">", output_path, "2>", error_path]
             files = [

@@ -12,7 +12,7 @@ from app.schemas.common import BigId, PositiveBigId, UTCDateTime
 Difficulty = Literal["easy", "medium", "hard"]
 Visibility = Literal["private", "public"]
 ProblemStatus = Literal["draft", "published", "archived"]
-Checker = Literal["tokens", "exact"]
+Checker = Literal["tokens", "exact", "float"]
 VersionStatus = Literal["draft", "published"]
 PracticeStatus = Literal["solved", "attempted", "unattempted"]
 
@@ -99,14 +99,19 @@ class Sample(BaseModel):
     ordinal: int
     input: str
     output: str
+    title: str | None = None
+    ref: str | None = None
     explanation: str | None = None
 
 
 class SampleInput(BaseModel):
-    """写入侧样例：ordinal 由服务端按数组序 1..n 赋值。"""
+    """写入侧样例：ordinal 由服务端按出现顺序 1..n 赋值；ref 标识引用自文件的数据点。"""
 
+    ordinal: int | None = None
     input: str
     output: str
+    title: str | None = None
+    ref: str | None = None
     explanation: str | None = None
 
 
@@ -232,16 +237,11 @@ class CreateProblemRequest(BaseModel):
 
 
 class ProblemPackageConfig(CreateProblemRequest):
-    format_version: Literal[1]
+    format_version: Literal[2]
     visibility: Visibility = "public"
     featured_list_ids: FeaturedListIds = Field(default_factory=list)
-    input_spec_md: str = ""
-    output_spec_md: str = ""
-    hint_md: str | None = None
-    samples: list[SampleInput] = Field(default_factory=list, max_length=20)
     limits: Limits = Field(default_factory=Limits)
     checker: Checker = "tokens"
-    allowed_languages: list[str] | None = Field(default=None, deprecated=True)
 
     @field_validator("title")
     @classmethod

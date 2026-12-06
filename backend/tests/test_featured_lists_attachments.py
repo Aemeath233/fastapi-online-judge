@@ -57,7 +57,7 @@ async def test_featured_import_editor_and_contest_attachment_snapshot(admin, cli
     problem = response["problem"]
     problem_id, version = problem["id"], problem["published_version"]["id"]
     assert problem["featured_list_ids"] == lists
-    assert response["report"]["file_count"] == 4
+    assert response["report"]["file_count"] == 6
     assert (await client.get(PUBLIC)).json()["items"] == [
         {"id": first, "name": "入门题", "total": 1},
         {"id": second, "name": "第一周", "total": 1},
