@@ -13,6 +13,7 @@ import AnimatedNumber from '@/components/AnimatedNumber.vue'
 import OjIcon from '@/components/OjIcon.vue'
 import RecentPractice from '@/components/RecentPractice.vue'
 import SubmissionActivity from '@/components/SubmissionActivity.vue'
+import { avatarInitial, avatarStyle } from '@/composables/avatar'
 import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
@@ -47,8 +48,10 @@ const isAdminSelf = computed(
 
 const isSelf = computed(() => profile.value?.user.username === store.user?.username)
 
-function avatarInitial(name: string | undefined): string {
-  return name?.trim().slice(0, 1).toUpperCase() || 'U'
+function safeWebsiteHref(value: string | null | undefined): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : null
 }
 
 function formatTime(value: string | null): string {
@@ -119,11 +122,35 @@ watch(
     <template v-else-if="myProfile">
       <header class="head oj-stagger" style="--stagger: 0">
         <div class="who-wrap">
-          <span class="profile-avatar" aria-hidden="true">{{ avatarInitial(myProfile.user.nickname || myProfile.user.username) }}</span>
+          <span
+            class="profile-avatar"
+            :style="avatarStyle(myProfile.user.avatar_color)"
+            aria-hidden="true"
+          >
+            {{ avatarInitial(myProfile.user.nickname || myProfile.user.username) }}
+          </span>
           <div class="who">
             <h1 class="page-title">{{ myProfile.user.nickname }}</h1>
             <p class="username">@{{ myProfile.user.username }}</p>
             <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
+            <div
+              v-if="myProfile.user.organization || myProfile.user.default_language || safeWebsiteHref(myProfile.user.website)"
+              class="who-pills"
+            >
+              <span v-if="myProfile.user.organization" class="who-pill">{{ myProfile.user.organization }}</span>
+              <span v-if="myProfile.user.default_language" class="who-pill">偏好语言：{{ myProfile.user.default_language }}</span>
+              <a
+                v-if="safeWebsiteHref(myProfile.user.website)"
+                class="who-pill link"
+                :href="safeWebsiteHref(myProfile.user.website)!"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>{{ myProfile.user.website }}</span>
+                <OjIcon name="arrow-up-right" :size="12" />
+              </a>
+            </div>
+            <p v-if="myProfile.user.bio" class="bio-text">{{ myProfile.user.bio }}</p>
           </div>
         </div>
         <div class="head-actions">
@@ -181,11 +208,35 @@ watch(
     <template v-else-if="profile">
       <header class="head oj-stagger" style="--stagger: 0">
         <div class="who-wrap">
-          <span class="profile-avatar" aria-hidden="true">{{ avatarInitial(profile.user.nickname || profile.user.username) }}</span>
+          <span
+            class="profile-avatar"
+            :style="avatarStyle(profile.user.avatar_color)"
+            aria-hidden="true"
+          >
+            {{ avatarInitial(profile.user.nickname || profile.user.username) }}
+          </span>
           <div class="who">
             <h1 class="page-title">{{ profile.user.nickname }}</h1>
             <p class="username">@{{ profile.user.username }}</p>
             <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
+            <div
+              v-if="profile.user.organization || profile.user.default_language || safeWebsiteHref(profile.user.website)"
+              class="who-pills"
+            >
+              <span v-if="profile.user.organization" class="who-pill">{{ profile.user.organization }}</span>
+              <span v-if="profile.user.default_language" class="who-pill">偏好语言：{{ profile.user.default_language }}</span>
+              <a
+                v-if="safeWebsiteHref(profile.user.website)"
+                class="who-pill link"
+                :href="safeWebsiteHref(profile.user.website)!"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>{{ profile.user.website }}</span>
+                <OjIcon name="arrow-up-right" :size="12" />
+              </a>
+            </div>
+            <p v-if="profile.user.bio" class="bio-text">{{ profile.user.bio }}</p>
           </div>
         </div>
         <div class="head-actions">
@@ -347,6 +398,41 @@ watch(
   margin: 0;
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+.who-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.who-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.who-pill.link:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.bio-text {
+  margin: 8px 0 0;
+  color: var(--ink-secondary);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  max-width: 60ch;
 }
 
 .section-heading {

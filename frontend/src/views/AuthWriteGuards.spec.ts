@@ -12,8 +12,10 @@ import SettingsView from '@/views/SettingsView.vue'
 const mocks = vi.hoisted(() => ({
   register: vi.fn(),
   login: vi.fn(),
+  updateProfile: vi.fn(),
   updateNickname: vi.fn(),
   changePassword: vi.fn(),
+  write: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
   success: vi.fn(),
@@ -26,24 +28,39 @@ const mocks = vi.hoisted(() => ({
     role: 'user' as const,
     status: 'active' as const,
     created_at: '2026-11-06T00:00:00.000Z',
+    bio: null,
+    organization: null,
+    website: null,
+    default_language: null,
+    avatar_color: null,
   },
 }))
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
     user: mocks.user,
+    sessionGeneration: 1,
     isAuthenticated: true,
     isAdmin: false,
     register: mocks.register,
     login: mocks.login,
+    updateProfile: mocks.updateProfile,
     updateNickname: mocks.updateNickname,
     changePassword: mocks.changePassword,
+    write: mocks.write,
   }),
 }))
 
 vi.mock('@/api/auth', () => ({
   getEmailStatus: async () => ({ verification_required: false, available: false }),
   getVerifiedEmail: async () => ({ email: null, verified_at: null }),
+  getActiveSessions: async () => ({ items: [], total: 0 }),
+  revokeOtherSessions: vi.fn(),
+  revokeSession: vi.fn(),
+}))
+
+vi.mock('@/api/users', () => ({
+  getLanguages: async () => ({ items: [] }),
 }))
 
 vi.mock('vue-router', async () => {
@@ -95,6 +112,9 @@ function globalStubs() {
       'el-input': ElInputStub,
       'el-button': ElButtonStub,
       'el-card': { template: '<section><slot name="header" /><slot /></section>' },
+      'el-select': { template: '<select><slot /></select>' },
+      'el-option': true,
+      'el-switch': true,
       'el-alert': true,
       RouterLink: true,
     },
@@ -112,8 +132,10 @@ function deferred<T>() {
 beforeEach(() => {
   mocks.register.mockReset()
   mocks.login.mockReset()
+  mocks.updateProfile.mockReset()
   mocks.updateNickname.mockReset()
   mocks.changePassword.mockReset()
+  mocks.write.mockReset()
   mocks.push.mockReset()
   mocks.replace.mockReset()
   mocks.success.mockReset()
@@ -178,19 +200,21 @@ describe('设置页写操作防重入', () => {
   it('保存资料与修改密码各自在途时只发一次', async () => {
     const profilePending = deferred<unknown>()
     const passwordPending = deferred<boolean>()
-    mocks.updateNickname.mockReturnValue(profilePending.promise)
+    mocks.updateProfile.mockReturnValue(profilePending.promise)
     mocks.changePassword.mockReturnValue(passwordPending.promise)
     const wrapper = mount(SettingsView, { global: globalStubs() })
+    await flushPromises()
 
     const forms = wrapper.findAll('form')
     await forms[0].trigger('submit')
     await forms[0].trigger('submit')
-    expect(mocks.updateNickname).toHaveBeenCalledOnce()
+    expect(mocks.updateProfile).toHaveBeenCalledOnce()
 
-    const inputs = wrapper.findAll('input')
-    await inputs[2].setValue('OldP7!2026')
-    await inputs[3].setValue('NewP7!2026')
-    await inputs[4].setValue('NewP7!2026')
+    await wrapper.get('[role="tab"]:last-child').trigger('click')
+    const pwdInputs = forms[1].findAll('input')
+    await pwdInputs[0].setValue('OldP7!2026')
+    await pwdInputs[1].setValue('NewP7!2026')
+    await pwdInputs[2].setValue('NewP7!2026')
     await forms[1].trigger('submit')
     await forms[1].trigger('submit')
     expect(mocks.changePassword).toHaveBeenCalledOnce()

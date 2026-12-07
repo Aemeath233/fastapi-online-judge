@@ -191,6 +191,11 @@ Verdict 语义与方案 §8.1 一致：
 | `role` | `role` | 否 | |
 | `status` | `account_status` | 否 | |
 | `created_at` | string(RFC3339 UTC) | 否 | |
+| `bio` | string \| null | 是 | 个人简介，最多 160 字符 |
+| `organization` | string \| null | 是 | 学校 / 组织 / 班级，最多 64 字符 |
+| `website` | string \| null | 是 | 个人主页 / GitHub 链接（仅 `http://` 或 `https://`），最多 200 字符 |
+| `default_language` | string \| null | 是 | 默认编程语言 `language_key`，最多 32 字符 |
+| `avatar_color` | `"sky" \| "indigo" \| "emerald" \| "amber" \| "rose" \| "violet" \| "slate"` \| null | 是 | 头像主色标识 |
 
 **PublicProfile**（`GET /users/{username}`）
 
@@ -215,7 +220,10 @@ Verdict 语义与方案 §8.1 一致：
 | POST | `/auth/change-password` | `{current_password, new_password}` | 204 | 登录；撤销该用户全部会话（含当前），客户端回登录页 |
 | POST | `/auth/reset-password/complete` | `{token, new_password}` | 204 | 匿名 + CSRF；令牌一次性，成功后撤销该用户全部会话 |
 | GET | `/users/me` | — | 200 `MeResponse` | 登录 |
-| PATCH | `/users/me` | `{nickname?}` | 200 `MeResponse` | 登录；V1 仅允许改昵称，用户名不可修改 [可逆] |
+| PATCH | `/users/me` | `{nickname?, bio?, organization?, website?, default_language?, avatar_color?}` | 200 `MeResponse` | 登录；用户名不可修改，部分字段可置 `null` 清空 |
+| GET | `/auth/sessions` | — | 200 `{items: ActiveSessionItem[], total}` | 登录；`Cache-Control: private, no-store`，仅返回未过期的本人会话（含 `is_current`） |
+| DELETE | `/auth/sessions/others` | — | 200 `{revoked: int}` | 登录 + CSRF；撤销除当前会话外的全部本人会话 |
+| DELETE | `/auth/sessions/{session_id}` | — | 204 | 登录 + CSRF；撤销本人非当前会话（不存在/非本人 404，指向当前会话 409 `CONFLICT`） |
 | GET | `/users/{username}` | — | 200 `PublicProfile` / 404 | 公开；按资格过滤 |
 
 认证响应的 `session_binding` 为当前 Cookie 会话的不可逆标识，仅比较归属，不能用于认证。轮换 Cookie 后标识改变。CSRF 响应同时给出所属 `user_id`（预会话为 `null`）。前端只接受原操作身份及会话匹配的令牌。会话读取禁止缓存。

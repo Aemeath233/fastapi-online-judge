@@ -262,6 +262,86 @@ async def test_update_me_and_profile_visibility(client: httpx.AsyncClient):
     assert r.status_code == 200 and r.json()["user"]["nickname"] == "新昵称"
     assert (await client.get("/api/v1/users/nobody")).status_code == 404
 
+    r = await write(
+        client,
+        "PATCH",
+        "/api/v1/users/me",
+        json={
+            "bio": "专注于图论与动态规划",
+            "organization": "计算机学院",
+            "website": "https://github.com/judy-oj",
+            "default_language": "cpp17",
+            "avatar_color": "sky",
+        },
+    )
+    assert r.status_code == 200
+    updated = r.json()["user"]
+    assert updated["bio"] == "专注于图论与动态规划"
+    assert updated["organization"] == "计算机学院"
+    assert updated["website"] == "https://github.com/judy-oj"
+    assert updated["default_language"] == "cpp17"
+    assert updated["avatar_color"] == "sky"
+
+    public_user = (await client.get("/api/v1/users/judy")).json()["user"]
+    assert public_user["bio"] == "专注于图论与动态规划"
+    assert public_user["organization"] == "计算机学院"
+    assert public_user["website"] == "https://github.com/judy-oj"
+    assert public_user["avatar_color"] == "sky"
+
+    bad_url = await write(
+        client, "PATCH", "/api/v1/users/me", json={"website": "javascript:alert(1)"}
+    )
+    assert bad_url.status_code == 422
+    bad_lang = await write(
+        client, "PATCH", "/api/v1/users/me", json={"default_language": "unknown-lang"}
+    )
+    assert bad_lang.status_code == 422
+
+    cleared = await write(
+        client, "PATCH", "/api/v1/users/me", json={"bio": "", "website": None}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["user"]["bio"] is None
+    assert cleared.json()["user"]["website"] is None
+
+
+async def test_session_list_and_revoke_other_sessions(client: httpx.AsyncClient):
+    await register(client, "lina")
+    transport = httpx.ASGITransport(app=client._transport.app)  # type: ignore[union-attr]
+    async with (
+        httpx.AsyncClient(transport=transport, base_url="http://testserver") as second,
+        httpx.AsyncClient(transport=transport, base_url="http://testserver") as outsider,
+    ):
+        assert (await login(second, "lina")).status_code == 200
+        await register(outsider, "mike")
+
+        listed = await client.get("/api/v1/auth/sessions")
+        assert listed.status_code == 200
+        assert listed.headers["cache-control"] == "private, no-store"
+        body = listed.json()
+        assert body["total"] == 2
+        current = next(item for item in body["items"] if item["is_current"])
+        other = next(item for item in body["items"] if not item["is_current"])
+
+        # 不能用此接口下线当前会话，也不能下线他人会话
+        self_del = await write(client, "DELETE", f"/api/v1/auth/sessions/{current['id']}")
+        assert self_del.status_code == 409
+        cross_del = await write(outsider, "DELETE", f"/api/v1/auth/sessions/{other['id']}")
+        assert cross_del.status_code == 404
+
+        # 下线其他单条会话后，该会话立即失效
+        ok_del = await write(client, "DELETE", f"/api/v1/auth/sessions/{other['id']}")
+        assert ok_del.status_code == 204
+        assert (await second.get("/api/v1/auth/me")).status_code == 401
+        assert (await _me(client)).status_code == 200
+
+        # 再登录一次并用 others 批量下线
+        assert (await login(second, "lina")).status_code == 200
+        bulk = await write(client, "DELETE", "/api/v1/auth/sessions/others")
+        assert bulk.status_code == 200 and bulk.json() == {"revoked": 1}
+        assert (await second.get("/api/v1/auth/me")).status_code == 401
+        assert (await _me(client)).status_code == 200
+
 
 # ---------- 限流 ----------
 

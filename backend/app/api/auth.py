@@ -13,6 +13,8 @@ from app.core.errors import AppError
 from app.core.ratelimit import enforce_rate_limit
 from app.models import UserSession
 from app.schemas.auth import (
+    ActiveSessionItem,
+    ActiveSessionsResponse,
     ChangePasswordRequest,
     CsrfResponse,
     EmailBindRequest,
@@ -24,6 +26,7 @@ from app.schemas.auth import (
     LoginRequest,
     RegisterRequest,
     ResetPasswordCompleteRequest,
+    RevokeOtherSessionsResponse,
     UserEnvelope,
     VerifiedEmailResponse,
 )
@@ -200,6 +203,48 @@ async def logout(request: Request, response: Response, db: DbSession, user: Curr
 async def auth_me(request: Request, response: Response, user: CurrentUser) -> UserEnvelope:
     response.headers["Cache-Control"] = "private, no-store"
     return _envelope(user, request.state.session_row)
+
+
+@router.get("/sessions", response_model=ActiveSessionsResponse)
+async def list_sessions(
+    request: Request, response: Response, db: DbSession, user: CurrentUser
+) -> ActiveSessionsResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    current_id = request.state.session_row.id
+    rows = await auth_service.list_active_sessions(db, user.id)
+    rows.sort(key=lambda row: (row.id != current_id,))
+    items = [
+        ActiveSessionItem(
+            id=row.id,
+            created_at=row.created_at,
+            last_seen_at=row.last_seen_at,
+            expires_at=row.expires_at,
+            is_current=row.id == current_id,
+        )
+        for row in rows
+    ]
+    return ActiveSessionsResponse(items=items, total=len(items))
+
+
+@router.delete("/sessions/others", response_model=RevokeOtherSessionsResponse)
+async def delete_other_sessions(
+    request: Request, db: DbSession, user: CurrentUser
+) -> RevokeOtherSessionsResponse:
+    revoked = await auth_service.revoke_other_sessions(
+        db, user.id, request.state.session_row.id
+    )
+    await db.commit()
+    return RevokeOtherSessionsResponse(revoked=revoked)
+
+
+@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_session(
+    session_id: int, request: Request, db: DbSession, user: CurrentUser
+) -> None:
+    await auth_service.revoke_session_by_id(
+        db, user.id, session_id, request.state.session_row.id
+    )
+    await db.commit()
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)

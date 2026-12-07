@@ -114,3 +114,20 @@ class AdminResetCredentialsResponse(BaseModel):
 class AdminUserActionResponse(BaseModel):
     user_id: str
     status: Literal["active", "disabled"]
+
+
+class ActiveSessionItem(BaseModel):
+    id: BigId
+    created_at: UTCDateTime
+    last_seen_at: UTCDateTime
+    expires_at: UTCDateTime
+    is_current: bool
+
+
+class ActiveSessionsResponse(BaseModel):
+    items: list[ActiveSessionItem]
+    total: int
+
+
+class RevokeOtherSessionsResponse(BaseModel):
+    revoked: int

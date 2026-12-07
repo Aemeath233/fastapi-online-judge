@@ -21,6 +21,11 @@ class User(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     email: Mapped[str | None] = mapped_column(String(254), unique=True)
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    bio: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    organization: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    website: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    default_language: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    avatar_color: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     sessions: Mapped[list[UserSession]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True

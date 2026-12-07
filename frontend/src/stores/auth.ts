@@ -362,14 +362,14 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  async function updateNickname(nickname: string): Promise<MeResponse | null> {
+  async function updateProfile(body: authApi.UpdateMeRequest): Promise<MeResponse | null> {
     const ticket = currentTicket()
     try {
       const resp = await write(
         (csrf) =>
           apiFetch<MeResponse>('/users/me', {
             method: 'PATCH',
-            body: { nickname },
+            body,
             csrf,
             notifyUnauthorized: false,
           }),
@@ -386,6 +386,10 @@ export const useAuthStore = defineStore('auth', () => {
       }
       throw error
     }
+  }
+
+  function updateNickname(nickname: string): Promise<MeResponse | null> {
+    return updateProfile({ nickname })
   }
 
   return {
@@ -406,6 +410,7 @@ export const useAuthStore = defineStore('auth', () => {
     changePassword,
     resetPassword,
     resetEmailPassword,
+    updateProfile,
     updateNickname,
     expireSession,
   }

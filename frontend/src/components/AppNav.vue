@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
 import OjIcon, { type OjIconName } from '@/components/OjIcon.vue'
+import { avatarStyle } from '@/composables/avatar'
 import { setTheme, siteTheme, type SiteTheme } from '@/composables/theme'
 import { useAuthStore } from '@/stores/auth'
 
@@ -206,7 +207,7 @@ onBeforeUnmount(() => {
             @keydown.esc="closeMenus()"
           >
             <summary class="menu-trigger whoami" :title="displayName()">
-              <span class="avatar-badge" aria-hidden="true">{{ initialChar() }}</span>
+              <span class="avatar-badge" aria-hidden="true" :style="avatarStyle(store.user?.avatar_color)">{{ initialChar() }}</span>
               <span class="whoami-name">{{ displayName() }}</span>
               <OjIcon name="chevron-down" :size="14" class="caret" />
             </summary>

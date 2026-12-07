@@ -152,7 +152,11 @@ async function load(slug: string): Promise<void> {
     languages.value = langs?.items ?? []
     const allowed = availableLanguages.value.map((item) => item.key)
     const requested = typeof route.query?.lang === 'string' ? route.query.lang : ''
-    const preferred = allowed.includes(requested) ? requested : loadPreferredLanguage(store.user?.id ?? null)
+    const localPref = loadPreferredLanguage(store.user?.id ?? null)
+    const accountPref = store.user?.default_language ?? ''
+    const preferred = allowed.includes(requested)
+      ? requested
+      : (localPref && allowed.includes(localPref) ? localPref : accountPref)
     language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? ''
     restoreDraft()
   } catch (error) {

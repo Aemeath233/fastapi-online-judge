@@ -7,6 +7,10 @@ export type User = components['schemas']['User']
 export type MeResponse = components['schemas']['MeResponse']
 export type PublicProfile = components['schemas']['PublicProfile']
 export type UserEnvelope = components['schemas']['UserEnvelope']
+export type UpdateMeRequest = components['schemas']['UpdateMeRequest']
+export type ActiveSessionItem = components['schemas']['ActiveSessionItem']
+export type ActiveSessionsResponse = components['schemas']['ActiveSessionsResponse']
+export type RevokeOtherSessionsResponse = components['schemas']['RevokeOtherSessionsResponse']
 export type CsrfResponse = components['schemas']['CsrfResponse']
 export type EmailVerification = Pick<
   components['schemas']['EmailBindRequest'],
@@ -77,6 +81,33 @@ export function getMyProfile(options: UnauthorizedOptions = {}): Promise<MeRespo
   return apiFetch<MeResponse>('/users/me', options)
 }
 
-export function updateMyProfile(body: { nickname?: string }): Promise<MeResponse> {
+export function updateMyProfile(body: UpdateMeRequest): Promise<MeResponse> {
   return apiFetch<MeResponse>('/users/me', { method: 'PATCH', body })
+}
+
+export function getActiveSessions(options: UnauthorizedOptions = {}): Promise<ActiveSessionsResponse> {
+  return apiFetch<ActiveSessionsResponse>('/auth/sessions', { cache: 'no-store', ...options })
+}
+
+export function revokeOtherSessions(
+  csrf: string,
+  options: UnauthorizedOptions = {},
+): Promise<RevokeOtherSessionsResponse> {
+  return apiFetch<RevokeOtherSessionsResponse>('/auth/sessions/others', {
+    method: 'DELETE',
+    csrf,
+    ...options,
+  })
+}
+
+export function revokeSession(
+  sessionId: string,
+  csrf: string,
+  options: UnauthorizedOptions = {},
+): Promise<void> {
+  return apiFetch<void>(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    csrf,
+    ...options,
+  })
 }

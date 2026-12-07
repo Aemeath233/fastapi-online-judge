@@ -7,6 +7,8 @@ import EmailCodeFields from '@/components/EmailCodeFields.vue'
 import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
+const emit = defineEmits<{ bound: [email: string | null] }>()
+
 const store = useAuthStore()
 const email = ref<Awaited<ReturnType<typeof getVerifiedEmail>> | null>(null)
 const available = ref(false)
@@ -36,6 +38,7 @@ async function load() {
     if (current !== generation) return
     email.value = record
     available.value = status.available
+    emit('bound', record.email ?? null)
   } catch (cause) {
     if (current !== generation) return
     if (cause instanceof ApiError && cause.status === 401) store.expireSession()
@@ -64,6 +67,7 @@ async function save() {
     password.value = ''
     proof.value = null
     notice.value = '邮箱已绑定。'
+    emit('bound', result.email ?? null)
   } catch (cause) {
     if (current !== generation) return
     if (

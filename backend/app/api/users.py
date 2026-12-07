@@ -17,6 +17,7 @@ from app.schemas.user import (
     UpdateMeRequest,
 )
 from app.schemas.user import User as UserSchema
+from app.services import language_service
 from app.services import stats as stats_service
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -51,10 +52,38 @@ async def get_my_activity(
 
 @router.patch("/me", response_model=MeResponse)
 async def update_me(body: UpdateMeRequest, db: DbSession, user: CurrentUser) -> MeResponse:
-    if body.nickname is not None:
+    fields = body.model_fields_set
+    if "nickname" in fields:
+        if body.nickname is None:
+            raise AppError(
+                "VALIDATION_ERROR",
+                "昵称不能为空",
+                422,
+                details={"fields": [{"field": "body.nickname", "message": "昵称不能为空"}]},
+            )
         user.nickname = body.nickname
+    if "default_language" in fields:
+        if body.default_language is not None:
+            enabled = await language_service.enabled_keys(db)
+            if body.default_language not in enabled:
+                raise AppError(
+                    "VALIDATION_ERROR",
+                    "所选默认语言不可用",
+                    422,
+                    details={
+                        "fields": [
+                            {"field": "body.default_language", "message": "所选默认语言不可用"}
+                        ]
+                    },
+                )
+        user.default_language = body.default_language
+    for attr in ("bio", "organization", "website", "avatar_color"):
+        if attr in fields:
+            setattr(user, attr, getattr(body, attr))
+    if fields:
         db.add(user)
         await db.commit()
+        await db.refresh(user)
     return _to_me(user, await stats_service.own_stats(db, user.id))
 
 

@@ -130,6 +130,46 @@ async def revoke_all_sessions(db: AsyncSession, user_id: int) -> None:
     await db.flush()
 
 
+async def list_active_sessions(db: AsyncSession, user_id: int) -> list[UserSession]:
+    """返回指定用户当前未过期的正式会话，按最近活跃倒序排列。"""
+    db_now = (await db.execute(select(func.clock_timestamp()))).scalar_one()
+    stmt = (
+        select(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.expires_at > db_now)
+        .order_by(UserSession.last_seen_at.desc(), UserSession.id.desc())
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def revoke_other_sessions(db: AsyncSession, user_id: int, current_session_id: int) -> int:
+    """撤销除当前会话外的全部本人会话，返回被撤销数量。"""
+    stmt = (
+        delete(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.id != current_session_id)
+        .returning(UserSession.id)
+    )
+    revoked_ids = list((await db.execute(stmt)).scalars().all())
+    await db.flush()
+    return len(revoked_ids)
+
+
+async def revoke_session_by_id(
+    db: AsyncSession, user_id: int, session_id: int, current_session_id: int
+) -> None:
+    """按编号撤销本人非当前会话；指向当前会话抛 409，不存在或非本人抛 404。"""
+    if session_id == current_session_id:
+        raise AppError("CONFLICT", "当前会话请使用退出登录", 409)
+    stmt = (
+        delete(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.id == session_id)
+        .returning(UserSession.id)
+    )
+    revoked_ids = list((await db.execute(stmt)).scalars().all())
+    await db.flush()
+    if not revoked_ids:
+        raise AppError("NOT_FOUND", "会话不存在", 404)
+
+
 async def authenticate(db: AsyncSession, *, username: str, password: str) -> User:
     """先验密码（API_CONTRACT §3.2）：错误统一 401；密码正确但禁用 → 403。"""
     # Keep successful authentication and session creation ordered against revocations.

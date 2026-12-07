@@ -156,7 +156,9 @@ async function load(id: string, problemLabel: string): Promise<void> {
     languageError.value = languageList === null
     languages.value = languageList?.items ?? []
     const allowed = availableLanguages.value.map((item) => item.key)
-    const preferred = loadPreferredLanguage(store.user?.id ?? null)
+    const localPref = loadPreferredLanguage(store.user?.id ?? null)
+    const accountPref = store.user?.default_language ?? ''
+    const preferred = localPref && allowed.includes(localPref) ? localPref : accountPref
     language.value = preferred && allowed.includes(preferred) ? preferred : allowed[0] ?? ''
     restoreDraft()
   } catch (error) {
