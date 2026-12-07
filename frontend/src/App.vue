@@ -48,14 +48,22 @@ onUnmounted(() => {
 
 <template>
   <div class="app-shell">
-    <AppNav />
-    <main id="main-content" class="app-main" :class="{ 'app-main--workspace': $route.meta.fullWidth }">
+    <AppNav v-if="!$route.meta.adminShell" />
+    <component
+      :is="$route.meta.adminShell ? 'div' : 'main'"
+      :id="$route.meta.adminShell ? undefined : 'main-content'"
+      class="app-main"
+      :class="{
+        'app-main--workspace': $route.meta.fullWidth,
+        'app-main--admin': $route.meta.adminShell,
+      }"
+    >
       <router-view v-slot="{ Component, route }">
         <Transition name="route-fade" mode="out-in">
-          <component :is="Component" v-if="Component" :key="route.path" />
+          <component :is="Component" v-if="Component" :key="route.meta.adminShell ? 'admin-shell' : route.path" />
         </Transition>
       </router-view>
-    </main>
+    </component>
   </div>
 </template>
 
@@ -78,6 +86,12 @@ onUnmounted(() => {
 .app-main--workspace {
   max-width: none;
   padding: 14px clamp(12px, 2vw, 28px);
+}
+
+.app-main--admin {
+  max-width: none;
+  padding: 0;
+  margin: 0;
 }
 
 @media (min-width: 820px) and (min-height: 540px) {

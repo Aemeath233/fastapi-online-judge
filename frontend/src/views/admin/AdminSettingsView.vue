@@ -10,7 +10,6 @@ import {
 } from '@/api/adminSettings'
 import { ApiError } from '@/api/http'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
-import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -135,20 +134,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="settings oj-fade-up" aria-labelledby="system-settings-title">
+  <section class="settings" aria-labelledby="system-settings-title">
     <header class="page-head">
-      <h1 id="system-settings-title" class="page-title">
-        <OjIcon name="settings" :size="20" />
-        <span>系统设置</span>
-      </h1>
-      <p class="meta">配置 SMTP 邮件投递服务与发信测试。</p>
+      <h1 id="system-settings-title" class="page-title">系统设置</h1>
     </header>
     <div v-if="pending === 'load'" role="status">
       <LoadingSkeleton label="正在读取设置" :rows="4" />
     </div>
     <p v-if="feedbackArea === 'load' && error" class="error" role="alert">{{ error }}</p>
-    <button v-if="!settings && !pending" type="button" class="oj-button oj-pressable" @click="load">重试</button>
-    <div v-if="settings" class="settings-panels oj-stagger">
+    <button v-if="!settings && !pending" type="button" class="oj-button" @click="load">重试</button>
+    <div v-if="settings" class="settings-panels">
       <section class="panel" aria-labelledby="smtp-title">
         <header class="panel-head">
           <h2 id="smtp-title">邮件服务</h2>
@@ -166,7 +161,14 @@ onBeforeUnmount(() => {
           <fieldset :disabled="pending !== null || !settings.key_ready" class="fields">
             <label>
               SMTP 服务器
-              <input v-model="form.host" required maxlength="253" placeholder="smtp.example.com" />
+              <input
+                v-model="form.host"
+                autocomplete="off"
+                :spellcheck="false"
+                required
+                maxlength="253"
+                placeholder="smtp.example.com…"
+              />
             </label>
             <label>
               端口
@@ -187,20 +189,28 @@ onBeforeUnmount(() => {
             </label>
             <label>
               发件邮箱
-              <input v-model="form.sender" type="email" required maxlength="254" placeholder="oj@example.com" />
+              <input
+                v-model="form.sender"
+                type="email"
+                autocomplete="email"
+                :spellcheck="false"
+                required
+                maxlength="254"
+                placeholder="oj@example.com…"
+              />
             </label>
             <label>
               SMTP 用户名
-              <input v-model="form.username" maxlength="254" autocomplete="off" />
+              <input v-model="form.username" maxlength="254" autocomplete="off" :spellcheck="false" />
             </label>
             <label>
               SMTP 授权码
               <input v-model="form.password" type="password" maxlength="512" autocomplete="new-password"
-                :placeholder="settings.password_set ? '已设置，留空保留' : '填写服务商提供的授权码'" />
+                :placeholder="settings.password_set ? '已设置，留空保留' : '填写服务商提供的授权码…'" />
             </label>
           </fieldset>
           <div class="form-actions">
-            <button class="oj-button oj-button--primary oj-pressable" type="submit"
+            <button class="oj-button oj-button--primary" type="submit"
               :disabled="pending !== null || !settings.key_ready || form.security === 'plain' || !smtpPorts.some((port) => port === form.port)">
               {{ pending === 'save' ? '正在保存…' : '保存邮件设置' }}
             </button>
@@ -213,14 +223,24 @@ onBeforeUnmount(() => {
       </section>
 
       <section class="panel" aria-labelledby="smtp-test-title">
-        <h2 id="smtp-test-title">发送测试邮件</h2>
+        <header class="panel-head">
+          <h2 id="smtp-test-title">发送测试邮件</h2>
+        </header>
         <p class="hint">{{ settings.configured ? '使用当前生效的配置发送一封测试邮件。' : '保存邮件设置后可发送测试邮件。' }}</p>
         <form class="test-form" @submit.prevent="testDelivery">
           <label>
             收件邮箱
-            <input v-model="recipient" type="email" required maxlength="254" :disabled="pending !== null || !settings.configured" />
+            <input
+              v-model="recipient"
+              type="email"
+              autocomplete="email"
+              :spellcheck="false"
+              required
+              maxlength="254"
+              :disabled="pending !== null || !settings.configured"
+            />
           </label>
-          <button class="oj-button oj-pressable" type="submit" :disabled="pending !== null || !settings.configured">
+          <button class="oj-button" type="submit" :disabled="pending !== null || !settings.configured">
             {{ pending === 'test' ? '正在发送…' : '发送测试邮件' }}
           </button>
         </form>
@@ -235,20 +255,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .settings {
-  max-width: 780px;
+  max-width: 820px;
 }
 
-.page-head .page-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 4px;
-}
-
-.meta {
-  margin: 0 0 18px;
-  color: var(--muted);
-  font-size: 13px;
+.page-head {
+  margin-bottom: 16px;
 }
 
 .settings-panels {
@@ -257,11 +268,11 @@ onBeforeUnmount(() => {
 }
 
 .panel {
-  padding: clamp(18px, 3.6vw, 28px);
+  padding: 20px 22px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
 }
 
 .panel-head {
@@ -270,45 +281,53 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
 }
 
 h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: 0.95rem;
+  font-weight: 650;
 }
 
 .source {
   display: inline-flex;
   align-items: center;
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  font-size: 0.74rem;
   font-weight: 600;
 }
 
 .source--ok {
-  background: var(--easy-soft);
+  background: var(--easy-bg);
+  border-color: var(--easy-border);
   color: var(--easy);
 }
 
 .source--pending {
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: var(--medium-bg);
+  border-color: var(--medium-border);
+  color: var(--medium);
 }
 
 .hint {
+  margin: 0 0 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .notice {
-  margin: 14px 0 0;
+  margin: 0 0 14px;
   padding: 10px 14px;
   border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--ink-secondary);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .error {
@@ -317,7 +336,7 @@ h2 {
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .status {
@@ -326,14 +345,14 @@ h2 {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent-strong);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 24px;
-  margin: 22px 0;
+  gap: 16px 20px;
+  margin: 16px 0 18px;
   padding: 0;
   border: 0;
   min-inline-size: 0;
@@ -343,7 +362,7 @@ label {
   display: grid;
   gap: 6px;
   min-width: 0;
-  font-size: 13px;
+  font-size: 0.82rem;
   font-weight: 550;
 }
 
@@ -352,22 +371,21 @@ select {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: 44px;
-  padding: 8px 11px;
+  min-height: 36px;
+  padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-weight: normal;
-  transition: border-color 0.16s var(--ease-out), box-shadow 0.16s var(--ease-out);
+  transition: border-color var(--dur-fast) ease;
 }
 
 input:focus,
 select:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 input:focus-visible,
@@ -380,11 +398,11 @@ select:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 12px 16px;
+  gap: 10px 14px;
 }
 
 .test-form button {
-  min-height: 44px;
+  min-height: 36px;
 }
 
 .oj-button:disabled {

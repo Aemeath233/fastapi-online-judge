@@ -168,7 +168,8 @@ onBeforeUnmount(() => {
           </button>
           <select
             class="theme-select sr-only"
-            aria-label="外观"
+            tabindex="-1"
+            aria-hidden="true"
             :value="siteTheme"
             @change="setTheme(($event.currentTarget as HTMLSelectElement).value as SiteTheme)"
           >
@@ -259,33 +260,28 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   color: var(--ink);
-  font-size: 1.025rem;
-  font-weight: 800;
-  letter-spacing: -0.04em;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
   text-decoration: none;
   white-space: nowrap;
 }
 
 .brand-mark {
   display: grid;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   place-items: center;
-  border-radius: 10px;
-  border: 1px solid var(--btn-primary-border);
-  background: var(--brand-gradient);
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: var(--btn-primary-bg);
   color: var(--on-accent);
-  box-shadow: 0 2px 6px var(--accent-glow);
-  transition: transform var(--dur-fast) var(--ease-spring), box-shadow var(--dur-fast) ease;
-}
-
-:global(:root[data-theme='dark']) .brand-mark {
   box-shadow: none;
+  transition: opacity var(--dur-fast) ease;
 }
 
 .brand:hover .brand-mark {
-  transform: rotate(-6deg) scale(1.06);
-  box-shadow: 0 4px 10px var(--accent-glow);
+  opacity: 0.9;
 }
 
 .links {
@@ -325,27 +321,27 @@ onBeforeUnmount(() => {
 .links a:hover,
 .account a:hover,
 .menu-trigger:hover {
-  color: var(--accent-strong);
+  color: var(--ink);
 }
 
 .links a.router-link-active,
 .links a.current-section,
 .links a.is-active {
-  color: var(--accent-strong);
-  font-weight: 700;
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .nav-indicator {
   position: absolute;
   left: 0;
   bottom: 0;
-  height: 2.5px;
-  border-radius: 2px 2px 0 0;
-  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  height: 2px;
+  border-radius: 0;
+  background: var(--accent);
   pointer-events: none;
   transition:
-    transform var(--dur-base) var(--ease-spring),
-    width var(--dur-base) var(--ease-spring),
+    transform var(--dur-base) var(--ease-out),
+    width var(--dur-base) var(--ease-out),
     opacity var(--dur-fast) ease;
 }
 
@@ -364,7 +360,7 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(3, 28px);
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--subtle);
 }
 
@@ -374,10 +370,11 @@ onBeforeUnmount(() => {
   left: 3px;
   width: 28px;
   height: 26px;
-  border-radius: 999px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
-  transition: transform var(--dur-base) var(--ease-spring);
+  box-shadow: none;
+  transition: transform var(--dur-base) var(--ease-out);
   pointer-events: none;
 }
 
@@ -390,7 +387,7 @@ onBeforeUnmount(() => {
   height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -398,13 +395,13 @@ onBeforeUnmount(() => {
 }
 
 .theme-btn[aria-pressed='true'] {
-  color: var(--accent-strong);
+  color: var(--ink);
 }
 
 .login-link {
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-weight: 550;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
@@ -429,7 +426,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
@@ -496,7 +493,7 @@ onBeforeUnmount(() => {
   min-width: 162px;
   padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--surface-elevated);
   box-shadow: var(--shadow-md);
   transform-origin: top right;
@@ -509,7 +506,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 9px;
   padding: 8px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   text-align: left;
   color: var(--ink);
   text-decoration: none;
@@ -518,7 +515,7 @@ onBeforeUnmount(() => {
   background: transparent;
   border: 0;
   cursor: pointer;
-  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .menu-panel a:hover,
@@ -530,7 +527,7 @@ onBeforeUnmount(() => {
 .menu-panel .logout {
   margin-top: 2px;
   border-top: 1px solid var(--line);
-  border-radius: 0 0 8px 8px;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   padding-top: 10px;
   color: var(--danger);
 }

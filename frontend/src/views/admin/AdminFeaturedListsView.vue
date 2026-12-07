@@ -5,7 +5,6 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { deleteFeaturedList, listFeaturedLists, saveFeaturedList, type FeaturedListSummary } from '@/api/featuredLists'
 import { ApiError } from '@/api/http'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
-import OjIcon from '@/components/OjIcon.vue'
 import { useLatestRead } from '@/composables/latestRead'
 import { useAuthStore } from '@/stores/auth'
 
@@ -96,90 +95,183 @@ onBeforeUnmount(() => { active = false })
 </script>
 
 <template>
-  <section class="featured-admin oj-fade-up">
-    <header class="admin-head">
-      <div class="head-title">
-        <h1 class="page-title"><OjIcon name="sparkles" :size="20" />精选题单</h1>
-        <p class="meta">维护首页和题库筛选的精选题单集合。</p>
-      </div>
-      <router-link class="oj-button oj-pressable" :to="{ name: 'featured-lists' }">查看精选题单</router-link>
+  <section class="featured-admin">
+    <header class="page-head">
+      <h1 class="page-title">精选题单</h1>
+      <router-link class="oj-button" :to="{ name: 'featured-lists' }">查看精选题单</router-link>
     </header>
-    <form class="editor" @submit.prevent="change()">
-      <label>
-        <span>题单名称</span>
-        <el-input v-model="name" maxlength="40" required :disabled="busy" placeholder="例如：高频入门 50 题" />
-      </label>
-      <el-button native-type="submit" class="oj-pressable" type="primary" :loading="busy" :disabled="!name.trim() || loading">
-        {{ editing ? '保存名称' : '创建题单' }}
-      </el-button>
-      <el-button v-if="editing" :disabled="busy" @click="edit()">取消</el-button>
-    </form>
-    <p v-if="error" class="error" role="alert">{{ error }} <el-button size="small" @click="load">刷新列表</el-button></p>
-    <LoadingSkeleton v-if="loading" label="正在加载精选题单" :rows="3" />
-    <ul v-else-if="items.length" class="rows oj-stagger">
-      <li v-for="item in items" :key="item.id">
-        <div class="information">
-          <router-link class="list-name" :to="{ name: 'featured-lists', params: { listId: item.id } }">{{ item.name }}</router-link>
-          <span>编号 <code class="id-pill">{{ item.id }}</code> · {{ item.total }} 道公开题</span>
-        </div>
-        <div class="actions">
-          <el-button size="small" @click="copy(item.id)">复制编号</el-button>
-          <el-button size="small" :disabled="busy" @click="edit(item)">改名</el-button>
-          <el-button size="small" :disabled="busy" type="danger" text @click="change(item)">删除</el-button>
-        </div>
-      </li>
-    </ul>
-    <p v-else-if="!error" class="empty-hint">还没有精选题单。</p>
+
+    <div class="admin-surface">
+      <form class="toolbar-form" @submit.prevent="change()">
+        <el-input
+          v-model="name"
+          aria-label="题单名称"
+          maxlength="40"
+          required
+          :disabled="busy"
+          placeholder="输入题单名称，例如：高频入门 50 题…"
+          class="name-input"
+        />
+        <el-button native-type="submit" type="primary" :loading="busy" :disabled="!name.trim() || loading">
+          {{ editing ? '保存名称' : '创建题单' }}
+        </el-button>
+        <el-button v-if="editing" :disabled="busy" @click="edit()">取消</el-button>
+      </form>
+
+      <div v-if="error" class="error-bar" role="alert">
+        <span>{{ error }}</span>
+        <el-button size="small" @click="load">刷新列表</el-button>
+      </div>
+
+      <div v-if="loading" class="skeleton-wrap">
+        <LoadingSkeleton label="正在加载精选题单" :rows="3" />
+      </div>
+
+      <ul v-else-if="items.length" class="rows">
+        <li v-for="item in items" :key="item.id">
+          <div class="information">
+            <router-link class="list-name" :to="{ name: 'featured-lists', params: { listId: item.id } }">{{ item.name }}</router-link>
+            <span class="row-meta">编号 <code class="id-pill">{{ item.id }}</code> · {{ item.total }} 道公开题</span>
+          </div>
+          <div class="actions">
+            <el-button size="small" @click="copy(item.id)">复制编号</el-button>
+            <el-button size="small" :disabled="busy" @click="edit(item)">改名</el-button>
+            <el-button size="small" :disabled="busy" type="danger" text @click="change(item)">删除</el-button>
+          </div>
+        </li>
+      </ul>
+
+      <p v-else-if="!error" class="empty-hint">还没有精选题单。</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.featured-admin { max-width: 880px; margin: 0 auto; }
-.admin-head, .editor, .rows li, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.admin-head, .rows li { justify-content: space-between; }
-.head-title .page-title { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 4px; }
-.meta { margin: 0; color: var(--muted); font-size: 13px; }
-.editor {
-  margin: 16px 0;
-  padding: 16px 18px;
-  align-items: flex-end;
-  background: var(--surface);
+.featured-admin {
+  max-width: 960px;
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.admin-surface {
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-xs);
+  background: var(--surface);
+  overflow: hidden;
 }
-.editor label { width: min(320px, 100%); }
-.editor label span { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 500; color: var(--ink-secondary); }
+
+.toolbar-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.name-input {
+  flex: 1 1 240px;
+  max-width: 360px;
+}
+
+.toolbar-form :deep(.el-button + .el-button),
+.actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.skeleton-wrap {
+  padding: 16px;
+}
+
 .rows {
   padding: 0;
   margin: 0;
   list-style: none;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-xs);
-  overflow: hidden;
 }
+
 .rows li {
-  padding: 14px 18px;
-  transition: background-color 0.16s var(--ease-out);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  transition: background-color var(--dur-fast) ease;
 }
-.rows li:hover { background: var(--subtle); }
-.rows li + li { border-top: 1px solid var(--line); }
-.actions :deep(.el-button + .el-button), .editor :deep(.el-button + .el-button) { margin-left: 0; }
-.information { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-.list-name { font-weight: 600; color: var(--ink); text-decoration: none; }
-.list-name:hover { color: var(--accent-strong); }
-.information span { color: var(--muted); font-size: .8125rem; }
+
+.rows li:hover {
+  background: var(--subtle);
+}
+
+.rows li + li {
+  border-top: 1px solid var(--line);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.information {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.list-name {
+  font-weight: 550;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.list-name:hover {
+  color: var(--accent-strong);
+}
+
+.row-meta {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .id-pill {
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
   background: var(--subtle);
   border: 1px solid var(--line);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
 }
-.empty-hint { color: var(--muted); text-align: center; padding: 24px 0; }
-.error { color: var(--danger); }
+
+.empty-hint {
+  margin: 0;
+  padding: 28px 16px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: center;
+}
 </style>

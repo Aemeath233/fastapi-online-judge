@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   createRejudgeBatch,
@@ -15,8 +15,8 @@ import {
 import { ApiError } from '@/api/http'
 import AnimatedNumber from '@/components/AnimatedNumber.vue'
 import OjIcon from '@/components/OjIcon.vue'
-import { IdempotentSubmitter } from '@/composables/submission'
 import { useLatestRead } from '@/composables/latestRead'
+import { IdempotentSubmitter } from '@/composables/submission'
 import { useAuthStore } from '@/stores/auth'
 
 const store = useAuthStore()
@@ -57,10 +57,12 @@ const contestId = ref('')
 const rebuildLoading = ref(false)
 const rebuildMessage = ref('')
 
+const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
+
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : dateTimeFormat.format(date)
 }
 
 function formatWait(seconds: number | null): string {
@@ -191,17 +193,15 @@ onMounted(() => {
 </script>
 
 <template>
-  <section v-loading="loading" class="ops-view oj-fade-up">
-    <header class="head">
-      <div>
-        <h2><OjIcon name="sliders" :size="20" />运维概览</h2>
-        <p class="meta">
-          生成时间：<span class="tabular-time">{{ formatTime(overview?.generated_at) }}</span>
-          <span class="divider">·</span>
-          队列、SE 与沙箱健康
-        </p>
+  <section v-loading="loading" class="ops-view">
+    <header class="page-head">
+      <div class="head-left">
+        <h1 class="page-title">运维概览</h1>
+        <span v-if="overview?.generated_at" class="meta">
+          更新于 <span class="tabular-time">{{ formatTime(overview.generated_at) }}</span>
+        </span>
       </div>
-      <el-button class="oj-pressable" @click="refreshAll"><OjIcon name="rotate" :size="14" />刷新</el-button>
+      <el-button :loading="loading || auditLoading" @click="refreshAll"><OjIcon name="rotate" :size="14" />刷新</el-button>
     </header>
 
     <el-alert
@@ -210,245 +210,353 @@ onMounted(() => {
       :closable="false"
       :title="errorMessage"
       class="state"
-    />
+    >
+      <el-button size="small" @click="refreshAll">重试</el-button>
+    </el-alert>
 
     <template v-if="overview">
-      <div class="cards oj-stagger">
-        <div class="card oj-card-interactive">
+      <div class="metric-grid">
+        <div class="metric-cell">
           <span class="label">待判提交</span>
           <strong class="metric"><AnimatedNumber :value="overview.queue.pending_runs" /></strong>
         </div>
-        <div class="card oj-card-interactive">
+        <div class="metric-cell">
           <span class="label">排队中</span>
           <strong class="metric"><AnimatedNumber :value="overview.queue.queued_runs" /></strong>
         </div>
-        <div class="card oj-card-interactive">
+        <div class="metric-cell">
           <span class="label">评测中</span>
           <strong class="metric"><AnimatedNumber :value="overview.queue.running_runs" /></strong>
         </div>
-        <div class="card oj-card-interactive" :class="{ 'card--warn': overview.queue.retrying_runs > 0 }">
+        <div class="metric-cell">
           <span class="label">重试中</span>
-          <strong class="metric"><AnimatedNumber :value="overview.queue.retrying_runs" /></strong>
+          <strong class="metric" :class="{ 'metric--warn': overview.queue.retrying_runs > 0 }">
+            <AnimatedNumber :value="overview.queue.retrying_runs" />
+          </strong>
         </div>
-        <div class="card oj-card-interactive">
+        <div class="metric-cell">
           <span class="label">未投递消息</span>
           <strong class="metric"><AnimatedNumber :value="overview.queue.unpublished_outbox" /></strong>
         </div>
-        <div class="card oj-card-interactive" :class="{ 'card--danger': overview.queue.unacknowledged_system_errors > 0 }">
+        <div class="metric-cell">
           <span class="label">未确认 SE</span>
-          <strong class="metric"><AnimatedNumber :value="overview.queue.unacknowledged_system_errors" /></strong>
+          <strong class="metric" :class="{ 'metric--danger': overview.queue.unacknowledged_system_errors > 0 }">
+            <AnimatedNumber :value="overview.queue.unacknowledged_system_errors" />
+          </strong>
         </div>
-        <div class="card oj-card-interactive">
+        <div class="metric-cell">
           <span class="label">最久排队</span>
           <strong class="metric">{{ formatWait(overview.queue.oldest_queued_seconds) }}</strong>
         </div>
-        <div class="card oj-card-interactive" :class="overview.judge.status === 'ok' ? 'card--ok' : 'card--danger'">
+        <div class="metric-cell">
           <span class="label">go-judge</span>
           <div class="judge-pill" :class="overview.judge.status === 'ok' ? 'judge-pill--ok' : 'judge-pill--down'">
             <span class="health-dot" :class="{ 'oj-pulse-ring': overview.judge.status === 'ok' }" aria-hidden="true" />
             <span>{{ overview.judge.status === 'ok' ? overview.judge.version : '不可用' }}</span>
           </div>
-          <span class="hint tabular-time">
-            {{ overview.judge.latency_ms ?? '—' }} ms
-            {{ overview.judge.error ? `· ${overview.judge.error}` : '' }}
+          <span class="judge-meta tabular-time">
+            {{ overview.judge.latency_ms ?? '—' }} ms{{ overview.judge.error ? ` · ${overview.judge.error}` : '' }}
           </span>
         </div>
       </div>
 
-      <section class="block oj-fade-up">
-        <h3>最近系统错误</h3>
-        <el-table :data="overview.recent_system_errors" size="small" class="oj-table" empty-text="暂无 SE">
-          <el-table-column prop="run_id" label="Run" width="110" />
-          <el-table-column prop="submission_id" label="提交" width="110" />
-          <el-table-column prop="internal_error_code" label="错误码" />
-          <el-table-column label="完成时间">
-            <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.finished_at) }}</span></template>
-          </el-table-column>
-        </el-table>
+      <section class="block">
+        <header class="block-head">
+          <h2>最近系统错误</h2>
+        </header>
+        <div class="block-body">
+          <el-table :data="overview.recent_system_errors" size="small" class="oj-table" empty-text="暂无 SE">
+            <el-table-column label="Run" width="110">
+              <template #default="{ row }"><span class="mono-num">{{ row.run_id }}</span></template>
+            </el-table-column>
+            <el-table-column label="提交" width="110">
+              <template #default="{ row }"><span class="mono-num">{{ row.submission_id }}</span></template>
+            </el-table-column>
+            <el-table-column prop="internal_error_code" label="错误码" />
+            <el-table-column label="完成时间">
+              <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.finished_at) }}</span></template>
+            </el-table-column>
+          </el-table>
+        </div>
       </section>
     </template>
 
-    <section class="block oj-fade-up">
-      <h3>受限批量重判</h3>
-      <p class="hint">
-        每行或逗号分隔提交编号，单次上限由服务端配置。失败项逐条返回，成功项创建新 generation。
-      </p>
-      <el-input
-        v-model="batchIds"
-        type="textarea"
-        :rows="3"
-        placeholder="例如：101, 102, 103"
-      />
-      <el-input v-model="batchReason" class="reason" maxlength="200" placeholder="原因（可选，1–200 字）" />
-      <div class="actions">
-        <el-button type="primary" class="oj-pressable" :loading="batchSubmitting" :disabled="batchSubmitting" @click="submitBatch">
-          提批重判
-        </el-button>
-        <span v-if="batchError" class="error">{{ batchError }}</span>
+    <section class="block">
+      <header class="block-head">
+        <h2>受限批量重判</h2>
+        <span class="block-meta">失败项逐条返回，成功项创建新 generation</span>
+      </header>
+      <div class="block-body">
+        <el-input
+          v-model="batchIds"
+          aria-label="提交编号列表"
+          autocomplete="off"
+          :spellcheck="false"
+          type="textarea"
+          :rows="3"
+          placeholder="每行或逗号分隔提交编号，例如：101, 102, 103…"
+        />
+        <el-input v-model="batchReason" aria-label="重判原因" class="reason" maxlength="200" placeholder="原因（可选，1–200 字）…" />
+        <div class="actions">
+          <el-button type="primary" :loading="batchSubmitting" :disabled="batchSubmitting" @click="submitBatch">
+            提批重判
+          </el-button>
+          <span v-if="batchError" class="error" role="alert">{{ batchError }}</span>
+        </div>
+        <el-table v-if="batchResult" :data="batchResult.items" size="small" class="result oj-table">
+          <el-table-column label="提交" width="110">
+            <template #default="{ row }"><span class="mono-num">{{ row.submission_id }}</span></template>
+          </el-table-column>
+          <el-table-column prop="status" label="结果" width="100" />
+          <el-table-column label="Generation" width="110">
+            <template #default="{ row }"><span class="mono-num">{{ row.generation }}</span></template>
+          </el-table-column>
+          <el-table-column prop="error_code" label="错误码" />
+          <el-table-column prop="error_message" label="说明" />
+        </el-table>
       </div>
-      <el-table v-if="batchResult" :data="batchResult.items" size="small" class="result oj-table">
-        <el-table-column prop="submission_id" label="提交" width="110" />
-        <el-table-column prop="status" label="结果" width="100" />
-        <el-table-column prop="generation" label="Generation" width="110" />
-        <el-table-column prop="error_code" label="错误码" />
-        <el-table-column prop="error_message" label="说明" />
-      </el-table>
     </section>
 
-    <section class="block oj-fade-up">
-      <h3>榜单重建</h3>
-      <div class="actions">
-        <el-button class="oj-pressable" :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildPractice">重建练习榜</el-button>
-        <el-input v-model="contestId" class="contest-input" placeholder="比赛编号" />
-        <el-button class="oj-pressable" :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildContest">重建比赛榜</el-button>
+    <section class="block">
+      <header class="block-head">
+        <h2>榜单重建</h2>
+      </header>
+      <div class="block-body">
+        <div class="actions actions-tight">
+          <el-button :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildPractice">重建练习榜</el-button>
+          <el-input
+            v-model="contestId"
+            aria-label="比赛编号"
+            autocomplete="off"
+            :spellcheck="false"
+            class="contest-input"
+            placeholder="比赛编号…"
+          />
+          <el-button :loading="rebuildLoading" :disabled="rebuildLoading" @click="onRebuildContest">重建比赛榜</el-button>
+        </div>
+        <p v-if="rebuildMessage" class="hint" role="status">{{ rebuildMessage }}</p>
       </div>
-      <p v-if="rebuildMessage" class="hint">{{ rebuildMessage }}</p>
     </section>
 
-    <section class="block oj-fade-up">
-      <h3>审计日志</h3>
-      <el-table v-loading="auditLoading" :data="auditItems" size="small" class="oj-table" empty-text="暂无记录">
-        <el-table-column prop="created_at" label="时间" width="180">
-          <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.created_at) }}</span></template>
-        </el-table-column>
-        <el-table-column prop="actor_username" label="操作者" width="110" />
-        <el-table-column prop="action" label="动作" width="180" />
-        <el-table-column prop="object_type" label="对象" width="120" />
-        <el-table-column prop="object_id" label="对象 ID" width="120" />
-        <el-table-column prop="summary" label="摘要" />
-        <el-table-column prop="reason" label="原因" width="160" />
-      </el-table>
-      <el-pagination
-        class="pager"
-        layout="prev, pager, next"
-        :total="auditTotal"
-        :page-size="auditPageSize"
-        :current-page="auditPage"
-        @current-change="onAuditPage"
-      />
+    <section class="block">
+      <header class="block-head">
+        <h2>审计日志</h2>
+      </header>
+      <div class="block-body block-body--flush">
+        <el-table v-loading="auditLoading" :data="auditItems" size="small" class="oj-table table-inner" empty-text="暂无记录">
+          <el-table-column prop="created_at" label="时间" width="176">
+            <template #default="{ row }"><span class="tabular-time">{{ formatTime(row.created_at) }}</span></template>
+          </el-table-column>
+          <el-table-column prop="actor_username" label="操作者" width="110" />
+          <el-table-column prop="action" label="动作" width="180" />
+          <el-table-column prop="object_type" label="对象" width="110" />
+          <el-table-column label="对象 ID" width="110">
+            <template #default="{ row }"><span class="mono-num">{{ row.object_id }}</span></template>
+          </el-table-column>
+          <el-table-column prop="summary" label="摘要" />
+          <el-table-column prop="reason" label="原因" width="150" />
+        </el-table>
+        <div v-if="auditTotal > 0" class="pager-wrap">
+          <el-pagination
+            class="pager"
+            layout="prev, pager, next"
+            :total="auditTotal"
+            :page-size="auditPageSize"
+            :current-page="auditPage"
+            @current-change="onAuditPage"
+          />
+        </div>
+      </div>
     </section>
   </section>
 </template>
 
 <style scoped>
 .ops-view {
-  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
-.head {
+
+.page-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: center;
+  gap: 12px 16px;
   flex-wrap: wrap;
 }
-.head h2 {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
+
+.head-left {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
-.head :deep(.el-button > span) {
+
+.page-head :deep(.el-button > span) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
+
 .meta {
-  margin: 0;
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
-.tabular-time {
+
+.tabular-time,
+.mono-num {
   font-variant-numeric: tabular-nums;
 }
-.divider {
-  margin: 0 6px;
+
+.mono-num {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
 }
+
 .state {
-  margin: 12px 0;
+  margin: 0;
 }
-.cards {
+
+.metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 12px;
-  margin-top: 16px;
-}
-.card {
-  background: var(--surface);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--line);
-  border-top: 3px solid var(--line);
   border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.metric-cell {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  box-shadow: var(--shadow-xs);
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
-.card--warn {
-  border-top-color: var(--warn);
-  background: color-mix(in srgb, var(--warn-soft) 45%, var(--surface));
+
+.metric-cell:nth-child(4n) {
+  border-right: 0;
 }
-.card--danger {
-  border-top-color: var(--danger);
-  background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface));
+
+.metric-cell:nth-last-child(-n + 4) {
+  border-bottom: 0;
 }
-.card--ok {
-  border-top-color: var(--easy);
-}
+
 .label {
-  font-size: 12.5px;
+  font-size: 0.78rem;
   color: var(--muted);
   font-weight: 500;
 }
+
 .metric {
-  font-size: 24px;
+  font-size: 1.4rem;
+  font-weight: 600;
+  font-family: var(--mono);
   line-height: 1.2;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+
+.metric--warn {
+  color: var(--warn);
+}
+
+.metric--danger {
+  color: var(--danger);
+}
+
 .judge-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   width: fit-content;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  font-size: 0.75rem;
   font-weight: 600;
 }
+
 .judge-pill--ok {
-  background: var(--easy-soft);
+  background: var(--easy-bg);
+  border-color: var(--easy-border);
   color: var(--easy);
 }
+
 .judge-pill--down {
-  background: var(--danger-soft);
+  background: var(--hard-bg);
+  border-color: var(--hard-border);
   color: var(--danger);
 }
+
 .health-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
 }
+
+.judge-meta {
+  font-size: 0.76rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .block {
-  margin-top: 18px;
-  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 18px 20px;
-  box-shadow: var(--shadow-xs);
+  background: var(--surface);
+  overflow: hidden;
 }
-.block h3 {
-  margin: 0 0 12px;
-  font-size: 16px;
+
+.block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
 }
-.hint {
-  margin: 6px 0;
-  font-size: 13px;
+
+.block-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.block-meta {
+  font-size: 0.78rem;
   color: var(--muted);
 }
+
+.block-body {
+  padding: 16px 18px;
+}
+
+.block-body--flush {
+  padding: 0;
+}
+
+.table-inner.el-table {
+  border: 0;
+  border-radius: 0;
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
 .reason {
   margin-top: 8px;
 }
+
 .actions {
   display: flex;
   align-items: center;
@@ -456,18 +564,50 @@ onMounted(() => {
   margin-top: 10px;
   flex-wrap: wrap;
 }
+
+.actions-tight {
+  margin-top: 0;
+}
+
 .contest-input {
   width: 160px;
 }
+
 .result {
   margin-top: 12px;
 }
+
 .error {
   color: var(--danger);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
-.pager {
-  margin-top: 12px;
+
+.pager-wrap {
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
   justify-content: flex-end;
+}
+
+@media (max-width: 720px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric-cell:nth-child(4n) {
+    border-right: 1px solid var(--line);
+  }
+
+  .metric-cell:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .metric-cell:nth-last-child(-n + 4) {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .metric-cell:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
 }
 </style>

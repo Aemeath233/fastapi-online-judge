@@ -30,6 +30,7 @@ export type OjIconName =
   | 'logout'
   | 'shield'
   | 'arrow-up-right'
+  | 'arrow-left'
   | 'bookmark'
   | 'alert'
   | 'sliders'
@@ -190,6 +191,10 @@ withDefaults(
     <template v-else-if="name === 'arrow-up-right'">
       <path d="M7 7h10v10" />
       <path d="M7 17 17 7" />
+    </template>
+    <template v-else-if="name === 'arrow-left'">
+      <path d="m12 19-7-7 7-7" />
+      <path d="M19 12H5" />
     </template>
     <template v-else-if="name === 'bookmark'">
       <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />

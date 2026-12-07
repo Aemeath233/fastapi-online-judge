@@ -4,7 +4,6 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import { getMySubmissionActivity, type SubmissionActivityResponse } from '@/api/users'
 import AnimatedNumber from '@/components/AnimatedNumber.vue'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
-import OjIcon from '@/components/OjIcon.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -108,14 +107,9 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <section class="activity oj-card-interactive" aria-labelledby="submission-activity-title">
+  <section class="activity" aria-labelledby="submission-activity-title">
     <header class="activity-head">
-      <div class="activity-title-wrap">
-        <span class="activity-icon" aria-hidden="true">
-          <OjIcon name="chart" :size="15" />
-        </span>
-        <h2 id="submission-activity-title">提交日历</h2>
-      </div>
+      <h2 id="submission-activity-title">提交日历</h2>
       <p v-if="calendar && activity" class="totals">
         最近 365 天 · <strong><AnimatedNumber :value="calendar.total" /></strong> 次提交 ·
         <strong><AnimatedNumber :value="activity.days.length" /></strong> 天有提交
@@ -168,7 +162,7 @@ onBeforeUnmount(() => request?.abort())
       </div>
       <div class="activity-foot">
         <p aria-live="polite">{{ calendar.days[hoverIndex ?? activeIndex]?.label }}</p>
-        <div class="legend" aria-label="颜色越深，提交越多">
+        <div class="legend" title="颜色越深，提交越多">
           <span>少</span>
           <span
             v-for="entry in levels"
@@ -186,11 +180,11 @@ onBeforeUnmount(() => request?.abort())
 
 <style scoped>
 .activity {
-  padding: clamp(16px, 2.4vw, 22px);
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   min-width: 0;
 }
 
@@ -203,26 +197,10 @@ onBeforeUnmount(() => request?.abort())
   gap: 8px 16px;
 }
 
-.activity-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.activity-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-}
-
 .activity-head h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 750;
+  font-size: 0.95rem;
+  font-weight: 650;
 }
 
 .totals,
@@ -238,8 +216,9 @@ onBeforeUnmount(() => request?.abort())
 }
 
 .totals strong {
-  color: var(--accent-strong);
+  color: var(--ink);
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .scroller {
@@ -331,6 +310,7 @@ onBeforeUnmount(() => request?.abort())
 .activity-foot p {
   margin: 0;
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .legend {
@@ -338,7 +318,7 @@ onBeforeUnmount(() => request?.abort())
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--subtle);
   font-size: 11px;
 }

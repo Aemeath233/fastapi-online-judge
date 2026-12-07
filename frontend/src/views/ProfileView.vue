@@ -54,10 +54,12 @@ function safeWebsiteHref(value: string | null | undefined): string | null {
   return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : null
 }
 
+const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
+
 function formatTime(value: string | null): string {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : dateTimeFormat.format(date)
 }
 
 const profileRead = useLatestRead()
@@ -131,8 +133,11 @@ watch(
           </span>
           <div class="who">
             <h1 class="page-title">{{ myProfile.user.nickname }}</h1>
-            <p class="username">@{{ myProfile.user.username }}</p>
-            <p class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</p>
+            <p class="identity-meta">
+              <span>@{{ myProfile.user.username }}</span>
+              <span aria-hidden="true">·</span>
+              <span class="joined">加入于 {{ formatTime(myProfile.user.created_at) }}</span>
+            </p>
             <div
               v-if="myProfile.user.organization || myProfile.user.default_language || safeWebsiteHref(myProfile.user.website)"
               class="who-pills"
@@ -151,6 +156,7 @@ watch(
               </a>
             </div>
             <p v-if="myProfile.user.bio" class="bio-text">{{ myProfile.user.bio }}</p>
+            <p class="section-note admin-note">管理员提交仅用于测试，保留本人记录和评测详情，不计入公开记录或榜单。</p>
           </div>
         </div>
         <div class="head-actions">
@@ -165,43 +171,30 @@ watch(
         </div>
       </header>
 
-      <el-alert
-        type="info"
-        :closable="false"
-        title="管理员提交仅用于测试，保留本人记录和评测详情，不计入公开记录或榜单。"
-        class="state"
-      />
-
       <SubmissionActivity class="oj-stagger" style="--stagger: 1" />
       <RecentPractice class="oj-stagger" style="--stagger: 2" />
 
-      <h3 class="section-heading">
-        <OjIcon name="chart" :size="16" />
-        <span>本人统计</span>
-      </h3>
-      <el-alert
-        type="info"
-        :closable="false"
-        title="这里也统计比赛提交。练习榜只统计公开练习题。"
-        class="state"
-      />
-      <div class="stats-grid">
-        <el-card shadow="never" class="stat oj-card-interactive">
+      <div class="section-head-row">
+        <h2 class="section-heading">本人统计</h2>
+        <span class="section-note">这里也统计比赛提交，练习榜只统计公开练习题。</span>
+      </div>
+      <div class="metric-strip">
+        <div class="metric-cell">
           <p class="stat-label">通过题目</p>
           <p class="stat-value"><AnimatedNumber :value="myProfile.own_stats.practice_solved" /></p>
-        </el-card>
-        <el-card shadow="never" class="stat oj-card-interactive">
+        </div>
+        <div class="metric-cell">
           <p class="stat-label">全部提交</p>
           <p class="stat-value"><AnimatedNumber :value="myProfile.own_stats.practice_submissions" /></p>
-        </el-card>
-        <el-card shadow="never" class="stat oj-card-interactive">
+        </div>
+        <div class="metric-cell">
           <p class="stat-label">通过次数</p>
           <p class="stat-value"><AnimatedNumber :value="myProfile.own_stats.practice_accepted" /></p>
-        </el-card>
-        <el-card shadow="never" class="stat oj-card-interactive">
+        </div>
+        <div class="metric-cell">
           <p class="stat-label">最近通过</p>
           <p class="stat-value small">{{ formatTime(myProfile.own_stats.last_ac_at) }}</p>
-        </el-card>
+        </div>
       </div>
     </template>
 
@@ -217,8 +210,11 @@ watch(
           </span>
           <div class="who">
             <h1 class="page-title">{{ profile.user.nickname }}</h1>
-            <p class="username">@{{ profile.user.username }}</p>
-            <p class="joined">加入于 {{ formatTime(profile.user.created_at) }}</p>
+            <p class="identity-meta">
+              <span>@{{ profile.user.username }}</span>
+              <span aria-hidden="true">·</span>
+              <span class="joined">加入于 {{ formatTime(profile.user.created_at) }}</span>
+            </p>
             <div
               v-if="profile.user.organization || profile.user.default_language || safeWebsiteHref(profile.user.website)"
               class="who-pills"
@@ -256,64 +252,56 @@ watch(
       <SubmissionActivity v-if="!hasUsernameParam" class="oj-stagger" style="--stagger: 1" />
       <RecentPractice v-if="!hasUsernameParam" class="oj-stagger" style="--stagger: 2" />
 
-      <h3 class="section-heading">
-        <OjIcon name="trophy" :size="16" />
-        <span>公开练习统计</span>
-      </h3>
-      <div class="stats-grid">
-        <el-card shadow="never" class="stat oj-card-interactive">
+      <div class="section-head-row">
+        <h2 class="section-heading">公开练习统计</h2>
+      </div>
+      <div class="metric-strip">
+        <div class="metric-cell">
           <p class="stat-label">通过题目</p>
           <p class="stat-value"><AnimatedNumber :value="profile.stats.practice_solved" /></p>
-        </el-card>
-        <el-card shadow="never" class="stat oj-card-interactive">
+        </div>
+        <div class="metric-cell">
           <p class="stat-label">练习提交</p>
           <p class="stat-value"><AnimatedNumber :value="profile.stats.practice_submissions" /></p>
-        </el-card>
-        <el-card shadow="never" class="stat oj-card-interactive">
+        </div>
+        <div class="metric-cell">
           <p class="stat-label">通过次数</p>
           <p class="stat-value"><AnimatedNumber :value="profile.stats.practice_accepted" /></p>
-        </el-card>
-        <el-card shadow="never" class="stat oj-card-interactive">
+        </div>
+        <div class="metric-cell">
           <p class="stat-label">最近通过</p>
           <p class="stat-value small">{{ formatTime(profile.stats.last_ac_at) }}</p>
-        </el-card>
+        </div>
       </div>
 
       <template v-if="isSelf && ownStats">
-        <h3 class="section-heading">
-          <OjIcon name="chart" :size="16" />
-          <span>我的全部提交</span>
-        </h3>
-        <el-alert
-          type="info"
-          :closable="false"
-          title="这里也统计比赛提交。练习榜只统计公开练习题。"
-          class="state"
-        />
-        <div class="stats-grid">
-          <el-card shadow="never" class="stat oj-card-interactive">
+        <div class="section-head-row">
+          <h2 class="section-heading">我的全部提交</h2>
+          <span class="section-note">这里也统计比赛提交，练习榜只统计公开练习题。</span>
+        </div>
+        <div class="metric-strip">
+          <div class="metric-cell">
             <p class="stat-label">通过题目</p>
             <p class="stat-value"><AnimatedNumber :value="ownStats.practice_solved" /></p>
-          </el-card>
-          <el-card shadow="never" class="stat oj-card-interactive">
+          </div>
+          <div class="metric-cell">
             <p class="stat-label">全部提交</p>
             <p class="stat-value"><AnimatedNumber :value="ownStats.practice_submissions" /></p>
-          </el-card>
-          <el-card shadow="never" class="stat oj-card-interactive">
+          </div>
+          <div class="metric-cell">
             <p class="stat-label">通过次数</p>
             <p class="stat-value"><AnimatedNumber :value="ownStats.practice_accepted" /></p>
-          </el-card>
-          <el-card shadow="never" class="stat oj-card-interactive">
+          </div>
+          <div class="metric-cell">
             <p class="stat-label">最近通过</p>
             <p class="stat-value small">{{ formatTime(ownStats.last_ac_at) }}</p>
-          </el-card>
+          </div>
         </div>
       </template>
 
-      <h3 class="section-heading">
-        <OjIcon name="check-circle" :size="16" />
-        <span>已通过题目（{{ solved.length }}）</span>
-      </h3>
+      <div class="section-head-row">
+        <h2 class="section-heading">已通过题目（{{ solved.length }}）</h2>
+      </div>
       <el-table :data="solved" empty-text="还没有公开练习通过记录" class="table oj-table">
         <el-table-column label="题目">
           <template #default="{ row }">
@@ -325,7 +313,7 @@ watch(
             <span class="time-cell">{{ formatTime(row.first_ac_at) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="slug" label="Slug" width="180" />
+        <el-table-column prop="slug" label="标识" width="180" />
       </el-table>
     </template>
   </section>
@@ -342,35 +330,23 @@ watch(
   flex-wrap: wrap;
 }
 
-.head-actions .oj-button {
-  inline-size: 7.5rem;
-  padding-inline: 8px;
-}
-
-@media (max-width: 480px) {
-  .head-actions .oj-button {
-    inline-size: 6.25rem;
-    padding-inline: 6px;
-  }
-}
-
 .head {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
-  padding: clamp(18px, 3vw, 26px);
+  padding: 20px 24px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   margin-bottom: 18px;
 }
 
 .who-wrap {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   min-width: 0;
 }
@@ -378,14 +354,14 @@ watch(
 .profile-avatar {
   display: grid;
   place-items: center;
-  width: 58px;
-  height: 58px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  background: var(--btn-primary-bg);
   color: var(--on-accent);
-  font-size: 1.5rem;
-  font-weight: 800;
-  box-shadow: 0 6px 16px var(--accent-glow);
+  font-size: 1.35rem;
+  font-weight: 700;
+  box-shadow: none;
   flex-shrink: 0;
 }
 
@@ -393,11 +369,18 @@ watch(
   margin: 0 0 4px;
 }
 
-.username,
-.joined {
+.identity-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   margin: 0;
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+.joined {
+  font-variant-numeric: tabular-nums;
 }
 
 .who-pills {
@@ -411,8 +394,8 @@ watch(
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 9px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--subtle);
   color: var(--ink-secondary);
@@ -423,52 +406,73 @@ watch(
 }
 
 .who-pill.link:hover {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
   color: var(--accent-strong);
 }
 
 .bio-text {
   margin: 8px 0 0;
   color: var(--ink-secondary);
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   line-height: 1.5;
   max-width: 60ch;
 }
 
-.section-heading {
+.admin-note {
+  margin: 8px 0 0;
+}
+
+.section-head-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 26px 0 12px;
-  font-size: 1.02rem;
-  font-weight: 750;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 22px 0 10px;
+}
+
+.section-heading {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
   color: var(--ink);
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
+.section-note {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
-.stats-grid :deep(.el-card) {
-  --el-card-border-color: var(--line);
-  --el-card-padding: 16px;
-  border-top: 2px solid var(--accent);
+.metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.metric-cell {
+  padding: 14px 18px;
+}
+
+.metric-cell + .metric-cell {
+  border-left: 1px solid var(--line);
 }
 
 .stat-label {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 
 .stat-value {
-  margin: 8px 0 0;
-  font-size: 1.65rem;
-  font-weight: 750;
+  margin: 6px 0 0;
+  font-size: 1.45rem;
+  font-weight: 600;
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 
@@ -486,7 +490,21 @@ watch(
 
 .time-cell {
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .metric-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric-cell:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .metric-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
 }
 </style>

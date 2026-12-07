@@ -99,52 +99,52 @@ const router = createRouter({
       component: () => import('@/views/ProfileView.vue'),
     },
     {
-      path: '/admin/problems',
-      name: 'admin-problems',
-      component: () => import('@/views/admin/AdminProblemsView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/problems/:id',
-      name: 'admin-problem-detail',
-      component: () => import('@/views/admin/AdminProblemDetailView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/problem-lists',
-      name: 'admin-featured-lists',
-      component: () => import('@/views/admin/AdminFeaturedListsView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/contests',
-      name: 'admin-contests',
-      component: () => import('@/views/admin/AdminContestsView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/contests/:id',
-      name: 'admin-contest-detail',
-      component: () => import('@/views/admin/AdminContestDetailView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/users',
-      name: 'admin-users',
-      component: () => import('@/views/admin/AdminUsersView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/settings',
-      name: 'admin-settings',
-      component: () => import('@/views/admin/AdminSettingsView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
-    },
-    {
-      path: '/admin/ops',
-      name: 'admin-ops',
-      component: () => import('@/views/admin/AdminOpsView.vue'),
-      meta: { requiresAuth: true, requiresAdmin: true },
+      path: '/admin',
+      component: () => import('@/layouts/AdminLayout.vue'),
+      meta: { requiresAuth: true, requiresAdmin: true, adminShell: true },
+      redirect: { name: 'admin-problems' },
+      children: [
+        {
+          path: 'problems',
+          name: 'admin-problems',
+          component: () => import('@/views/admin/AdminProblemsView.vue'),
+        },
+        {
+          path: 'problems/:id',
+          name: 'admin-problem-detail',
+          component: () => import('@/views/admin/AdminProblemDetailView.vue'),
+        },
+        {
+          path: 'problem-lists',
+          name: 'admin-featured-lists',
+          component: () => import('@/views/admin/AdminFeaturedListsView.vue'),
+        },
+        {
+          path: 'contests',
+          name: 'admin-contests',
+          component: () => import('@/views/admin/AdminContestsView.vue'),
+        },
+        {
+          path: 'contests/:id',
+          name: 'admin-contest-detail',
+          component: () => import('@/views/admin/AdminContestDetailView.vue'),
+        },
+        {
+          path: 'users',
+          name: 'admin-users',
+          component: () => import('@/views/admin/AdminUsersView.vue'),
+        },
+        {
+          path: 'settings',
+          name: 'admin-settings',
+          component: () => import('@/views/admin/AdminSettingsView.vue'),
+        },
+        {
+          path: 'ops',
+          name: 'admin-ops',
+          component: () => import('@/views/admin/AdminOpsView.vue'),
+        },
+      ],
     },
     {
       path: '/settings',

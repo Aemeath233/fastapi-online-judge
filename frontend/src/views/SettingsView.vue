@@ -25,10 +25,10 @@ const store = useAuthStore()
 const router = useRouter()
 
 const activeSection = ref<SettingsSection>('profile')
-const sections: Array<{ key: SettingsSection; label: string; icon: OjIconName; desc: string }> = [
-  { key: 'profile', label: '基本资料', icon: 'user', desc: '昵称、简介、学校组织与头像配色' },
-  { key: 'preferences', label: '外观与编程偏好', icon: 'sliders', desc: '主题配色、默认语言与代码编辑器' },
-  { key: 'security', label: '账号与安全', icon: 'shield', desc: '密码、安全邮箱与活跃登录会话' },
+const sections: Array<{ key: SettingsSection; label: string; icon: OjIconName }> = [
+  { key: 'profile', label: '基本资料', icon: 'user' },
+  { key: 'preferences', label: '外观与编程偏好', icon: 'sliders' },
+  { key: 'security', label: '账号与安全', icon: 'shield' },
 ]
 
 const profileNickname = ref(store.user?.nickname ?? '')
@@ -61,9 +61,9 @@ const enabledLanguages = computed(() => languages.value.filter((item) => item.en
 const otherSessionsCount = computed(() => sessions.value.filter((s) => !s.is_current).length)
 
 const themeOptions: Array<{ value: SiteTheme; label: string; hint: string; icon: OjIconName }> = [
-  { value: 'system', label: '跟随系统', hint: '自动适配操作系统深浅色', icon: 'monitor' },
-  { value: 'light', label: '清新浅色', hint: '高对比日间阅读体验', icon: 'sun' },
-  { value: 'dark', label: '柔和暗色', hint: '夜间低眩光护眼配色', icon: 'moon' },
+  { value: 'system', label: '跟随系统', hint: '随操作系统深浅色切换', icon: 'monitor' },
+  { value: 'light', label: '浅色', hint: '高对比日间视图', icon: 'sun' },
+  { value: 'dark', label: '深色', hint: '低眩光夜间视图', icon: 'moon' },
 ]
 
 const previewTheme = computed(() =>
@@ -80,7 +80,7 @@ const editorSampleLines = computed(() => {
     '',
     'int main() {',
     `${indent}long long a, b;`,
-    `${indent}if (cin >> a >> b) cout << a + b << "\\n"; // 长注释会在开启自动换行时自然折行，无需左右拖动`,
+    `${indent}if (cin >> a >> b) cout << a + b << "\\n"; // 长注释会在开启自动换行时自然折行`,
     `${indent}return 0;`,
     '}',
   ].join('\n')
@@ -95,16 +95,35 @@ function syncProfileForm(): void {
   defaultLanguage.value = store.user?.default_language ?? ''
 }
 
+const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
+const dateOnlyFormat = new Intl.DateTimeFormat('zh-CN')
+
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—'
   const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(d.getTime()) ? value : dateTimeFormat.format(d)
 }
 
 function formatDateOnly(value: string | null | undefined): string {
   if (!value) return '—'
   const d = new Date(value)
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString('zh-CN')
+  return Number.isNaN(d.getTime()) ? value : dateOnlyFormat.format(d)
+}
+
+function onTabKeydown(event: KeyboardEvent, index: number): void {
+  const last = sections.length - 1
+  let next: number | null = null
+  if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = index === last ? 0 : index + 1
+  else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = index === 0 ? last : index - 1
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = last
+  if (next === null) return
+  event.preventDefault()
+  const target = sections[next]
+  if (!target) return
+  activeSection.value = target.key
+  const el = document.getElementById(`settings-tab-${target.key}`)
+  el?.focus()
 }
 
 async function loadLanguages(): Promise<void> {
@@ -289,20 +308,12 @@ onBeforeUnmount(() => {
 <template>
   <div class="settings-page">
     <header class="page-head oj-stagger" style="--stagger: 0">
-      <div class="head-title">
-        <span class="head-icon" aria-hidden="true">
-          <OjIcon name="settings" :size="20" />
-        </span>
-        <div>
-          <h1 class="page-title">个人设置</h1>
-          <p>统一管理个人资料、外观与编程偏好、密码与活跃会话。</p>
-        </div>
-      </div>
+      <h1 class="page-title">个人设置</h1>
     </header>
 
     <div class="settings-layout">
       <aside class="settings-sidebar">
-        <el-card shadow="never" class="account-card oj-stagger" style="--stagger: 1">
+        <div class="account-summary oj-stagger" style="--stagger: 1">
           <div class="account-head">
             <span class="account-avatar" :style="avatarStyle(profileAvatarColor)" aria-hidden="true">
               {{ avatarInitial(profileNickname || store.user?.username) }}
@@ -325,11 +336,11 @@ onBeforeUnmount(() => {
           <dl class="account-meta">
             <div>
               <dt>账号 ID</dt>
-              <dd>#{{ store.user?.id ?? '—' }}</dd>
+              <dd class="mono-num">#{{ store.user?.id ?? '—' }}</dd>
             </div>
             <div>
               <dt>注册日期</dt>
-              <dd>{{ formatDateOnly(store.user?.created_at) }}</dd>
+              <dd class="mono-num">{{ formatDateOnly(store.user?.created_at) }}</dd>
             </div>
             <div v-if="store.user?.organization">
               <dt>学校 / 组织</dt>
@@ -337,334 +348,387 @@ onBeforeUnmount(() => {
             </div>
           </dl>
 
-          <router-link class="oj-button profile-link" :to="{ name: 'my-profile' }">
+          <router-link class="profile-link" :to="{ name: 'profile' }">
             <span>查看个人主页</span>
             <OjIcon name="arrow-up-right" :size="14" />
           </router-link>
-        </el-card>
+        </div>
 
         <nav class="section-nav oj-stagger" style="--stagger: 2" role="tablist" aria-label="设置分组">
           <button
-            v-for="item in sections"
+            v-for="(item, index) in sections"
+            :id="`settings-tab-${item.key}`"
             :key="item.key"
             type="button"
             role="tab"
             class="section-tab"
             :class="{ active: activeSection === item.key }"
             :aria-selected="activeSection === item.key"
+            :aria-controls="`settings-panel-${item.key}`"
+            :tabindex="activeSection === item.key ? 0 : -1"
             @click="activeSection = item.key"
+            @keydown="onTabKeydown($event, index)"
           >
-            <OjIcon :name="item.icon" :size="16" />
-            <span class="section-tab-text">
-              <span class="section-tab-title">{{ item.label }}</span>
-              <span class="section-tab-desc">{{ item.desc }}</span>
-            </span>
+            <OjIcon :name="item.icon" :size="15" />
+            <span>{{ item.label }}</span>
           </button>
         </nav>
       </aside>
 
       <main class="settings-main">
         <!-- 基本资料 -->
-        <section v-show="activeSection === 'profile'" role="tabpanel" aria-label="基本资料" class="panel-stack">
-          <el-card shadow="never" class="card oj-stagger" style="--stagger: 1">
-            <template #header>
-              <span class="card-title"><OjIcon name="user" :size="16" /><span>基本资料与展示名片</span></span>
-            </template>
-
-            <div class="avatar-picker-block">
-              <span class="field-label">头像背景配色</span>
-              <div class="swatch-row" role="radiogroup" aria-label="头像背景配色">
-                <button
-                  v-for="preset in AVATAR_PRESETS"
-                  :key="preset.key"
-                  type="button"
-                  class="swatch-btn"
-                  :class="{ selected: profileAvatarColor === preset.key }"
-                  :style="{ background: preset.gradient }"
-                  :title="preset.label"
-                  :aria-label="`头像配色：${preset.label}`"
-                  :aria-pressed="profileAvatarColor === preset.key"
-                  @click="profileAvatarColor = preset.key"
-                >
-                  <OjIcon v-if="profileAvatarColor === preset.key" name="check" :size="14" />
-                </button>
+        <section
+          v-show="activeSection === 'profile'"
+          id="settings-panel-profile"
+          role="tabpanel"
+          aria-labelledby="settings-tab-profile"
+          class="panel-stack"
+        >
+          <section class="settings-card">
+            <header class="settings-card-head">
+              <h2>基本资料与展示名片</h2>
+            </header>
+            <div class="settings-card-body">
+              <div class="avatar-picker-block">
+                <span class="field-label">头像背景配色</span>
+                <div class="swatch-row" role="group" aria-label="头像背景配色">
+                  <button
+                    v-for="preset in AVATAR_PRESETS"
+                    :key="preset.key"
+                    type="button"
+                    class="swatch-btn"
+                    :class="{ selected: profileAvatarColor === preset.key }"
+                    :style="{ background: preset.solid }"
+                    :title="preset.label"
+                    :aria-label="`头像配色：${preset.label}`"
+                    :aria-pressed="profileAvatarColor === preset.key"
+                    @click="profileAvatarColor = preset.key"
+                  >
+                    <OjIcon v-if="profileAvatarColor === preset.key" name="check" :size="14" />
+                  </button>
+                </div>
               </div>
+
+              <el-form label-position="top" @submit.prevent="saveProfile">
+                <div class="form-grid-2">
+                  <el-form-item label="用户名（不可修改）">
+                    <el-input :model-value="store.user?.username" disabled />
+                  </el-form-item>
+                  <el-form-item label="昵称">
+                    <el-input v-model="profileNickname" name="nickname" maxlength="32" placeholder="展示名称" />
+                  </el-form-item>
+                  <el-form-item label="学校 / 组织">
+                    <el-input
+                      v-model="profileOrg"
+                      name="organization"
+                      maxlength="64"
+                      clearable
+                      placeholder="如：某某大学 / 算法集训队"
+                    />
+                  </el-form-item>
+                  <el-form-item label="个人主页 / GitHub 链接">
+                    <el-input
+                      v-model="profileWebsite"
+                      name="website"
+                      type="url"
+                      :spellcheck="false"
+                      maxlength="200"
+                      clearable
+                      placeholder="https://github.com/username"
+                    />
+                  </el-form-item>
+                </div>
+
+                <el-form-item label="个人简介 / 签名">
+                  <el-input
+                    v-model="profileBio"
+                    type="textarea"
+                    :rows="3"
+                    maxlength="160"
+                    show-word-limit
+                    placeholder="介绍一下你的擅长方向或近期目标…"
+                  />
+                </el-form-item>
+
+                <div class="form-actions">
+                  <el-button
+                    type="primary"
+                    native-type="submit"
+                    :loading="savingProfile"
+                    :disabled="savingProfile"
+                  >
+                    保存资料
+                  </el-button>
+                  <el-button :disabled="savingProfile" @click="syncProfileForm">
+                    重置修改
+                  </el-button>
+                </div>
+              </el-form>
             </div>
-
-            <el-form label-position="top" @submit.prevent="saveProfile">
-              <div class="form-grid-2">
-                <el-form-item label="用户名（不可修改）">
-                  <el-input :model-value="store.user?.username" disabled />
-                </el-form-item>
-                <el-form-item label="昵称">
-                  <el-input v-model="profileNickname" maxlength="32" placeholder="展示名称" />
-                </el-form-item>
-                <el-form-item label="学校 / 组织">
-                  <el-input
-                    v-model="profileOrg"
-                    maxlength="64"
-                    clearable
-                    placeholder="如：某某大学 / 算法集训队"
-                  />
-                </el-form-item>
-                <el-form-item label="个人主页 / GitHub 链接">
-                  <el-input
-                    v-model="profileWebsite"
-                    maxlength="200"
-                    clearable
-                    placeholder="https://github.com/username"
-                  />
-                </el-form-item>
-              </div>
-
-              <el-form-item label="个人简介 / 签名">
-                <el-input
-                  v-model="profileBio"
-                  type="textarea"
-                  :rows="3"
-                  maxlength="160"
-                  show-word-limit
-                  placeholder="介绍一下你的擅长方向或近期目标…"
-                />
-              </el-form-item>
-
-              <div class="form-actions">
-                <el-button
-                  type="primary"
-                  native-type="submit"
-                  :loading="savingProfile"
-                  :disabled="savingProfile"
-                >
-                  保存资料
-                </el-button>
-                <el-button :disabled="savingProfile" @click="syncProfileForm">
-                  重置修改
-                </el-button>
-              </div>
-            </el-form>
-          </el-card>
+          </section>
         </section>
 
         <!-- 外观与编程偏好 -->
-        <section v-show="activeSection === 'preferences'" role="tabpanel" aria-label="外观与编程偏好" class="panel-stack">
-          <el-card shadow="never" class="card oj-stagger" style="--stagger: 1">
-            <template #header>
-              <span class="card-title"><OjIcon name="sun" :size="16" /><span>站点外观与默认语言</span></span>
-            </template>
-
-            <div class="pref-section">
-              <span class="field-label">界面主题</span>
-              <div class="theme-cards" role="radiogroup" aria-label="界面主题">
-                <button
-                  v-for="opt in themeOptions"
-                  :key="opt.value"
-                  type="button"
-                  class="theme-card"
-                  :class="{ active: siteTheme === opt.value }"
-                  :aria-pressed="siteTheme === opt.value"
-                  @click="setTheme(opt.value)"
-                >
-                  <OjIcon :name="opt.icon" :size="18" />
-                  <span class="theme-card-title">{{ opt.label }}</span>
-                  <span class="theme-card-hint">{{ opt.hint }}</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="pref-divider" />
-
-            <div class="pref-section">
-              <span class="field-label">做题默认编程语言</span>
-              <p class="field-help">开启新题时优先使用该语言（同步至账号，跨设备生效）。</p>
-              <div class="inline-control-row">
-                <el-select
-                  v-model="defaultLanguage"
-                  :loading="languagesLoading"
-                  style="width: min(320px, 100%)"
-                  placeholder="跟随最近使用"
-                >
-                  <el-option label="跟随最近使用（本机记忆）" value="" />
-                  <el-option
-                    v-for="lang in enabledLanguages"
-                    :key="lang.language_key"
-                    :label="`${lang.display_name}（${lang.environment_version}）`"
-                    :value="lang.language_key"
-                  />
-                </el-select>
-                <el-button
-                  type="primary"
-                  :loading="savingLanguage"
-                  :disabled="savingLanguage"
-                  @click="saveDefaultLanguage"
-                >
-                  保存默认语言
-                </el-button>
-              </div>
-            </div>
-          </el-card>
-
-          <el-card shadow="never" class="card oj-stagger" style="--stagger: 2">
-            <template #header>
-              <span class="card-title"><OjIcon name="code" :size="16" /><span>代码编辑器偏好（即时保存至本机）</span></span>
-            </template>
-
-            <div class="editor-pref-grid">
-              <div class="pref-control">
-                <span class="field-label">字体大小</span>
-                <div class="seg-group" role="group" aria-label="编辑器字号">
+        <section
+          v-show="activeSection === 'preferences'"
+          id="settings-panel-preferences"
+          role="tabpanel"
+          aria-labelledby="settings-tab-preferences"
+          class="panel-stack"
+        >
+          <section class="settings-card">
+            <header class="settings-card-head">
+              <h2>站点外观与默认语言</h2>
+            </header>
+            <div class="settings-card-body">
+              <div class="pref-section">
+                <span class="field-label">界面主题</span>
+                <div class="theme-cards" role="group" aria-label="界面主题">
                   <button
-                    v-for="size in [13, 14, 16]"
-                    :key="size"
-                    type="button"
-                    class="seg-btn"
-                    :class="{ active: editorPreferences.fontSize === size }"
-                    @click="updateEditorPreferences({ fontSize: size })"
-                  >
-                    {{ size }}px
-                  </button>
-                </div>
-              </div>
-
-              <div class="pref-control">
-                <span class="field-label">Tab 缩进</span>
-                <div class="seg-group" role="group" aria-label="Tab 缩进宽度">
-                  <button
-                    v-for="tab in [2, 4]"
-                    :key="tab"
-                    type="button"
-                    class="seg-btn"
-                    :class="{ active: editorPreferences.tabSize === tab }"
-                    @click="updateEditorPreferences({ tabSize: tab })"
-                  >
-                    {{ tab }} 空格
-                  </button>
-                </div>
-              </div>
-
-              <div class="pref-control">
-                <span class="field-label">编辑器配色</span>
-                <div class="seg-group" role="group" aria-label="编辑器配色">
-                  <button
-                    v-for="opt in [
-                      { value: 'site', label: '跟随站点' },
-                      { value: 'light', label: '浅色' },
-                      { value: 'dark', label: '暗黑' },
-                    ]"
+                    v-for="opt in themeOptions"
                     :key="opt.value"
                     type="button"
-                    class="seg-btn"
-                    :class="{ active: editorPreferences.theme === opt.value }"
-                    @click="updateEditorPreferences({ theme: opt.value })"
+                    class="theme-card"
+                    :class="{ active: siteTheme === opt.value }"
+                    :aria-pressed="siteTheme === opt.value"
+                    @click="setTheme(opt.value)"
                   >
-                    {{ opt.label }}
+                    <span class="theme-card-top">
+                      <OjIcon :name="opt.icon" :size="16" />
+                      <span class="theme-card-title">{{ opt.label }}</span>
+                    </span>
+                    <span class="theme-card-hint">{{ opt.hint }}</span>
                   </button>
                 </div>
               </div>
 
-              <div class="pref-control">
-                <span class="field-label">长行自动换行</span>
-                <div class="switch-row">
-                  <el-switch
-                    :model-value="editorPreferences.wrap"
-                    aria-label="长行自动换行"
-                    @update:model-value="(val: string | number | boolean) => updateEditorPreferences({ wrap: Boolean(val) })"
-                  />
-                  <span class="field-help inline">{{ editorPreferences.wrap ? '已开启折行' : '保持横向滚动' }}</span>
+              <div class="pref-divider" />
+
+              <div class="pref-section">
+                <span class="field-label">做题默认编程语言</span>
+                <p class="field-help">开启新题时优先使用该语言（同步至账号，跨设备生效）。</p>
+                <div class="inline-control-row">
+                  <el-select
+                    v-model="defaultLanguage"
+                    aria-label="做题默认编程语言"
+                    :loading="languagesLoading"
+                    style="width: min(320px, 100%)"
+                    placeholder="跟随最近使用"
+                  >
+                    <el-option label="跟随最近使用（本机记忆）" value="" />
+                    <el-option
+                      v-for="lang in enabledLanguages"
+                      :key="lang.language_key"
+                      :label="`${lang.display_name}（${lang.environment_version}）`"
+                      :value="lang.language_key"
+                    />
+                  </el-select>
+                  <el-button
+                    type="primary"
+                    :loading="savingLanguage"
+                    :disabled="savingLanguage"
+                    @click="saveDefaultLanguage"
+                  >
+                    保存默认语言
+                  </el-button>
                 </div>
               </div>
             </div>
+          </section>
 
-            <pre
-              class="editor-preview"
-              :class="[previewTheme, { wrap: editorPreferences.wrap }]"
-              :style="{ fontSize: `${editorPreferences.fontSize}px` }"
-            ><code>{{ editorSampleLines }}</code></pre>
-          </el-card>
+          <section class="settings-card">
+            <header class="settings-card-head">
+              <h2>代码编辑器偏好</h2>
+              <span class="head-meta">即时保存至本机</span>
+            </header>
+            <div class="settings-card-body">
+              <div class="editor-pref-grid">
+                <div class="pref-control">
+                  <span class="field-label">字体大小</span>
+                  <div class="seg-group" role="group" aria-label="编辑器字号">
+                    <button
+                      v-for="size in [13, 14, 16]"
+                      :key="size"
+                      type="button"
+                      class="seg-btn"
+                      :class="{ active: editorPreferences.fontSize === size }"
+                      :aria-pressed="editorPreferences.fontSize === size"
+                      @click="updateEditorPreferences({ fontSize: size })"
+                    >
+                      {{ size }}px
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pref-control">
+                  <span class="field-label">Tab 缩进</span>
+                  <div class="seg-group" role="group" aria-label="Tab 缩进宽度">
+                    <button
+                      v-for="tab in [2, 4]"
+                      :key="tab"
+                      type="button"
+                      class="seg-btn"
+                      :class="{ active: editorPreferences.tabSize === tab }"
+                      :aria-pressed="editorPreferences.tabSize === tab"
+                      @click="updateEditorPreferences({ tabSize: tab })"
+                    >
+                      {{ tab }} 空格
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pref-control">
+                  <span class="field-label">编辑器配色</span>
+                  <div class="seg-group" role="group" aria-label="编辑器配色">
+                    <button
+                      v-for="opt in [
+                        { value: 'site', label: '跟随站点' },
+                        { value: 'light', label: '浅色' },
+                        { value: 'dark', label: '暗黑' },
+                      ]"
+                      :key="opt.value"
+                      type="button"
+                      class="seg-btn"
+                      :class="{ active: editorPreferences.theme === opt.value }"
+                      :aria-pressed="editorPreferences.theme === opt.value"
+                      @click="updateEditorPreferences({ theme: opt.value })"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pref-control">
+                  <span class="field-label">长行自动换行</span>
+                  <div class="switch-row">
+                    <el-switch
+                      :model-value="editorPreferences.wrap"
+                      aria-label="长行自动换行"
+                      @update:model-value="(val: string | number | boolean) => updateEditorPreferences({ wrap: Boolean(val) })"
+                    />
+                    <span class="field-help inline">{{ editorPreferences.wrap ? '已开启折行' : '保持横向滚动' }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <pre
+                class="editor-preview"
+                :class="[previewTheme, { wrap: editorPreferences.wrap }]"
+                :style="{ fontSize: `${editorPreferences.fontSize}px` }"
+              ><code>{{ editorSampleLines }}</code></pre>
+            </div>
+          </section>
         </section>
 
         <!-- 账号与安全 -->
-        <section v-show="activeSection === 'security'" role="tabpanel" aria-label="账号与安全" class="panel-stack">
+        <section
+          v-show="activeSection === 'security'"
+          id="settings-panel-security"
+          role="tabpanel"
+          aria-labelledby="settings-tab-security"
+          class="panel-stack"
+        >
           <div class="security-grid">
-            <el-card shadow="never" class="card">
-              <template #header>
-                <span class="card-title"><OjIcon name="shield" :size="16" /><span>修改密码（修改后全设备重登）</span></span>
-              </template>
-              <el-form label-position="top" @submit.prevent="savePassword">
-                <el-form-item label="当前密码">
-                  <el-input v-model="currentPassword" type="password" show-password />
-                </el-form-item>
-                <el-form-item label="新密码（至少 8 位）">
-                  <el-input v-model="nextPassword" type="password" show-password />
-                </el-form-item>
-                <el-form-item label="确认新密码">
-                  <el-input v-model="confirmPassword" type="password" show-password />
-                </el-form-item>
-                <el-button
-                  type="primary"
-                  native-type="submit"
-                  :loading="savingPassword"
-                  :disabled="savingPassword"
-                >
-                  修改密码
-                </el-button>
-              </el-form>
-            </el-card>
+            <section class="settings-card">
+              <header class="settings-card-head">
+                <h2>修改密码</h2>
+                <span class="head-meta">修改后全设备需重新登录</span>
+              </header>
+              <div class="settings-card-body">
+                <el-form label-position="top" @submit.prevent="savePassword">
+                  <el-form-item label="当前密码">
+                    <el-input
+                      v-model="currentPassword"
+                      name="current_password"
+                      type="password"
+                      autocomplete="current-password"
+                      show-password
+                    />
+                  </el-form-item>
+                  <el-form-item label="新密码（至少 8 位）">
+                    <el-input
+                      v-model="nextPassword"
+                      name="new_password"
+                      type="password"
+                      autocomplete="new-password"
+                      show-password
+                    />
+                  </el-form-item>
+                  <el-form-item label="确认新密码">
+                    <el-input
+                      v-model="confirmPassword"
+                      name="confirm_password"
+                      type="password"
+                      autocomplete="new-password"
+                      show-password
+                    />
+                  </el-form-item>
+                  <el-button
+                    type="primary"
+                    native-type="submit"
+                    :loading="savingPassword"
+                    :disabled="savingPassword"
+                  >
+                    修改密码
+                  </el-button>
+                </el-form>
+              </div>
+            </section>
 
-            <EmailSettings class="card" @bound="boundEmail = $event" />
+            <EmailSettings class="email-settings-box" @bound="boundEmail = $event" />
           </div>
 
-          <el-card shadow="never" class="card">
-            <template #header>
-              <div class="sessions-head">
-                <span class="card-title"><OjIcon name="monitor" :size="16" /><span>活跃登录会话（{{ sessions.length }}）</span></span>
-                <div class="sessions-actions">
-                  <el-button size="small" :loading="sessionsLoading" @click="loadSessions">
-                    刷新
-                  </el-button>
-                  <el-button
-                    size="small"
-                    type="danger"
-                    plain
-                    :loading="revokingAll"
-                    :disabled="sessionsLoading || revokingAll || otherSessionsCount === 0"
-                    @click="handleRevokeOthers"
-                  >
-                    下线其他设备
-                  </el-button>
-                </div>
-              </div>
-            </template>
-
-            <p v-if="sessionsError" class="session-error" role="alert">{{ sessionsError }}</p>
-            <div v-else-if="sessionsLoading && sessions.length === 0" class="session-empty">正在加载活跃会话…</div>
-            <div v-else-if="sessions.length === 0" class="session-empty">暂无活跃会话记录。</div>
-            <ul v-else class="session-list">
-              <li v-for="item in sessions" :key="item.id" class="session-row">
-                <div class="session-info">
-                  <div class="session-title-row">
-                    <span class="session-pill" :class="{ current: item.is_current }">
-                      {{ item.is_current ? '当前设备' : '已登录会话' }}
-                    </span>
-                    <span class="session-id">会话 #{{ item.id }}</span>
-                  </div>
-                  <p class="session-times">
-                    <span>登录：{{ formatDateTime(item.created_at) }}</span>
-                    <span>最近活跃：{{ formatDateTime(item.last_seen_at) }}</span>
-                    <span>到期：{{ formatDateTime(item.expires_at) }}</span>
-                  </p>
-                </div>
-                <el-button
-                  v-if="!item.is_current"
-                  size="small"
-                  :loading="revokingId === item.id"
-                  :disabled="revokingAll || revokingId !== null"
-                  @click="handleRevokeSession(item.id)"
-                >
-                  下线
+          <section class="settings-card">
+            <header class="settings-card-head sessions-head">
+              <h2>活跃登录会话（{{ sessions.length }}）</h2>
+              <div class="sessions-actions">
+                <el-button size="small" :loading="sessionsLoading" @click="loadSessions">
+                  刷新
                 </el-button>
-              </li>
-            </ul>
-          </el-card>
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="revokingAll"
+                  :disabled="sessionsLoading || revokingAll || otherSessionsCount === 0"
+                  @click="handleRevokeOthers"
+                >
+                  下线其他设备
+                </el-button>
+              </div>
+            </header>
+            <div class="settings-card-body">
+              <p v-if="sessionsError" class="session-error" role="alert">{{ sessionsError }}</p>
+              <div v-else-if="sessionsLoading && sessions.length === 0" class="session-empty">正在加载活跃会话…</div>
+              <div v-else-if="sessions.length === 0" class="session-empty">暂无活跃会话记录。</div>
+              <ul v-else class="session-list">
+                <li v-for="item in sessions" :key="item.id" class="session-row">
+                  <div class="session-info">
+                    <div class="session-title-row">
+                      <span class="session-pill" :class="{ current: item.is_current }">
+                        {{ item.is_current ? '当前设备' : '已登录会话' }}
+                      </span>
+                      <span class="session-id">会话 #{{ item.id }}</span>
+                    </div>
+                    <p class="session-times">
+                      <span>登录：{{ formatDateTime(item.created_at) }}</span>
+                      <span>最近活跃：{{ formatDateTime(item.last_seen_at) }}</span>
+                      <span>到期：{{ formatDateTime(item.expires_at) }}</span>
+                    </p>
+                  </div>
+                  <el-button
+                    v-if="!item.is_current"
+                    size="small"
+                    :loading="revokingId === item.id"
+                    :disabled="revokingAll || revokingId !== null"
+                    @click="handleRevokeSession(item.id)"
+                  >
+                    下线
+                  </el-button>
+                </li>
+              </ul>
+            </div>
+          </section>
         </section>
       </main>
     </div>
@@ -673,42 +737,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .settings-page {
-  max-width: 1100px;
+  max-width: 1080px;
   margin: 0 auto;
 }
 
 .page-head {
-  margin-bottom: 22px;
-}
-
-.head-title {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.head-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  border: 1px solid var(--easy-border);
-  color: var(--accent-strong);
-  flex-shrink: 0;
-}
-
-.head-title p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 0.9rem;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
 }
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 28px;
   align-items: start;
 }
 
@@ -720,26 +762,26 @@ onBeforeUnmount(() => {
   gap: 14px;
 }
 
-.account-card :deep(.el-card__body) {
-  padding: 18px;
+.account-summary {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
 }
 
 .account-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .account-avatar {
   display: grid;
   place-items: center;
-  width: 54px;
-  height: 54px;
-  border-radius: 15px;
-  font-size: 1.35rem;
-  font-weight: 800;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius);
+  font-size: 1.05rem;
+  font-weight: 700;
   flex-shrink: 0;
-  box-shadow: 0 6px 16px var(--accent-glow);
 }
 
 .account-identity {
@@ -748,8 +790,8 @@ onBeforeUnmount(() => {
 
 .account-name {
   margin: 0;
-  font-size: 1.02rem;
-  font-weight: 700;
+  font-size: 0.95rem;
+  font-weight: 650;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -757,50 +799,42 @@ onBeforeUnmount(() => {
 }
 
 .account-username {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
 }
 
 .account-badges {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-size: 0.74rem;
-  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  font-weight: 550;
   background: var(--subtle);
   color: var(--ink-secondary);
   border: 1px solid var(--line);
 }
 
-.pill.admin {
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  border-color: var(--easy-border);
-}
-
+.pill.admin,
 .pill.verified {
   background: var(--accent-soft);
   color: var(--accent-strong);
-  border-color: var(--easy-border);
+  border-color: var(--info-border);
 }
 
 .account-meta {
   display: grid;
-  gap: 8px;
-  margin: 14px 0 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  font-size: 0.82rem;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 0.8rem;
 }
 
 .account-meta > div {
@@ -823,59 +857,57 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.mono-num {
+  font-variant-numeric: tabular-nums;
+}
+
 .profile-link {
-  width: 100%;
-  justify-content: center;
-  gap: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-strong);
+  font-size: 0.82rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.profile-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .section-nav {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .section-tab {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: center;
+  gap: 9px;
   width: 100%;
-  padding: 11px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink-secondary);
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .section-tab:hover {
-  border-color: var(--accent);
+  background: var(--subtle);
   color: var(--ink);
 }
 
 .section-tab.active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-strong);
-}
-
-.section-tab-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.section-tab-title {
-  font-size: 0.9rem;
-  font-weight: 650;
-}
-
-.section-tab-desc {
-  font-size: 0.76rem;
-  color: var(--muted);
+  background: var(--subtle);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .settings-main {
@@ -888,20 +920,45 @@ onBeforeUnmount(() => {
   gap: 18px;
 }
 
-.card {
-  box-shadow: var(--shadow-sm);
+.settings-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
 }
 
-.card-title {
-  display: inline-flex;
+.settings-card-head {
+  display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 700;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-card-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.head-meta {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.settings-card-body {
+  padding: 20px;
+}
+
+.email-settings-box {
+  box-shadow: none;
 }
 
 .field-label {
   display: block;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--ink);
   margin-bottom: 8px;
@@ -909,7 +966,7 @@ onBeforeUnmount(() => {
 
 .field-help {
   margin: 0 0 10px;
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -930,22 +987,22 @@ onBeforeUnmount(() => {
 .swatch-btn {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
   border: 2px solid transparent;
   color: #ffffff;
   cursor: pointer;
-  transition: transform var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+  transition: opacity var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 
 .swatch-btn:hover {
-  transform: translateY(-1px);
+  opacity: 0.9;
 }
 
 .swatch-btn.selected {
   border-color: var(--ink);
-  box-shadow: 0 0 0 2px var(--surface), 0 4px 12px var(--accent-glow);
+  box-shadow: inset 0 0 0 2px var(--surface);
 }
 
 .form-grid-2 {
@@ -974,16 +1031,16 @@ onBeforeUnmount(() => {
 .theme-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .theme-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding: 14px;
-  border-radius: var(--radius);
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--subtle);
   color: var(--ink-secondary);
@@ -993,7 +1050,8 @@ onBeforeUnmount(() => {
 }
 
 .theme-card:hover {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
+  color: var(--ink);
 }
 
 .theme-card.active {
@@ -1002,20 +1060,26 @@ onBeforeUnmount(() => {
   color: var(--accent-strong);
 }
 
+.theme-card-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .theme-card-title {
-  font-size: 0.9rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .theme-card-hint {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
 .inline-control-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -1032,14 +1096,19 @@ onBeforeUnmount(() => {
 }
 
 .seg-btn {
-  padding: 6px 12px;
-  border-radius: 8px;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--subtle);
   color: var(--ink-secondary);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   cursor: pointer;
   transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.seg-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
 }
 
 .seg-btn.active {
@@ -1059,7 +1128,7 @@ onBeforeUnmount(() => {
 .editor-preview {
   margin: 18px 0 0;
   padding: 14px 16px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   font-family: var(--mono);
   line-height: 1.55;
@@ -1073,14 +1142,14 @@ onBeforeUnmount(() => {
 }
 
 .editor-preview.light {
-  background: #f8fafc;
-  color: #0f172a;
+  background: #fafafa;
+  color: #18181b;
 }
 
 .editor-preview.dark {
-  background: #0b1220;
-  color: #e2e8f0;
-  border-color: rgb(148 163 184 / 20%);
+  background: #0d1117;
+  color: #e6edf3;
+  border-color: #293240;
 }
 
 .security-grid {
@@ -1091,10 +1160,6 @@ onBeforeUnmount(() => {
 }
 
 .sessions-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -1107,9 +1172,9 @@ onBeforeUnmount(() => {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
 }
 
 .session-row {
@@ -1117,10 +1182,12 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--subtle);
+  padding: 11px 14px;
+  background: var(--surface);
+}
+
+.session-row + .session-row {
+  border-top: 1px solid var(--line);
 }
 
 .session-title-row {
@@ -1131,11 +1198,11 @@ onBeforeUnmount(() => {
 }
 
 .session-pill {
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.74rem;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
   font-weight: 600;
-  background: var(--surface);
+  background: var(--subtle);
   color: var(--ink-secondary);
   border: 1px solid var(--line);
 }
@@ -1143,13 +1210,14 @@ onBeforeUnmount(() => {
 .session-pill.current {
   background: var(--accent-soft);
   color: var(--accent-strong);
-  border-color: var(--easy-border);
+  border-color: var(--info-border);
 }
 
 .session-id {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--muted);
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .session-times {
@@ -1157,7 +1225,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 4px 16px;
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1165,7 +1233,7 @@ onBeforeUnmount(() => {
 .session-empty,
 .session-error {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
@@ -1182,6 +1250,7 @@ onBeforeUnmount(() => {
 @media (max-width: 900px) {
   .settings-layout {
     grid-template-columns: 1fr;
+    gap: 18px;
   }
 
   .settings-sidebar {
@@ -1191,15 +1260,13 @@ onBeforeUnmount(() => {
   .section-nav {
     flex-direction: row;
     overflow-x: auto;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 8px;
   }
 
   .section-tab {
-    flex: 1 0 auto;
-    min-width: 150px;
-  }
-
-  .section-tab-desc {
-    display: none;
+    width: auto;
+    white-space: nowrap;
   }
 }
 

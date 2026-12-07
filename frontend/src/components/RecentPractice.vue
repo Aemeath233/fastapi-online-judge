@@ -17,6 +17,7 @@ const auth = useAuthStore()
 const rows = shallowRef<Row[]>([])
 const loading = ref(false)
 const failed = ref(false)
+const dateFormat = new Intl.DateTimeFormat('zh-CN')
 let sequence = 0
 
 async function load() {
@@ -56,12 +57,7 @@ onBeforeUnmount(() => { sequence += 1 })
 <template>
   <section class="recent" :class="{ 'is-compact': compact }" aria-labelledby="recent-practice-title">
     <header class="recent-head">
-      <div class="recent-title-wrap">
-        <span class="recent-icon" aria-hidden="true">
-          <OjIcon name="code" :size="15" />
-        </span>
-        <h2 id="recent-practice-title">继续做题</h2>
-      </div>
+      <h2 id="recent-practice-title">继续做题</h2>
       <span v-if="rows.length" class="recent-count">{{ rows.length }}</span>
     </header>
     <LoadingSkeleton v-if="loading" label="正在读取草稿对应的题目…" :rows="2" />
@@ -76,7 +72,7 @@ onBeforeUnmount(() => { sequence += 1 })
           <strong class="row-title">{{ row.title }}</strong>
           <span class="row-meta">
             <span class="lang-pill">{{ LANGUAGE_LABELS[row.language] ?? row.language }}</span>
-            <span v-if="row.editedAt" class="date-text">{{ new Date(row.editedAt).toLocaleDateString('zh-CN') }}</span>
+            <span v-if="row.editedAt" class="date-text">{{ dateFormat.format(new Date(row.editedAt)) }}</span>
             <OjIcon name="arrow-up-right" :size="14" class="row-arrow" />
           </span>
         </router-link>
@@ -91,15 +87,12 @@ onBeforeUnmount(() => { sequence += 1 })
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   overflow: hidden;
 }
 
 .recent.is-compact {
-  margin: 0;
-  color: var(--ink);
-  border-color: rgb(255 255 255 / 14%);
-  box-shadow: var(--shadow-lg);
+  margin-top: 0;
 }
 
 .recent-head {
@@ -107,45 +100,25 @@ onBeforeUnmount(() => { sequence += 1 })
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px 18px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
-  background: var(--subtle);
-}
-
-.recent-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.recent-icon {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
 }
 
 .recent h2 {
   margin: 0;
-  font-size: 0.98rem;
-  font-weight: 750;
+  font-size: 0.95rem;
+  font-weight: 650;
 }
 
 .recent-count {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--line);
   color: var(--muted);
-  font: 600 0.75rem/1.3 var(--mono);
+  font: 550 0.78rem/1.2 var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .recent-state {
   margin: 0;
-  padding: 18px;
+  padding: 16px;
   color: var(--muted);
   font-size: 0.85rem;
   display: flex;
@@ -170,18 +143,22 @@ onBeforeUnmount(() => { sequence += 1 })
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  padding: 13px 18px;
+  padding: 11px 16px;
   color: var(--ink);
   text-decoration: none;
   transition: background-color var(--dur-fast) ease;
 }
 
 .recent-list a:hover {
-  background: var(--accent-soft);
+  background: var(--subtle);
+}
+
+.recent-list a:focus-visible {
+  outline-offset: -3px;
 }
 
 .row-title {
-  font-weight: 650;
+  font-weight: 550;
   overflow-wrap: anywhere;
 }
 
@@ -198,12 +175,12 @@ onBeforeUnmount(() => { sequence += 1 })
 }
 
 .lang-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
   background: var(--subtle);
   border: 1px solid var(--line);
-  color: var(--ink);
-  font-weight: 600;
+  color: var(--ink-secondary);
+  font-weight: 550;
 }
 
 .date-text {
@@ -212,11 +189,10 @@ onBeforeUnmount(() => { sequence += 1 })
 
 .row-arrow {
   color: var(--muted);
-  transition: transform var(--dur-fast) var(--ease-spring), color var(--dur-fast) ease;
+  transition: color var(--dur-fast) ease;
 }
 
 .recent-list a:hover .row-arrow {
   color: var(--accent-strong);
-  transform: translate(2px, -2px);
 }
 </style>

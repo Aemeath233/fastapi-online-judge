@@ -3,7 +3,7 @@ export type AvatarColor = 'sky' | 'indigo' | 'emerald' | 'amber' | 'rose' | 'vio
 export interface AvatarPreset {
   key: AvatarColor
   label: string
-  gradient: string
+  solid: string
   softBg: string
   softFg: string
 }
@@ -12,49 +12,49 @@ export const AVATAR_PRESETS: AvatarPreset[] = [
   {
     key: 'sky',
     label: '天空蓝',
-    gradient: 'linear-gradient(135deg, #38bdf8, #0284c7)',
+    solid: '#0284c7',
     softBg: '#e0f2fe',
     softFg: '#0369a1',
   },
   {
     key: 'indigo',
     label: '极客靛',
-    gradient: 'linear-gradient(135deg, #6366f1, #4338ca)',
+    solid: '#4f46e5',
     softBg: '#e0e7ff',
     softFg: '#3730a3',
   },
   {
     key: 'emerald',
     label: '青翠绿',
-    gradient: 'linear-gradient(135deg, #34d399, #059669)',
+    solid: '#059669',
     softBg: '#d1fae5',
     softFg: '#047857',
   },
   {
     key: 'amber',
     label: '琥珀橙',
-    gradient: 'linear-gradient(135deg, #fbbf24, #d97706)',
+    solid: '#d97706',
     softBg: '#fef3c7',
     softFg: '#b45309',
   },
   {
     key: 'rose',
     label: '珊瑚粉',
-    gradient: 'linear-gradient(135deg, #fb7185, #e11d48)',
+    solid: '#e11d48',
     softBg: '#ffe4e6',
     softFg: '#be123c',
   },
   {
     key: 'violet',
     label: '星云紫',
-    gradient: 'linear-gradient(135deg, #a78bfa, #7c3aed)',
+    solid: '#7c3aed',
     softBg: '#ede9fe',
     softFg: '#6d28d9',
   },
   {
     key: 'slate',
     label: '石板灰',
-    gradient: 'linear-gradient(135deg, #64748b, #334155)',
+    solid: '#475569',
     softBg: '#e2e8f0',
     softFg: '#334155',
   },
@@ -69,7 +69,7 @@ export function resolveAvatarPreset(color?: string | null): AvatarPreset {
 export function avatarStyle(color?: string | null): Record<string, string> {
   const preset = resolveAvatarPreset(color)
   return {
-    background: preset.gradient,
+    background: preset.solid,
     color: '#ffffff',
   }
 }

@@ -2,7 +2,6 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 
-import OjIcon from '@/components/OjIcon.vue'
 import { useAdminUsers } from '@/composables/adminUsers'
 import { useAuthStore } from '@/stores/auth'
 
@@ -61,132 +60,137 @@ onBeforeUnmount(() => {
   deactivate()
 })
 
+const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
+
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : dateTimeFormat.format(date)
 }
 </script>
 
 <template>
-  <section v-loading="loading" class="admin-users oj-fade-up">
-    <header class="head page-head">
-      <div class="head-title">
-        <h1 class="page-title"><OjIcon name="user" :size="20" />账号管理</h1>
-        <p class="meta">查询站内用户、停用/启用账号并生成一次性密码重置凭据。</p>
-      </div>
+  <section v-loading="loading" class="admin-users">
+    <header class="page-head">
+      <h1 class="page-title">账号管理</h1>
     </header>
 
-    <div class="toolbar-panel">
-      <div class="toolbar">
-        <el-input
-          v-model="filters.q"
-          maxlength="32"
-          clearable
-          placeholder="按用户名搜索"
-          @keyup.enter="search"
-          @clear="clearSearch"
-        />
-        <el-button type="primary" class="oj-pressable" @click="search">搜索</el-button>
-        <el-button @click="clearSearch">清空</el-button>
-      </div>
-    </div>
-
-    <div v-if="errorMessage" class="error-state">
+    <div v-if="errorMessage" class="error-state" role="alert">
       <span>{{ errorMessage }}</span>
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <div v-if="items.length > 0" class="accounts oj-fade-up">
-      <table role="table" aria-label="账号列表">
-        <thead>
-          <tr>
-            <th scope="col" class="account-col">用户名</th>
-            <th scope="col">昵称</th>
-            <th scope="col" class="role-col">角色</th>
-            <th scope="col" class="status-col">状态</th>
-            <th scope="col" class="time-col">注册时间</th>
-            <th scope="col" class="action-col">操作</th>
-          </tr>
-        </thead>
-        <tbody role="rowgroup">
-          <tr v-for="row in items" :key="row.id" role="row">
-            <th scope="row" class="account-cell">
-              <div class="account-identity">
-                <span class="account-name" :title="row.username">{{ row.username }}</span>
-                <span v-if="isSelf(row)" class="self-tag">当前账号</span>
-              </div>
-            </th>
-            <td class="nickname-cell">
-              <span class="mobile-label" aria-hidden="true">昵称</span>
-              <span class="nickname" :title="row.nickname">{{ row.nickname }}</span>
-            </td>
-            <td class="role-cell">
-              <span class="mobile-label" aria-hidden="true">角色</span>
-              <span class="role-pill" :class="row.role === 'admin' ? 'role-pill--admin' : 'role-pill--user'">
-                {{ row.role === 'admin' ? '管理员' : '普通用户' }}
-              </span>
-            </td>
-            <td class="status-cell">
-              <span class="mobile-label" aria-hidden="true">状态</span>
-              <el-tag size="small" effect="plain" :type="row.status === 'active' ? 'success' : 'danger'">
-                {{ row.status === 'active' ? '正常' : '已禁用' }}
-              </el-tag>
-            </td>
-            <td class="time-cell">
-              <span class="mobile-label" aria-hidden="true">注册时间</span>
-              <time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time>
-            </td>
-            <td class="actions-cell">
-              <div class="row-actions">
-                <el-button
-                  v-if="row.status === 'active' && !isSelf(row)"
-                  size="small"
-                  type="danger"
-                  plain
-                  :disabled="isPending(row.id) && !isPending(row.id, 'status')"
-                  :loading="isPending(row.id, 'status')"
-                  @click="toggleStatus(row)"
-                >
-                  禁用
-                </el-button>
-                <el-button
-                  v-else-if="row.status === 'disabled'"
-                  size="small"
-                  type="success"
-                  plain
-                  :disabled="isPending(row.id) && !isPending(row.id, 'status')"
-                  :loading="isPending(row.id, 'status')"
-                  @click="toggleStatus(row)"
-                >
-                  启用
-                </el-button>
-                <el-button
-                  size="small"
-                  :disabled="isPending(row.id) && !isPending(row.id, 'reset')"
-                  :loading="isPending(row.id, 'reset')"
-                  @click="issueReset(row)"
-                >
-                  发放重置凭据
-                </el-button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-else class="admin-surface">
+      <div class="toolbar">
+        <el-input
+          v-model="filters.q"
+          aria-label="按用户名搜索"
+          autocomplete="off"
+          :spellcheck="false"
+          maxlength="32"
+          clearable
+          placeholder="按用户名搜索…"
+          class="search-input"
+          @keyup.enter="search"
+          @clear="clearSearch"
+        />
+        <el-button type="primary" @click="search">搜索</el-button>
+        <el-button @click="clearSearch">清空</el-button>
+      </div>
+
+      <div v-if="items.length > 0" class="accounts">
+        <table role="table" aria-label="账号列表">
+          <thead>
+            <tr>
+              <th scope="col" class="account-col">用户名</th>
+              <th scope="col">昵称</th>
+              <th scope="col" class="role-col">角色</th>
+              <th scope="col" class="status-col">状态</th>
+              <th scope="col" class="time-col">注册时间</th>
+              <th scope="col" class="action-col">操作</th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            <tr v-for="row in items" :key="row.id" role="row">
+              <th scope="row" class="account-cell">
+                <div class="account-identity">
+                  <span class="account-name" :title="row.username">{{ row.username }}</span>
+                  <span v-if="isSelf(row)" class="self-tag">当前账号</span>
+                </div>
+              </th>
+              <td class="nickname-cell">
+                <span class="mobile-label" aria-hidden="true">昵称</span>
+                <span class="nickname" :title="row.nickname">{{ row.nickname }}</span>
+              </td>
+              <td class="role-cell">
+                <span class="mobile-label" aria-hidden="true">角色</span>
+                <span class="role-text" :class="{ 'role-text--admin': row.role === 'admin' }">
+                  {{ row.role === 'admin' ? '管理员' : '普通用户' }}
+                </span>
+              </td>
+              <td class="status-cell">
+                <span class="mobile-label" aria-hidden="true">状态</span>
+                <span class="status-text" :class="row.status === 'active' ? 'status-text--active' : 'status-text--disabled'">
+                  <span class="status-dot" aria-hidden="true" />
+                  <span>{{ row.status === 'active' ? '正常' : '已禁用' }}</span>
+                </span>
+              </td>
+              <td class="time-cell">
+                <span class="mobile-label" aria-hidden="true">注册时间</span>
+                <time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time>
+              </td>
+              <td class="actions-cell">
+                <div class="row-actions">
+                  <el-button
+                    v-if="row.status === 'active' && !isSelf(row)"
+                    size="small"
+                    type="danger"
+                    plain
+                    :disabled="isPending(row.id) && !isPending(row.id, 'status')"
+                    :loading="isPending(row.id, 'status')"
+                    @click="toggleStatus(row)"
+                  >
+                    禁用
+                  </el-button>
+                  <el-button
+                    v-else-if="row.status === 'disabled'"
+                    size="small"
+                    type="success"
+                    plain
+                    :disabled="isPending(row.id) && !isPending(row.id, 'status')"
+                    :loading="isPending(row.id, 'status')"
+                    @click="toggleStatus(row)"
+                  >
+                    启用
+                  </el-button>
+                  <el-button
+                    size="small"
+                    :disabled="isPending(row.id) && !isPending(row.id, 'reset')"
+                    :loading="isPending(row.id, 'reset')"
+                    @click="issueReset(row)"
+                  >
+                    发放重置凭据
+                  </el-button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <el-empty v-if="!loading && items.length === 0" description="没有匹配的账号" />
+
+      <div v-if="total > filters.pageSize" class="pager-wrap">
+        <el-pagination
+          class="pager"
+          layout="prev, pager, next, total"
+          :current-page="filters.page"
+          :page-size="filters.pageSize"
+          :total="total"
+          @current-change="onPageChange"
+        />
+      </div>
     </div>
-
-    <el-empty v-if="!loading && !errorMessage && items.length === 0" description="没有匹配的账号" />
-
-    <el-pagination
-      v-if="total > filters.pageSize"
-      class="pager"
-      layout="prev, pager, next, total"
-      :current-page="filters.page"
-      :page-size="filters.pageSize"
-      :total="total"
-      @current-change="onPageChange"
-    />
 
     <el-dialog
       v-model="credentialVisible"
@@ -227,43 +231,28 @@ function formatTime(value: string | null | undefined): string {
 </template>
 
 <style scoped>
-.admin-users {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.page-head {
+  margin-bottom: 16px;
 }
 
-.head {
-  margin-bottom: 0;
-}
-
-.head-title .page-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 4px;
-}
-
-.meta {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.toolbar-panel {
-  padding: 14px 16px;
+.admin-surface {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  overflow: hidden;
 }
 
 .toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 300px) auto auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  justify-content: start;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.search-input {
+  width: min(100%, 280px);
 }
 
 .toolbar :deep(.el-button + .el-button),
@@ -276,35 +265,33 @@ function formatTime(value: string | null | undefined): string {
   gap: 12px;
   align-items: center;
   padding: 10px 14px;
+  border: 1px solid var(--hard-border);
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .accounts {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  overflow: hidden;
-  background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  overflow-x: auto;
 }
 
 .accounts table {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 0.84rem;
 }
 
 .accounts thead {
   background: var(--subtle);
   color: var(--muted);
+  font-size: 0.78rem;
 }
 
 .accounts th,
 .accounts td {
-  padding: 12px clamp(10px, 1.3vw, 16px);
+  padding: 10px 14px;
   text-align: start;
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -312,18 +299,18 @@ function formatTime(value: string | null | undefined): string {
 
 .accounts tbody tr {
   border-top: 1px solid var(--line);
-  transition: background-color 0.14s var(--ease-out);
+  transition: background-color var(--dur-fast) ease;
 }
 
 .accounts tbody tr:hover {
   background: var(--subtle);
 }
 
-.account-col { width: 24%; }
-.role-col { width: 12%; }
-.status-col { width: 9%; }
-.time-col { width: 174px; }
-.action-col { width: 176px; }
+.account-col { width: 22%; }
+.role-col { width: 92px; }
+.status-col { width: 90px; }
+.time-col { width: 168px; }
+.action-col { width: 204px; }
 
 .account-identity,
 .row-actions {
@@ -348,38 +335,55 @@ function formatTime(value: string | null | undefined): string {
   display: block;
 }
 
-.role-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+.role-text {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.role-text--admin {
+  color: var(--ink);
   font-weight: 600;
 }
 
-.role-pill--admin {
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
-.role-pill--user {
-  background: var(--subtle);
-  color: var(--muted);
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--easy);
+}
+
+.status-text--disabled {
+  color: var(--danger);
+}
+
+.status-text--disabled .status-dot {
+  background: var(--hard);
 }
 
 .self-tag {
   flex: none;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 11px;
-  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  color: var(--ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 550;
   white-space: nowrap;
 }
 
 .time-cell time {
   color: var(--muted);
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -392,7 +396,10 @@ function formatTime(value: string | null | undefined): string {
   display: none;
 }
 
-.pager {
+.pager-wrap {
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
   justify-content: flex-end;
 }
 
@@ -401,7 +408,7 @@ function formatTime(value: string | null | undefined): string {
 }
 
 .credential-token :deep(input) {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--mono);
 }
 
 .reset-hint {
@@ -412,13 +419,6 @@ function formatTime(value: string | null | undefined): string {
 }
 
 @media (max-width: 880px) {
-  .accounts {
-    overflow: visible;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-  }
-
   .accounts thead {
     position: absolute;
     width: 1px;
@@ -437,13 +437,6 @@ function formatTime(value: string | null | undefined): string {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
     gap: 10px 14px;
     padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-  }
-
-  .accounts tbody tr + tr {
-    margin-top: 10px;
   }
 
   .accounts th,
@@ -456,18 +449,10 @@ function formatTime(value: string | null | undefined): string {
     grid-column: 1 / -1;
   }
 
-  .account-name {
-    font-size: 14px;
-  }
-
   .accounts .actions-cell {
     margin-top: 2px;
     padding-top: 10px;
     border-top: 1px solid var(--line);
-  }
-
-  .row-actions :deep(.el-button) {
-    min-height: 36px;
   }
 
   .mobile-label {
