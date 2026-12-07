@@ -62,17 +62,15 @@ onMounted(() => void load())
 
 <template>
   <section class="rankings">
-    <header class="head page-head oj-stagger" style="--stagger: 0">
-      <div class="head-title">
-        <span class="head-icon" aria-hidden="true">
-          <OjIcon name="trophy" :size="20" />
-        </span>
-        <div>
-          <h1 class="page-title">练习排行榜</h1>
-          <p>按公开练习题累计通过数与最近通过时间排序。</p>
-        </div>
+    <header class="page-head oj-stagger" style="--stagger: 0">
+      <div>
+        <h1 class="page-title">练习排行榜</h1>
+        <p>按公开练习题累计通过数与最近通过时间排序。</p>
       </div>
-      <div class="actions">
+    </header>
+
+    <div class="surface-shell oj-stagger" style="--stagger: 1">
+      <div class="toolbar">
         <el-switch
           v-model="includeZero"
           active-text="显示尚未通过题目的用户"
@@ -80,144 +78,169 @@ onMounted(() => void load())
         />
         <el-button :loading="loading" @click="load"><OjIcon name="rotate" :size="14" />刷新</el-button>
       </div>
-    </header>
 
-    <el-alert
-      v-if="errorMessage"
-      type="error"
-      :closable="false"
-      :title="errorMessage"
-      class="state"
-    />
+      <div v-if="errorMessage" class="error-wrap">
+        <el-alert
+          type="error"
+          :closable="false"
+          :title="errorMessage"
+        />
+      </div>
 
-    <el-table v-loading="loading" :data="items" class="oj-table oj-stagger" style="--stagger: 1" empty-text="暂无排名">
-      <el-table-column label="排名" width="84">
-        <template #default="{ row }">
-          <span class="oj-rank-badge" :data-rank="row.rank">{{ row.rank }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="用户" min-width="190">
-        <template #default="{ row }">
-          <div class="competitor">
-            <span class="avatar" aria-hidden="true">{{ initialOf(row.user.nickname || row.user.username) }}</span>
-            <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
-            <span class="username">@{{ row.user.username }}</span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="通过题数" width="110">
-        <template #default="{ row }">
-          <span class="solved-count">{{ row.solved }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="最近通过" width="200">
-        <template #default="{ row }">
-          <span class="time-cell">{{ formatTime(row.last_ac_at) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="practice_submissions" label="练习提交" width="110" />
-      <el-table-column prop="practice_accepted" label="通过次数" width="110" />
-    </el-table>
+      <el-table
+        v-else-if="loading || items.length > 0"
+        v-loading="loading"
+        :data="items"
+        class="oj-table table-inner"
+      >
+        <el-table-column label="排名" width="88">
+          <template #default="{ row }">
+            <span class="oj-rank-badge" :data-rank="row.rank">{{ row.rank }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="用户" min-width="200">
+          <template #default="{ row }">
+            <div class="competitor">
+              <span class="avatar" aria-hidden="true">{{ initialOf(row.user.nickname || row.user.username) }}</span>
+              <router-link :to="`/users/${row.user.username}`">{{ row.user.nickname }}</router-link>
+              <span class="username">@{{ row.user.username }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="通过题数" width="116" align="right">
+          <template #default="{ row }">
+            <span class="solved-count">{{ row.solved }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="最近通过" width="200">
+          <template #default="{ row }">
+            <span class="time-cell">{{ formatTime(row.last_ac_at) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="练习提交" width="110" align="right">
+          <template #default="{ row }">
+            <span class="mono-num">{{ row.practice_submissions }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="通过次数" width="110" align="right">
+          <template #default="{ row }">
+            <span class="mono-num">{{ row.practice_accepted }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
 
-    <div class="pager">
-      <el-pagination
-        background
-        layout="total, sizes, prev, pager, next"
-        :total="total"
-        :current-page="page"
-        :page-size="pageSize"
-        :page-sizes="[10, 20, 50]"
-        @current-change="onPageChange"
-        @size-change="
-          (size: number) => {
-            pageSize = size
-            page = 1
-            void load()
-          }
-        "
-      />
+      <div v-else class="oj-empty">
+        <span class="oj-empty-icon" aria-hidden="true">
+          <OjIcon name="chart" :size="18" />
+        </span>
+        <p class="oj-empty-title">暂无排行记录</p>
+        <p class="oj-empty-desc">完成公开练习题并通过评测后，你的成绩会出现在排行榜上。</p>
+        <div class="oj-empty-actions">
+          <router-link to="/problems" class="oj-button oj-button--primary">前往题库</router-link>
+        </div>
+      </div>
+
+      <div v-if="!errorMessage && total > 0" class="pager">
+        <el-pagination
+          layout="total, sizes, prev, pager, next"
+          :total="total"
+          :current-page="page"
+          :page-size="pageSize"
+          :page-sizes="[10, 20, 50]"
+          @current-change="onPageChange"
+          @size-change="
+            (size: number) => {
+              pageSize = size
+              page = 1
+              void load()
+            }
+          "
+        />
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-
-.head-title {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.head-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  border: 1px solid var(--easy-border);
-  color: var(--accent-strong);
-  flex-shrink: 0;
-}
-
-.actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 14px;
+.surface-shell {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
-.actions :deep(.el-button > span) {
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.toolbar :deep(.el-switch__label) {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.toolbar :deep(.el-switch__label.is-active) {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.toolbar :deep(.el-button > span) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
-.state {
-  margin: 14px 0;
+.error-wrap {
+  padding: 16px;
+}
+
+.table-inner.el-table {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .competitor {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 9px;
 }
 
 .avatar {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent-strong);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-size: 0.78rem;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
 .username {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8125rem;
 }
 
 .solved-count {
   font: 700 0.95rem/1 var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--accent-strong);
+}
+
+.mono-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
 }
 
 .time-cell {
@@ -227,8 +250,9 @@ onMounted(() => void load())
 }
 
 .pager {
-  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
 }
 </style>

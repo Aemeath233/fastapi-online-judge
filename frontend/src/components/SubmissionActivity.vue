@@ -184,7 +184,7 @@ onBeforeUnmount(() => request?.abort())
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   min-width: 0;
 }
 
@@ -199,8 +199,9 @@ onBeforeUnmount(() => request?.abort())
 
 .activity-head h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
+  color: var(--ink);
 }
 
 .totals,
@@ -208,7 +209,7 @@ onBeforeUnmount(() => request?.abort())
 .state {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.84rem;
 }
 
 .state {
@@ -240,7 +241,7 @@ onBeforeUnmount(() => request?.abort())
 
 .weekday,
 .month {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }

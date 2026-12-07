@@ -73,12 +73,8 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
     <header class="featured-head page-head oj-stagger" style="--stagger: 0">
       <div>
         <router-link v-if="id" :to="{ name: 'featured-lists' }" class="back-link">← 全部精选题单</router-link>
-        <div class="title-row">
-          <span class="head-icon" aria-hidden="true">
-            <OjIcon name="bookmark" :size="19" />
-          </span>
-          <h1 class="page-title">{{ detail?.list.name ?? '精选题单' }}</h1>
-        </div>
+        <h1 class="page-title">{{ detail?.list.name ?? '精选题单' }}</h1>
+        <p v-if="!id">按知识主题精选的阶段性练习题单。</p>
       </div>
       <router-link
         v-if="detail?.next_problem"
@@ -89,11 +85,14 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
         <OjIcon name="arrow-up-right" :size="15" />
       </router-link>
     </header>
-    <div v-if="error" class="panel" role="alert">
-      {{ error }}
+
+    <div v-if="error" class="panel panel-error" role="alert">
+      <span>{{ error }}</span>
       <button class="oj-button" @click="load">重试</button>
     </div>
+
     <LoadingSkeleton v-else-if="loading" variant="cards" label="正在加载" :rows="4" />
+
     <template v-else-if="detail">
       <div class="panel oj-stagger" style="--stagger: 1">
         <div v-if="detail.solved !== null" class="progress">
@@ -112,12 +111,19 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
           <li v-for="(problem, index) in detail.items" :key="problem.id" class="oj-stagger" :style="{ '--stagger': Math.min(index, 12) }">
             <router-link :to="{ name: 'problem-detail', params: { slug: problem.slug } }">{{ problem.title }}</router-link>
             <span v-if="problem.practice_status" class="status-pill" :data-status="problem.practice_status">
-              <OjIcon :name="statusIcons[problem.practice_status]" :size="13" />
+              <OjIcon :name="statusIcons[problem.practice_status]" :size="14" />
               <span>{{ statusLabels[problem.practice_status] }}</span>
             </span>
           </li>
         </ul>
-        <p v-else class="empty-text">{{ detail.total ? '这一页没有题目。' : '题单暂时没有公开题目。' }}</p>
+        <div v-else class="oj-empty">
+          <span class="oj-empty-icon" aria-hidden="true"><OjIcon name="bookmark" :size="18" /></span>
+          <p class="oj-empty-title">{{ detail.total ? '这一页没有题目' : '题单暂时没有公开题目' }}</p>
+          <p class="oj-empty-desc">可以返回全部精选题单，或直接前往题库自由选题。</p>
+          <div class="oj-empty-actions">
+            <router-link to="/problems" class="oj-button oj-button--primary">前往题库</router-link>
+          </div>
+        </div>
       </div>
       <nav v-if="page > 1 || detail.total > detail.page_size" class="pagination" aria-label="题单分页">
         <button class="oj-button" :disabled="page === 1" @click="changePage(page - 1)">上一页</button>
@@ -125,25 +131,33 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
         <button class="oj-button" :disabled="page * detail.page_size >= detail.total" @click="changePage(page + 1)">下一页</button>
       </nav>
     </template>
+
     <ul v-else-if="items.length" class="catalog">
       <li v-for="(list, index) in items" :key="list.id" class="oj-stagger" :style="{ '--stagger': Math.min(index, 12) }">
-        <router-link :to="{ name: 'featured-lists', params: { listId: list.id } }" class="oj-card-interactive catalog-card">
+        <router-link :to="{ name: 'featured-lists', params: { listId: list.id } }" class="catalog-card">
           <div class="catalog-top">
-            <span class="catalog-icon" aria-hidden="true"><OjIcon name="bookmark" :size="16" /></span>
+            <strong>{{ list.name }}</strong>
             <OjIcon name="arrow-up-right" :size="16" class="catalog-arrow" />
           </div>
-          <strong>{{ list.name }}</strong>
-          <span>{{ list.total }} 题</span>
+          <span class="catalog-count">共 {{ list.total }} 题</span>
         </router-link>
       </li>
     </ul>
-    <p v-else class="empty-text">暂无精选题单。</p>
+
+    <div v-else class="panel oj-empty">
+      <span class="oj-empty-icon" aria-hidden="true"><OjIcon name="bookmark" :size="18" /></span>
+      <p class="oj-empty-title">暂无精选题单</p>
+      <p class="oj-empty-desc">管理员创建精选题单后会展示在这里，你可以先到题库按难度或标签筛选练习。</p>
+      <div class="oj-empty-actions">
+        <router-link to="/problems" class="oj-button oj-button--primary">前往题库</router-link>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .featured {
-  max-width: 900px;
+  max-width: 960px;
   margin: 0 auto;
 }
 
@@ -164,7 +178,7 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 .back-link {
   display: inline-block;
   margin-bottom: 8px;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   font-weight: 600;
   text-decoration: none;
 }
@@ -172,23 +186,6 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 .back-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.head-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  flex-shrink: 0;
 }
 
 .catalog,
@@ -200,7 +197,7 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 
 .catalog {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -210,61 +207,66 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+}
+
+.panel {
   padding: 18px 20px;
-  box-shadow: var(--shadow-sm);
+}
+
+.panel-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .catalog-card {
+  padding: 18px 20px;
   color: inherit;
   text-decoration: none;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.catalog-card:hover {
+  border-color: var(--line-strong);
+  background: var(--subtle);
 }
 
 .catalog-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.catalog-icon {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  gap: 12px;
 }
 
 .catalog-arrow {
   color: var(--muted);
-  transition: transform var(--dur-fast) var(--ease-spring), color var(--dur-fast) ease;
+  flex-shrink: 0;
+  transition: color var(--dur-fast) ease;
 }
 
-.catalog-card:hover .catalog-arrow {
+.catalog-card:hover .catalog-arrow,
+.catalog-card:hover strong {
   color: var(--accent-strong);
-  transform: translate(2px, -2px);
-}
-
-.catalog-card strong,
-.catalog-card span {
-  display: block;
-  overflow-wrap: anywhere;
 }
 
 .catalog-card strong {
   font-size: 1.02rem;
-  font-weight: 750;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
-.catalog-card > span {
-  margin-top: 6px;
+.catalog-count {
+  display: block;
+  margin-top: 8px;
   color: var(--muted);
   font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .entries li {
-  padding: 12px 0;
+  padding: 13px 0;
 }
 
 .entries li + li {
@@ -273,6 +275,7 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 
 .entries a {
   color: var(--ink);
+  font-size: 0.9375rem;
   font-weight: 600;
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -288,13 +291,13 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
-  border-radius: 999px;
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: var(--subtle);
   color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 650;
+  font-size: 0.8rem;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
@@ -328,14 +331,11 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 .progress-text strong {
   color: var(--accent-strong);
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-track {
-  width: min(220px, 100%);
-}
-
-.empty-text {
-  color: var(--muted);
+  width: min(240px, 100%);
 }
 
 .pagination {

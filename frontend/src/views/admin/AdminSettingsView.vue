@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 
 .panel-head {
@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
 
 h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
 }
 
@@ -362,7 +362,7 @@ label {
   display: grid;
   gap: 6px;
   min-width: 0;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   font-weight: 550;
 }
 

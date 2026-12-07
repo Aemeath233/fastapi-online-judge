@@ -95,11 +95,6 @@ function sortState(key: string) {
   return sort.value === `${key}_asc` ? 'ascending' : sort.value === `${key}_desc` ? 'descending' : 'none'
 }
 
-function toggleTag(tag: string) {
-  filters.tag = applied.tag === tag ? null : tag
-  search()
-}
-
 const filters = reactive<{
   q: string
   difficulty: Difficulty | null
@@ -266,6 +261,12 @@ function onSizeChange(size: number) {
   void loadProblems()
 }
 
+function formatTags(rowTags: Tag[]): string {
+  if (!rowTags.length) return '—'
+  const shown = rowTags.slice(0, 2).map((tag) => tag.name).join(' · ')
+  return rowTags.length > 2 ? `${shown} +${rowTags.length - 2}` : shown
+}
+
 function acceptance(row: ProblemListItem): string {
   if (row.submission_count === 0) return '—'
   return `${Math.round((row.accepted_count / row.submission_count) * 100)}%`
@@ -369,18 +370,6 @@ onBeforeUnmount(() => {
 
       <p v-if="pickMessage" role="status" class="pick-message">{{ pickMessage }}</p>
 
-      <div v-if="tags.length" class="quick-tags" role="group" aria-label="快速选择标签">
-        <button
-          v-for="tag in tags.slice(0, 12)"
-          :key="tag.id"
-          type="button"
-          :aria-pressed="filters.tag === tag.id"
-          @click="toggleTag(tag.id)"
-        >
-          {{ tag.name }}
-        </button>
-      </div>
-
       <div v-if="errorMessage" class="error-wrap">
         <el-alert
           type="error"
@@ -395,17 +384,19 @@ onBeforeUnmount(() => {
         <table v-if="items.length" class="problem-table" aria-label="练习题目">
           <thead>
             <tr>
-              <th scope="col" class="col-problem" :aria-sort="sortState('id')">
+              <th v-if="isAuthenticated" scope="col" class="col-status">练习状态</th>
+              <th scope="col" class="col-id" :aria-sort="sortState('id')">
                 <button class="sort-button" :class="{ active: sortState('id') !== 'none' }" type="button" @click="toggleSort('id')">
-                  题目<span class="sort-arrow" aria-hidden="true">{{ sortState('id') === 'ascending' ? ' ↑' : sortState('id') === 'descending' ? ' ↓' : ' ↕' }}</span>
+                  编号<span class="sort-arrow" aria-hidden="true">{{ sortState('id') === 'ascending' ? ' ↑' : sortState('id') === 'descending' ? ' ↓' : ' ↕' }}</span>
                 </button>
               </th>
+              <th scope="col" class="col-problem">题目</th>
+              <th scope="col" class="col-tags">标签</th>
               <th scope="col" class="col-diff" :aria-sort="sortState('difficulty')">
                 <button class="sort-button" :class="{ active: sortState('difficulty') !== 'none' }" type="button" @click="toggleSort('difficulty')">
                   难度<span class="sort-arrow" aria-hidden="true">{{ sortState('difficulty') === 'ascending' ? ' ↑' : sortState('difficulty') === 'descending' ? ' ↓' : ' ↕' }}</span>
                 </button>
               </th>
-              <th v-if="isAuthenticated" scope="col" class="col-status">练习状态</th>
               <th scope="col" class="col-accept" :aria-sort="sortState('acceptance')">
                 <button class="sort-button" :class="{ active: sortState('acceptance') !== 'none' }" type="button" @click="toggleSort('acceptance')">
                   通过率<span class="sort-arrow" aria-hidden="true">{{ sortState('acceptance') === 'ascending' ? ' ↑' : sortState('acceptance') === 'descending' ? ' ↓' : ' ↕' }}</span>
@@ -415,40 +406,46 @@ onBeforeUnmount(() => {
           </thead>
           <tbody>
             <tr v-for="row in items" :key="row.id">
-              <td class="col-problem">
-                <div class="problem-row-main">
-                  <router-link :to="{ name: 'problem-detail', params: { slug: row.slug } }" class="problem-link">
-                    <span class="problem-number">#{{ row.id }}</span>
-                    <span class="problem-title-text">{{ row.title }}</span>
-                  </router-link>
-                  <span v-if="row.tags.length" class="tags">
-                    <span v-for="tag in row.tags.slice(0, 2)" :key="tag.id" class="tag-chip">{{ tag.name }}</span>
-                    <span v-if="row.tags.length > 2" class="tag-more">+{{ row.tags.length - 2 }}</span>
-                  </span>
-                </div>
-              </td>
-              <td class="col-diff">
-                <span class="difficulty" :class="row.difficulty">{{ DIFFICULTY_LABELS[row.difficulty] }}</span>
-              </td>
               <td v-if="isAuthenticated" class="col-status">
                 <span
                   v-if="row.my_practice_status"
                   class="practice-status"
                   :class="PRACTICE_STATUS_TYPES[row.my_practice_status]"
+                  :title="PRACTICE_STATUS_LABELS[row.my_practice_status]"
                 >
-                  <OjIcon :name="PRACTICE_STATUS_ICONS[row.my_practice_status]" :size="14" />
-                  <span>{{ PRACTICE_STATUS_LABELS[row.my_practice_status] }}</span>
+                  <OjIcon :name="PRACTICE_STATUS_ICONS[row.my_practice_status]" :size="16" />
+                  <span class="sr-only">{{ PRACTICE_STATUS_LABELS[row.my_practice_status] }}</span>
                 </span>
                 <span v-else class="muted-dash">—</span>
+              </td>
+              <td class="col-id">
+                <span class="problem-number">#{{ row.id }}</span>
+              </td>
+              <td class="col-problem">
+                <router-link :to="{ name: 'problem-detail', params: { slug: row.slug } }" class="problem-link">
+                  <span class="problem-title-text">{{ row.title }}</span>
+                </router-link>
+              </td>
+              <td class="col-tags">
+                <span class="tags-text" :class="{ empty: !row.tags.length }">{{ formatTags(row.tags) }}</span>
+              </td>
+              <td class="col-diff">
+                <span class="difficulty" :class="row.difficulty">{{ DIFFICULTY_LABELS[row.difficulty] }}</span>
               </td>
               <td class="col-accept acceptance">{{ acceptance(row) }}</td>
             </tr>
           </tbody>
         </table>
         <LoadingSkeleton v-else-if="loading" variant="table" label="正在加载题目" :rows="6" />
-        <div v-else class="empty">
-          <OjIcon name="search" :size="18" />
-          <p>没有符合条件的题目。试试修改或重置筛选。</p>
+        <div v-else class="oj-empty">
+          <span class="oj-empty-icon" aria-hidden="true">
+            <OjIcon name="search" :size="18" />
+          </span>
+          <p class="oj-empty-title">没有符合条件的题目</p>
+          <p class="oj-empty-desc">尝试调整关键词、难度或标签筛选，或恢复全部题目。</p>
+          <div class="oj-empty-actions">
+            <el-button @click="reset">重置筛选</el-button>
+          </div>
         </div>
         <div v-if="total" class="pager">
           <el-pagination
@@ -485,7 +482,7 @@ onBeforeUnmount(() => {
 
 .total-count {
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -493,6 +490,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -500,19 +498,19 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .filter {
   min-width: 0;
-  width: min(100%, 144px);
+  width: min(100%, 148px);
 }
 
 .filter-search {
   width: auto;
-  flex: 1 1 220px;
+  flex: 1 1 240px;
 }
 
 .filter :deep(.el-select),
@@ -538,47 +536,10 @@ onBeforeUnmount(() => {
 
 .pick-message {
   margin: 0;
-  padding: 8px 14px;
+  padding: 9px 16px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.84rem;
-}
-
-.quick-tags {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 8px 14px;
-  background: var(--subtle);
-  border-bottom: 1px solid var(--line);
-}
-
-.quick-tags button {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 3px 9px;
-  background: var(--surface);
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.75rem;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--dur-fast) ease,
-    border-color var(--dur-fast) ease,
-    color var(--dur-fast) ease;
-}
-
-.quick-tags button:hover {
-  border-color: var(--line-strong);
-  color: var(--ink);
-}
-
-.quick-tags button[aria-pressed='true'] {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--surface);
+  font-size: 0.875rem;
 }
 
 .error-wrap {
@@ -594,33 +555,53 @@ onBeforeUnmount(() => {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
+  font-size: 0.875rem;
 }
 
 .problem-table th,
 .problem-table td {
-  padding: 10px 14px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 
 .problem-table th {
+  padding-block: 11px;
   background: var(--subtle);
-  color: var(--muted);
-  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.col-diff {
-  width: 84px;
+.col-status {
+  width: 78px;
+  text-align: center;
 }
 
-.col-status {
+.problem-table th.col-status,
+.problem-table td.col-status {
+  text-align: center;
+}
+
+.col-id {
+  width: 88px;
+}
+
+.col-problem {
+  min-width: 220px;
+}
+
+.col-tags {
+  width: 220px;
+}
+
+.col-diff {
   width: 96px;
 }
 
 .col-accept {
-  width: 88px;
+  width: 96px;
   text-align: right;
 }
 
@@ -634,6 +615,10 @@ onBeforeUnmount(() => {
 
 .problem-table tbody tr:hover {
   background: var(--subtle);
+}
+
+.problem-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .sort-button {
@@ -652,21 +637,13 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 
-.problem-row-main {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  min-height: 24px;
-}
-
 .problem-link {
   display: inline-flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
   min-width: 0;
   color: var(--ink);
   text-decoration: none;
+  font-size: 0.9375rem;
   font-weight: 550;
   overflow-wrap: anywhere;
   transition: color var(--dur-fast) ease;
@@ -684,43 +661,26 @@ onBeforeUnmount(() => {
 .problem-number,
 .acceptance {
   color: var(--muted);
-  font: 500 0.8125rem/1.4 var(--mono);
+  font: 500 0.875rem/1.4 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
-.problem-number {
-  min-width: 44px;
-  flex-shrink: 0;
-}
-
-.tags {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.tag-chip {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--subtle);
+.tags-text {
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 500;
+  font-size: 0.84rem;
+  line-height: 1.4;
 }
 
-.tag-more {
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
+.tags-text.empty {
+  opacity: 0.7;
 }
 
 .difficulty {
   display: inline-flex;
   align-items: center;
   border-radius: var(--radius-sm);
-  padding: 2px 8px;
-  font-size: 0.74rem;
+  padding: 2px 9px;
+  font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
   border: 1px solid var(--line);
@@ -749,11 +709,8 @@ onBeforeUnmount(() => {
 .practice-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.8rem;
-  font-weight: 500;
+  justify-content: center;
   color: var(--muted);
-  white-space: nowrap;
 }
 
 .practice-status.success {
@@ -764,6 +721,10 @@ onBeforeUnmount(() => {
   color: var(--medium);
 }
 
+.practice-status.info {
+  color: var(--line-strong);
+}
+
 .muted-dash {
   color: var(--muted);
 }
@@ -771,7 +732,8 @@ onBeforeUnmount(() => {
 .pager {
   display: flex;
   justify-content: flex-end;
-  padding: 12px 14px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
 }
 
 .pager :deep(.el-pagination) {
@@ -779,17 +741,10 @@ onBeforeUnmount(() => {
   row-gap: 6px;
 }
 
-.empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 36px 18px;
-  color: var(--muted);
-}
-
-.empty p {
-  margin: 0;
+@media (max-width: 760px) {
+  .col-tags {
+    display: none;
+  }
 }
 
 @media (max-width: 640px) {
@@ -812,14 +767,11 @@ onBeforeUnmount(() => {
     padding-inline: 10px;
   }
 
-  .col-diff,
   .col-status,
+  .col-id,
+  .col-diff,
   .col-accept {
     width: auto;
-  }
-
-  .tags {
-    display: none;
   }
 }
 </style>

@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 
 import { listContests, type ContestListItem } from '@/api/contests'
+import { listFeaturedLists, type FeaturedListSummary } from '@/api/featuredLists'
 import { DIFFICULTY_LABELS, listProblems, type ProblemListItem } from '@/api/problems'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import OjIcon from '@/components/OjIcon.vue'
@@ -12,10 +13,13 @@ import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const starterProblems = ref<ProblemListItem[]>([])
+const featuredLists = ref<FeaturedListSummary[]>([])
 const contests = ref<ContestListItem[]>([])
 const readingProblems = ref(true)
+const readingFeatured = ref(true)
 const readingContests = ref(true)
 const problemsFailed = ref(false)
+const featuredFailed = ref(false)
 const contestsFailed = ref(false)
 const contestStart = new Intl.DateTimeFormat('zh-CN', {
   month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -31,6 +35,19 @@ async function loadStarterProblems(): Promise<void> {
     problemsFailed.value = true
   } finally {
     readingProblems.value = false
+  }
+}
+
+async function loadFeaturedLists(): Promise<void> {
+  readingFeatured.value = true
+  featuredFailed.value = false
+  try {
+    const data = await listFeaturedLists({ notifyUnauthorized: false })
+    featuredLists.value = data.items.slice(0, 4)
+  } catch {
+    featuredFailed.value = true
+  } finally {
+    readingFeatured.value = false
   }
 }
 
@@ -50,6 +67,7 @@ async function loadContests(): Promise<void> {
 
 onMounted(() => {
   void loadStarterProblems()
+  void loadFeaturedLists()
   void loadContests()
 })
 </script>
@@ -59,8 +77,8 @@ onMounted(() => {
     <header class="workbench-head oj-stagger" style="--stagger: 0">
       <div class="workbench-title">
         <h1 class="page-title">{{ auth.isAuthenticated ? '练习工作台' : 'FastAPI OJ' }}</h1>
-        <p v-if="!auth.isAuthenticated" class="workbench-desc">
-          在线编写代码并实时提交评测，支持 C++17、Python 3 与 Java 21。
+        <p class="workbench-desc">
+          {{ auth.isAuthenticated ? '你的编程练习与学习进度' : '在线编写代码并实时提交评测，支持 C++17、Python 3 与 Java 21。' }}
         </p>
       </div>
       <div class="workbench-actions">
@@ -82,43 +100,75 @@ onMounted(() => {
 
       <SubmissionActivity class="oj-stagger" style="--stagger: 2" />
 
-      <section class="panel oj-stagger" style="--stagger: 3" aria-labelledby="recent-contests" :aria-busy="readingContests">
-        <header class="panel-head">
-          <h2 id="recent-contests">近期比赛</h2>
-          <router-link to="/contests" class="panel-link">
-            <span>全部比赛</span>
-            <OjIcon name="arrow-up-right" :size="14" />
-          </router-link>
-        </header>
-        <LoadingSkeleton v-if="readingContests" label="正在加载比赛" :rows="3" />
-        <template v-else>
-          <ul v-if="contests.length" class="row-list">
-            <li v-for="contest in contests" :key="contest.id">
-              <router-link :to="{ name: 'contest-detail', params: { id: contest.id } }" class="contest-row">
-                <span class="contest-phase" :class="{ live: contest.phase === 'running' }">
-                  <span v-if="contest.phase === 'running'" class="live-dot" aria-hidden="true" />
-                  <span>{{ contest.phase === 'running' ? '进行中' : '即将开始' }}</span>
-                </span>
-                <strong class="row-title">{{ contest.title }}</strong>
-                <time :datetime="contest.start_at">
-                  {{ contestStart.format(new Date(contest.start_at)) }}
-                </time>
+      <div class="workbench-bottom oj-stagger" style="--stagger: 3">
+        <section class="panel" aria-labelledby="featured-lists-home" :aria-busy="readingFeatured">
+          <header class="panel-head">
+            <h2 id="featured-lists-home">精选题单</h2>
+            <router-link :to="{ name: 'featured-lists' }" class="panel-link">
+              <span>全部题单</span>
+              <OjIcon name="arrow-up-right" :size="14" />
+            </router-link>
+          </header>
+          <LoadingSkeleton v-if="readingFeatured" label="正在加载精选题单" :rows="2" />
+          <div v-else-if="featuredFailed" class="panel-state" role="status">
+            <span>精选题单暂不可用。</span>
+            <button type="button" class="text-button" @click="loadFeaturedLists">重试</button>
+          </div>
+          <ul v-else-if="featuredLists.length" class="row-list">
+            <li v-for="list in featuredLists" :key="list.id">
+              <router-link
+                :to="{ name: 'featured-lists', params: { listId: list.id } }"
+                class="featured-row"
+              >
+                <strong class="row-title">{{ list.name }}</strong>
+                <span class="row-count">{{ list.total }} 题</span>
                 <span class="row-go" aria-hidden="true">
                   <OjIcon name="arrow-up-right" :size="14" />
                 </span>
               </router-link>
             </li>
           </ul>
-          <div v-if="contestsFailed" class="panel-state" role="status">
-            <span>部分比赛信息暂不可用。</span>
-            <button type="button" class="text-button" @click="loadContests">重试</button>
-          </div>
-          <p v-else-if="!contests.length" class="panel-state">暂时没有即将开始或正在进行的比赛。</p>
-        </template>
-      </section>
+          <p v-else class="panel-state">暂无精选题单，可以从题库自由选题练习。</p>
+        </section>
+
+        <section class="panel" aria-labelledby="recent-contests" :aria-busy="readingContests">
+          <header class="panel-head">
+            <h2 id="recent-contests">近期比赛</h2>
+            <router-link to="/contests" class="panel-link">
+              <span>全部比赛</span>
+              <OjIcon name="arrow-up-right" :size="14" />
+            </router-link>
+          </header>
+          <LoadingSkeleton v-if="readingContests" label="正在加载比赛" :rows="2" />
+          <template v-else>
+            <ul v-if="contests.length" class="row-list">
+              <li v-for="contest in contests" :key="contest.id">
+                <router-link :to="{ name: 'contest-detail', params: { id: contest.id } }" class="contest-row">
+                  <span class="contest-phase" :class="{ live: contest.phase === 'running' }">
+                    <span v-if="contest.phase === 'running'" class="live-dot" aria-hidden="true" />
+                    <span>{{ contest.phase === 'running' ? '进行中' : '即将开始' }}</span>
+                  </span>
+                  <strong class="row-title">{{ contest.title }}</strong>
+                  <time :datetime="contest.start_at">
+                    {{ contestStart.format(new Date(contest.start_at)) }}
+                  </time>
+                  <span class="row-go" aria-hidden="true">
+                    <OjIcon name="arrow-up-right" :size="14" />
+                  </span>
+                </router-link>
+              </li>
+            </ul>
+            <div v-if="contestsFailed" class="panel-state" role="status">
+              <span>部分比赛信息暂不可用。</span>
+              <button type="button" class="text-button" @click="loadContests">重试</button>
+            </div>
+            <p v-else-if="!contests.length" class="panel-state">暂无即将开始或正在进行的比赛。</p>
+          </template>
+        </section>
+      </div>
     </template>
 
-    <div v-else class="workbench-top oj-stagger" style="--stagger: 1">
+    <div v-else class="workbench-bottom oj-stagger" style="--stagger: 1">
       <section class="panel" aria-labelledby="starter-title" :aria-busy="readingProblems">
         <header class="panel-head">
           <h2 id="starter-title">入门练习</h2>
@@ -175,7 +225,7 @@ onMounted(() => {
             <span>部分比赛信息暂不可用。</span>
             <button type="button" class="text-button" @click="loadContests">重试</button>
           </div>
-          <p v-else-if="!contests.length" class="panel-state">暂时没有即将开始或正在进行的比赛。</p>
+          <p v-else-if="!contests.length" class="panel-state">暂无即将开始或正在进行的比赛。</p>
         </template>
       </section>
     </div>
@@ -201,7 +251,7 @@ onMounted(() => {
 .workbench-desc {
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.92rem;
 }
 
 .workbench-actions {
@@ -210,20 +260,29 @@ onMounted(() => {
   gap: 8px;
 }
 
-.workbench-top {
+.workbench-top,
+.workbench-bottom {
   display: grid;
   gap: 18px;
   min-width: 0;
 }
 
-.workbench-top > * {
+.workbench-top > *,
+.workbench-bottom > * {
   min-width: 0;
 }
 
-@media (min-width: 860px) {
+@media (min-width: 900px) {
   .workbench-top {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
     align-items: stretch;
+  }
+}
+
+@media (min-width: 860px) {
+  .workbench-bottom {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
   }
 }
 
@@ -232,6 +291,7 @@ onMounted(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -240,19 +300,20 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 13px 18px;
   border-bottom: 1px solid var(--line);
 }
 
 .panel-head h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
+  color: var(--ink);
 }
 
 .panel-meta {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 
@@ -261,7 +322,7 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.85rem;
   font-weight: 550;
   text-decoration: none;
   transition: color var(--dur-fast) ease;
@@ -282,22 +343,25 @@ onMounted(() => {
 }
 
 .starter-row,
+.featured-row,
 .contest-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 16px;
+  padding: 13px 18px;
   color: var(--ink);
   text-decoration: none;
   transition: background-color var(--dur-fast) ease;
 }
 
 .starter-row:hover,
+.featured-row:hover,
 .contest-row:hover {
   background: var(--subtle);
 }
 
 .starter-row:focus-visible,
+.featured-row:focus-visible,
 .contest-row:focus-visible {
   outline-offset: -3px;
 }
@@ -305,18 +369,28 @@ onMounted(() => {
 .problem-id {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .row-title {
   min-width: 0;
+  font-size: 0.9375rem;
   font-weight: 550;
   overflow-wrap: anywhere;
 }
 
+.row-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.825rem;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
 .starter-row:hover .row-title,
+.featured-row:hover .row-title,
 .contest-row:hover .row-title {
   color: var(--accent-strong);
 }
@@ -325,7 +399,7 @@ onMounted(() => {
   margin-left: auto;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 600;
   background: var(--easy-bg);
   color: var(--easy);
@@ -342,7 +416,7 @@ onMounted(() => {
   background: var(--subtle);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 600;
 }
 
@@ -372,7 +446,7 @@ onMounted(() => {
 .contest-row time {
   margin-left: auto;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -385,15 +459,16 @@ onMounted(() => {
 }
 
 .starter-row:hover .row-go,
+.featured-row:hover .row-go,
 .contest-row:hover .row-go {
   color: var(--accent-strong);
 }
 
 .panel-state {
   margin: 0;
-  padding: 18px 16px;
+  padding: 20px 18px;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
 }
 
 .text-button {

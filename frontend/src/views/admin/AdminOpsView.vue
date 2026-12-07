@@ -425,6 +425,7 @@ onMounted(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -446,7 +447,7 @@ onMounted(() => {
 }
 
 .label {
-  font-size: 0.78rem;
+  font-size: 0.825rem;
   color: var(--muted);
   font-weight: 500;
 }
@@ -509,6 +510,7 @@ onMounted(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -518,19 +520,19 @@ onMounted(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 12px;
-  padding: 12px 18px;
+  padding: 13px 18px;
   border-bottom: 1px solid var(--line);
 }
 
 .block-head h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
   color: var(--ink);
 }
 
 .block-meta {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -545,6 +547,7 @@ onMounted(() => {
 .table-inner.el-table {
   border: 0;
   border-radius: 0;
+  box-shadow: none;
 }
 
 .hint {

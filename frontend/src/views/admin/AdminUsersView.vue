@@ -239,15 +239,16 @@ function formatTime(value: string | null | undefined): string {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-  padding: 12px 14px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -280,18 +281,18 @@ function formatTime(value: string | null | undefined): string {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: 0.875rem;
 }
 
 .accounts thead {
   background: var(--subtle);
-  color: var(--muted);
-  font-size: 0.78rem;
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
 }
 
 .accounts th,
 .accounts td {
-  padding: 10px 14px;
+  padding: 12px 14px;
   text-align: start;
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -336,7 +337,7 @@ function formatTime(value: string | null | undefined): string {
 }
 
 .role-text {
-  font-size: 0.8125rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
@@ -349,7 +350,7 @@ function formatTime(value: string | null | undefined): string {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.8125rem;
+  font-size: 0.85rem;
   color: var(--ink-secondary);
   white-space: nowrap;
 }
@@ -383,7 +384,7 @@ function formatTime(value: string | null | undefined): string {
 
 .time-cell time {
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

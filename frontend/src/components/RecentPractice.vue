@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 
-import { LANGUAGE_LABELS, listProblems } from '@/api/problems'
+import { LANGUAGE_LABELS, listProblems, type PracticeStatus } from '@/api/problems'
 import LoadingSkeleton from '@/components/LoadingSkeleton.vue'
 import OjIcon from '@/components/OjIcon.vue'
 import { recentPracticeDrafts, type RecentDraft } from '@/composables/drafts'
@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 interface Row extends RecentDraft {
   title: string
   slug: string
+  status: PracticeStatus | null
 }
 
 const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
@@ -17,7 +18,7 @@ const auth = useAuthStore()
 const rows = shallowRef<Row[]>([])
 const loading = ref(false)
 const failed = ref(false)
-const dateFormat = new Intl.DateTimeFormat('zh-CN')
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
 let sequence = 0
 
 async function load() {
@@ -38,11 +39,19 @@ async function load() {
     }, { notifyUnauthorized: false })
     if (!current()) return
     const problems = new Map(result.items.map((item) => [String(item.id), item]))
-    rows.value = recent.flatMap((draft) => {
+    const mapped = recent.flatMap((draft) => {
       const problem = problems.get(draft.problemId)
-      return problem && (!props.compact || problem.my_practice_status !== 'solved')
-        ? [{ ...draft, title: problem.title, slug: problem.slug }] : []
-    }).slice(0, props.compact ? 2 : 5)
+      if (!problem) return []
+      return [{
+        ...draft,
+        title: problem.title,
+        slug: problem.slug,
+        status: problem.my_practice_status,
+      }]
+    })
+    const unsolved = mapped.filter((item) => item.status !== 'solved')
+    const solved = mapped.filter((item) => item.status === 'solved')
+    rows.value = [...unsolved, ...solved].slice(0, props.compact ? 3 : 5)
   } catch {
     if (current()) failed.value = true
   } finally {
@@ -57,22 +66,35 @@ onBeforeUnmount(() => { sequence += 1 })
 <template>
   <section class="recent" :class="{ 'is-compact': compact }" aria-labelledby="recent-practice-title">
     <header class="recent-head">
-      <h2 id="recent-practice-title">继续做题</h2>
+      <h2 id="recent-practice-title">继续练习</h2>
       <span v-if="rows.length" class="recent-count">{{ rows.length }}</span>
     </header>
     <LoadingSkeleton v-if="loading" label="正在读取草稿对应的题目…" :rows="2" />
-    <p v-else-if="failed" class="recent-state" role="alert">
-      暂时无法读取题目。
+    <div v-else-if="failed" class="recent-state" role="alert">
+      <span>暂时无法读取题目。</span>
       <button type="button" class="oj-button" @click="load">重试</button>
-    </p>
-    <p v-else-if="!rows.length" class="recent-state">在题目页编辑代码后，本机草稿会出现在这里。</p>
+    </div>
+    <div v-else-if="!rows.length" class="recent-state">
+      <span>在题目页编辑代码后，本机草稿会保留在这里以便随时继续。</span>
+      <router-link v-if="compact" to="/problems" class="state-link">前往题库</router-link>
+    </div>
     <ul v-else class="recent-list">
       <li v-for="row in rows" :key="row.problemId">
         <router-link :to="{ path: `/problems/${row.slug}`, query: { lang: row.language } }">
-          <strong class="row-title">{{ row.title }}</strong>
-          <span class="row-meta">
-            <span class="lang-pill">{{ LANGUAGE_LABELS[row.language] ?? row.language }}</span>
-            <span v-if="row.editedAt" class="date-text">{{ dateFormat.format(new Date(row.editedAt)) }}</span>
+          <div class="row-main">
+            <strong class="row-title">{{ row.title }}</strong>
+            <span class="row-meta">
+              <span>{{ LANGUAGE_LABELS[row.language] ?? row.language }}</span>
+              <span aria-hidden="true">·</span>
+              <span>{{ row.status === 'solved' ? '已通过' : '近期练习' }}</span>
+              <template v-if="row.editedAt">
+                <span aria-hidden="true">·</span>
+                <span class="date-text">{{ dateFormat.format(new Date(row.editedAt)) }}</span>
+              </template>
+            </span>
+          </div>
+          <span class="row-action" :class="{ 'is-continue': row.status !== 'solved' }">
+            <span>{{ row.status === 'solved' ? '查看' : '继续' }}</span>
             <OjIcon name="arrow-up-right" :size="14" class="row-arrow" />
           </span>
         </router-link>
@@ -83,11 +105,13 @@ onBeforeUnmount(() => { sequence += 1 })
 
 <style scoped>
 .recent {
+  display: flex;
+  flex-direction: column;
   margin-top: 18px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -100,31 +124,45 @@ onBeforeUnmount(() => { sequence += 1 })
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 13px 18px;
   border-bottom: 1px solid var(--line);
 }
 
 .recent h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
+  color: var(--ink);
 }
 
 .recent-count {
   color: var(--muted);
-  font: 550 0.78rem/1.2 var(--mono);
+  font: 550 0.8125rem/1.2 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
 .recent-state {
   margin: 0;
-  padding: 16px;
+  padding: 20px 18px;
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+.state-link {
+  color: var(--accent-strong);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.state-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .recent-list {
@@ -141,9 +179,8 @@ onBeforeUnmount(() => { sequence += 1 })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 11px 16px;
+  gap: 12px 16px;
+  padding: 13px 18px;
   color: var(--ink);
   text-decoration: none;
   transition: background-color var(--dur-fast) ease;
@@ -157,8 +194,16 @@ onBeforeUnmount(() => { sequence += 1 })
   outline-offset: -3px;
 }
 
+.row-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
 .row-title {
-  font-weight: 550;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
@@ -169,30 +214,36 @@ onBeforeUnmount(() => { sequence += 1 })
 .row-meta {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 5px;
   color: var(--muted);
-  font-size: 0.78rem;
-}
-
-.lang-pill {
-  padding: 2px 7px;
-  border-radius: var(--radius-sm);
-  background: var(--subtle);
-  border: 1px solid var(--line);
-  color: var(--ink-secondary);
-  font-weight: 550;
+  font-size: 0.8125rem;
 }
 
 .date-text {
   font-variant-numeric: tabular-nums;
 }
 
-.row-arrow {
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
   color: var(--muted);
   transition: color var(--dur-fast) ease;
 }
 
-.recent-list a:hover .row-arrow {
+.row-action.is-continue {
+  color: var(--accent);
+}
+
+.recent-list a:hover .row-action {
   color: var(--accent-strong);
+}
+
+.row-arrow {
+  opacity: 0.85;
 }
 </style>

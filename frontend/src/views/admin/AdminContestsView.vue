@@ -369,6 +369,7 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -376,8 +377,8 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -392,10 +393,12 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 .table-inner.el-table {
   border: 0;
   border-radius: 0;
+  box-shadow: none;
 }
 
 .table :deep(a) {
   color: var(--ink);
+  font-size: 0.92rem;
   font-weight: 550;
   text-decoration: none;
 }
@@ -408,7 +411,7 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 
 .mono-num {
   font-family: var(--mono);
-  font-size: 0.8125rem;
+  font-size: 0.85rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -417,7 +420,7 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.8125rem;
+  font-size: 0.85rem;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -445,10 +448,10 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 600;
   background: var(--subtle);
   color: var(--muted);
@@ -471,7 +474,7 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 .tabular-time {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
 }
 
 .row-actions {

@@ -413,7 +413,7 @@ onMounted(load)
             <span class="mono-id">#{{ row.id }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="编号" width="160">
+        <el-table-column label="编号" min-width="196">
           <template #default="{ row }">
             <span class="slug-cell">{{ row.slug }}</span>
           </template>
@@ -596,6 +596,7 @@ onMounted(load)
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -603,8 +604,8 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -666,23 +667,25 @@ onMounted(load)
 .table-inner.el-table {
   border: 0;
   border-radius: 0;
+  box-shadow: none;
 }
 
 .mono-id {
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .slug-cell {
   font-family: var(--mono);
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   color: var(--muted);
 }
 
 .title-link {
   color: var(--ink);
+  font-size: 0.92rem;
   font-weight: 550;
   text-decoration: none;
 }
@@ -694,10 +697,10 @@ onMounted(load)
 .diff-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 600;
 }
 
@@ -706,7 +709,7 @@ onMounted(load)
 .diff-pill--hard { background: var(--hard-bg); color: var(--hard); border-color: var(--hard-border); }
 
 .vis-text {
-  font-size: 0.8125rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
@@ -718,7 +721,7 @@ onMounted(load)
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.8125rem;
+  font-size: 0.85rem;
   color: var(--muted);
   white-space: nowrap;
 }

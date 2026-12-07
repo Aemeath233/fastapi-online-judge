@@ -52,7 +52,7 @@ function isSectionActive(to: string): boolean {
       <div class="sidebar-top">
         <div class="sidebar-brand">
           <span class="sidebar-mark" aria-hidden="true">
-            <OjIcon name="code" :size="14" />
+            <OjIcon name="code" :size="16" />
           </span>
           <span class="sidebar-title">管理后台</span>
         </div>
@@ -68,7 +68,7 @@ function isSectionActive(to: string): boolean {
               :aria-pressed="siteTheme === opt.value"
               @click="setTheme(opt.value)"
             >
-              <OjIcon :name="opt.icon" :size="13" />
+              <OjIcon :name="opt.icon" :size="14" />
             </button>
           </div>
           <router-link to="/" class="back-link back-link--mobile">
@@ -89,7 +89,7 @@ function isSectionActive(to: string): boolean {
             :class="{ 'is-active': isSectionActive(item.to) }"
             :aria-current="isSectionActive(item.to) ? 'page' : undefined"
           >
-            <OjIcon :name="item.icon" :size="15" />
+            <OjIcon :name="item.icon" :size="17" />
             <span>{{ item.label }}</span>
           </router-link>
         </div>
@@ -119,7 +119,7 @@ function isSectionActive(to: string): boolean {
               :aria-pressed="siteTheme === opt.value"
               @click="setTheme(opt.value)"
             >
-              <OjIcon :name="opt.icon" :size="13" />
+              <OjIcon :name="opt.icon" :size="14" />
             </button>
           </div>
         </div>
@@ -171,7 +171,7 @@ function isSectionActive(to: string): boolean {
 }
 
 .admin-sidebar {
-  width: 224px;
+  width: 260px;
   flex-shrink: 0;
   position: sticky;
   top: 0;
@@ -188,8 +188,8 @@ function isSectionActive(to: string): boolean {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 56px;
-  padding: 0 16px;
+  height: 64px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
 }
@@ -197,15 +197,15 @@ function isSectionActive(to: string): boolean {
 .sidebar-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 
 .sidebar-mark {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-sm);
   background: var(--btn-primary-bg);
   color: var(--on-accent);
@@ -213,8 +213,8 @@ function isSectionActive(to: string): boolean {
 }
 
 .sidebar-title {
-  font-size: 0.92rem;
-  font-weight: 650;
+  font-size: 1.02rem;
+  font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ink);
   white-space: nowrap;
@@ -224,32 +224,34 @@ function isSectionActive(to: string): boolean {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 14px 10px;
+  gap: 22px;
+  padding: 18px 14px;
 }
 
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .nav-group-label {
-  margin: 0 0 4px;
-  padding: 0 10px;
-  font-size: 0.72rem;
+  margin: 0 0 6px;
+  padding: 0 12px;
+  font-size: 0.78rem;
   font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--muted);
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
+  gap: 11px;
+  padding: 10px 14px;
   border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 0.875rem;
+  color: var(--ink-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.4;
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
@@ -262,28 +264,28 @@ function isSectionActive(to: string): boolean {
 }
 
 .nav-item.is-active {
-  background: var(--subtle);
-  color: var(--ink);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   font-weight: 600;
 }
 
 .sidebar-footer {
   margin-top: auto;
-  padding: 12px 10px;
+  padding: 14px;
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .back-link {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
+  gap: 9px;
+  padding: 9px 12px;
   border-radius: var(--radius-sm);
   color: var(--ink-secondary);
-  font-size: 0.84rem;
+  font-size: 0.9rem;
   font-weight: 550;
   text-decoration: none;
   white-space: nowrap;
@@ -310,17 +312,17 @@ function isSectionActive(to: string): boolean {
 .footer-user {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
 }
 
 .footer-avatar {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-sm);
-  font-size: 0.75rem;
+  font-size: 0.82rem;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -330,7 +332,7 @@ function isSectionActive(to: string): boolean {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   font-weight: 550;
   color: var(--ink-secondary);
 }
@@ -348,8 +350,8 @@ function isSectionActive(to: string): boolean {
 .theme-btn {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 22px;
+  width: 28px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -371,7 +373,7 @@ function isSectionActive(to: string): boolean {
 .admin-content {
   flex: 1;
   min-width: 0;
-  padding: clamp(20px, 3vw, 32px) clamp(16px, 3vw, 36px) 48px;
+  padding: clamp(24px, 3vw, 36px) clamp(20px, 3.5vw, 44px) 56px;
 }
 
 .admin-content:focus {
@@ -379,8 +381,14 @@ function isSectionActive(to: string): boolean {
 }
 
 .admin-content-inner {
-  max-width: 1280px;
-  margin: 0 auto;
+  max-width: 1360px;
+  margin: 0;
+}
+
+@media (max-width: 1200px) and (min-width: 901px) {
+  .admin-sidebar {
+    width: 240px;
+  }
 }
 
 @media (max-width: 900px) {

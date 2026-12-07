@@ -7,42 +7,73 @@ import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const difficulties = ['easy', 'medium', 'hard'] as const
-const counts = shallowRef<Partial<Record<Difficulty, number>>>({})
+const solvedCounts = shallowRef<Partial<Record<Difficulty, number>>>({})
+const totalCounts = shallowRef<Partial<Record<Difficulty, number>>>({})
 const loadFailed = shallowRef(false)
 let pending: AbortController | undefined
 
-const loadedCount = computed(() =>
-  difficulties.some((difficulty) => typeof counts.value[difficulty] === 'number'),
+const loadedSolved = computed(() =>
+  difficulties.some((difficulty) => typeof solvedCounts.value[difficulty] === 'number'),
+)
+
+const loadedTotals = computed(() =>
+  difficulties.some((difficulty) => typeof totalCounts.value[difficulty] === 'number'),
 )
 
 const totalSolved = computed(() => {
-  if (!loadedCount.value) return null
-  return difficulties.reduce((sum, difficulty) => sum + (counts.value[difficulty] ?? 0), 0)
+  if (!loadedSolved.value) return null
+  return difficulties.reduce((sum, difficulty) => sum + (solvedCounts.value[difficulty] ?? 0), 0)
 })
 
+const totalProblems = computed(() => {
+  if (!loadedTotals.value) return null
+  return difficulties.reduce((sum, difficulty) => sum + (totalCounts.value[difficulty] ?? 0), 0)
+})
+
+const activeSegments = computed(() =>
+  difficulties.filter((difficulty) => (solvedCounts.value[difficulty] ?? 0) > 0),
+)
+
 function sharePercent(difficulty: Difficulty): string {
-  const total = totalSolved.value
-  const current = counts.value[difficulty]
+  const total = totalProblems.value
+  const current = solvedCounts.value[difficulty]
   if (!total || !current) return '0%'
-  return `${Math.max(4, Math.round((current / total) * 100))}%`
+  const raw = (current / total) * 100
+  return `${Math.max(2, Number(raw.toFixed(1)))}%`
 }
 
 async function loadProgress(): Promise<void> {
   pending?.abort()
-  counts.value = {}
+  solvedCounts.value = {}
+  totalCounts.value = {}
   loadFailed.value = false
   const userId = auth.user?.id
   if (!userId) return
   const controller = new AbortController()
   pending = controller
-  const values = await Promise.allSettled(difficulties.map((difficulty) => listProblems({
-    difficulty, practice_status: 'solved', page_size: 1,
-  }, { notifyUnauthorized: false, signal: controller.signal })))
+  const opts = { notifyUnauthorized: false, signal: controller.signal } as const
+
+  const [solvedRes, totalRes] = await Promise.all([
+    Promise.allSettled(
+      difficulties.map((difficulty) => listProblems({ difficulty, practice_status: 'solved', page_size: 1 }, opts)),
+    ),
+    Promise.allSettled(
+      difficulties.map((difficulty) => listProblems({ difficulty, page_size: 1 }, opts)),
+    ),
+  ])
   if (controller.signal.aborted) return
-  counts.value = Object.fromEntries(values.flatMap((value, index) =>
-    value.status === 'fulfilled' ? [[difficulties[index], value.value.total]] : [],
-  ))
-  loadFailed.value = values.every((value) => value.status === 'rejected')
+
+  solvedCounts.value = Object.fromEntries(
+    solvedRes.flatMap((value, index) =>
+      value.status === 'fulfilled' ? [[difficulties[index], value.value.total]] : [],
+    ),
+  )
+  totalCounts.value = Object.fromEntries(
+    totalRes.flatMap((value, index) =>
+      value.status === 'fulfilled' ? [[difficulties[index], value.value.total]] : [],
+    ),
+  )
+  loadFailed.value = solvedRes.every((value) => value.status === 'rejected')
 }
 
 watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
@@ -55,15 +86,17 @@ onBeforeUnmount(() => pending?.abort())
   <section class="practice-progress" aria-label="按难度统计已通过题目">
     <header class="progress-head">
       <h2>刷题进度</h2>
-      <div class="total-summary">
-        <span class="total-label">累计通过</span>
-        <strong class="total-value"><AnimatedNumber :value="totalSolved" /></strong>
-      </div>
+      <span v-if="totalProblems !== null" class="total-problems">共 {{ totalProblems }} 题</span>
     </header>
+
+    <div class="progress-hero">
+      <strong class="hero-value"><AnimatedNumber :value="totalSolved" /></strong>
+      <span class="hero-label">道题已通过</span>
+    </div>
 
     <div class="progress-bar" aria-hidden="true">
       <span
-        v-for="difficulty in difficulties"
+        v-for="difficulty in activeSegments"
         :key="difficulty"
         class="progress-segment"
         :class="difficulty"
@@ -76,19 +109,19 @@ onBeforeUnmount(() => pending?.abort())
       <button type="button" class="retry-btn" @click="loadProgress">重试</button>
     </div>
 
-    <div class="difficulty-grid">
+    <div class="difficulty-row">
       <router-link
         v-for="difficulty in difficulties"
         :key="difficulty"
         :to="{ name: 'problems', query: { difficulty, progress: 'solved' } }"
-        class="diff-card"
+        class="diff-item"
         :class="difficulty"
       >
-        <span class="diff-label">
-          <span class="diff-dot" aria-hidden="true" />
-          <span>{{ DIFFICULTY_LABELS[difficulty] }}</span>
-        </span>
-        <strong class="diff-value"><AnimatedNumber :value="counts[difficulty]" /></strong>
+        <span class="diff-dot" aria-hidden="true" />
+        <span class="diff-name">{{ DIFFICULTY_LABELS[difficulty] }}</span>
+        <strong class="diff-value">
+          <AnimatedNumber :value="solvedCounts[difficulty]" /><span v-if="totalCounts[difficulty] !== undefined" class="diff-denom">/{{ totalCounts[difficulty] }}</span>
+        </strong>
       </router-link>
     </div>
   </section>
@@ -100,11 +133,11 @@ onBeforeUnmount(() => pending?.abort())
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
-  padding: 18px 20px;
+  padding: 16px 20px 18px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 
 .progress-head {
@@ -116,41 +149,59 @@ onBeforeUnmount(() => pending?.abort())
 
 .practice-progress h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
-}
-
-.total-summary {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.total-label {
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.total-value {
   color: var(--ink);
-  font: 600 1rem/1 var(--mono);
+}
+
+.total-problems {
+  color: var(--muted);
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
+}
+
+.progress-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.hero-value {
+  color: var(--ink);
+  font: 700 2.125rem/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.hero-label {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 
 .progress-bar {
   display: flex;
-  gap: 3px;
-  height: 6px;
-  padding: 1px;
+  gap: 2px;
+  height: 8px;
   border-radius: 999px;
-  background: var(--subtle);
+  background: var(--subtle-hover);
   overflow: hidden;
 }
 
 .progress-segment {
   height: 100%;
-  border-radius: 999px;
   transition: width var(--dur-slow) var(--ease-out);
+}
+
+.progress-segment:first-child {
+  border-top-left-radius: 999px;
+  border-bottom-left-radius: 999px;
+}
+
+.progress-segment:last-child {
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
 }
 
 .progress-segment.easy {
@@ -165,52 +216,57 @@ onBeforeUnmount(() => pending?.abort())
   background: var(--hard);
 }
 
-.difficulty-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+.difficulty-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 4px;
 }
 
-.diff-card {
-  display: grid;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--subtle);
-  text-decoration: none;
-  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
-}
-
-.diff-card:hover {
-  border-color: var(--line-strong);
-  background: var(--surface);
-}
-
-.diff-label {
+.diff-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
-  font-weight: 600;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  font-size: 0.85rem;
   color: var(--ink-secondary);
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.diff-item:hover {
+  background: var(--subtle);
+  color: var(--ink);
 }
 
 .diff-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
-.diff-card.easy .diff-dot { background: var(--easy); }
-.diff-card.medium .diff-dot { background: var(--medium); }
-.diff-card.hard .diff-dot { background: var(--hard); }
+.diff-item.easy .diff-dot { background: var(--easy); }
+.diff-item.medium .diff-dot { background: var(--medium); }
+.diff-item.hard .diff-dot { background: var(--hard); }
+
+.diff-name {
+  font-weight: 550;
+}
 
 .diff-value {
   color: var(--ink);
-  font: 600 1.25rem/1.15 var(--mono);
+  font: 600 0.875rem/1 var(--mono);
   font-variant-numeric: tabular-nums;
+}
+
+.diff-denom {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .progress-error {
@@ -218,7 +274,7 @@ onBeforeUnmount(() => pending?.abort())
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   color: var(--muted);
 }
 

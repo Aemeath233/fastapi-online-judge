@@ -164,6 +164,7 @@ onBeforeUnmount(() => { active = false })
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -171,8 +172,8 @@ onBeforeUnmount(() => { active = false })
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -241,6 +242,7 @@ onBeforeUnmount(() => { active = false })
 }
 
 .list-name {
+  font-size: 0.9375rem;
   font-weight: 550;
   color: var(--ink);
   text-decoration: none;
@@ -252,17 +254,17 @@ onBeforeUnmount(() => { active = false })
 
 .row-meta {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
 }
 
 .id-pill {
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--subtle);
   border: 1px solid var(--line);
   font-family: var(--mono);
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
 }

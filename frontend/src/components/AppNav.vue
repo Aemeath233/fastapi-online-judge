@@ -15,7 +15,6 @@ const router = useRouter()
 
 const navLinksRef = ref<HTMLElement | null>(null)
 const accountMenu = ref<HTMLDetailsElement | null>(null)
-const adminMenu = ref<HTMLDetailsElement | null>(null)
 const loggingOut = ref(false)
 const indicator = ref({ x: 0, width: 0, visible: false })
 
@@ -61,7 +60,6 @@ function updateIndicator(): void {
 
 function closeMenus(except?: HTMLDetailsElement | null): void {
   if (accountMenu.value && accountMenu.value !== except) accountMenu.value.removeAttribute('open')
-  if (adminMenu.value && adminMenu.value !== except) adminMenu.value.removeAttribute('open')
 }
 
 function onToggleMenu(target: HTMLDetailsElement | null): void {
@@ -71,7 +69,7 @@ function onToggleMenu(target: HTMLDetailsElement | null): void {
 function onDocumentClick(event: MouseEvent): void {
   const target = event.target as Node | null
   if (!target) return
-  if (accountMenu.value?.contains(target) || adminMenu.value?.contains(target)) return
+  if (accountMenu.value?.contains(target)) return
   closeMenus()
 }
 
@@ -180,26 +178,10 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-if="store.isAuthenticated">
-          <details
-            v-if="store.isAdmin"
-            ref="adminMenu"
-            class="menu"
-            @toggle="onToggleMenu(adminMenu)"
-            @keydown.esc="closeMenus()"
-          >
-            <summary class="menu-trigger admin-trigger">
-              <OjIcon name="shield" :size="14" />
-              <span>管理</span>
-            </summary>
-            <div class="menu-panel" @click="closeMenus()">
-              <router-link to="/admin/problems"><OjIcon name="book" :size="14" />题目管理</router-link>
-              <router-link to="/admin/problem-lists"><OjIcon name="bookmark" :size="14" />精选题单</router-link>
-              <router-link to="/admin/contests"><OjIcon name="trophy" :size="14" />比赛管理</router-link>
-              <router-link to="/admin/users"><OjIcon name="user" :size="14" />用户管理</router-link>
-              <router-link to="/admin/ops"><OjIcon name="terminal" :size="14" />运维</router-link>
-              <router-link to="/admin/settings"><OjIcon name="settings" :size="14" />系统设置</router-link>
-            </div>
-          </details>
+          <router-link v-if="store.isAdmin" to="/admin" class="admin-entry">
+            <OjIcon name="shield" :size="15" />
+            <span>管理</span>
+          </router-link>
 
           <details
             ref="accountMenu"
@@ -260,7 +242,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   color: var(--ink);
-  font-size: 1rem;
+  font-size: 1.0625rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   text-decoration: none;
@@ -301,9 +283,9 @@ onBeforeUnmount(() => {
 .links a,
 .account a,
 .menu-trigger {
-  color: var(--muted);
+  color: var(--ink-secondary);
   text-decoration: none;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   white-space: nowrap;
 }
 
@@ -365,6 +347,7 @@ onBeforeUnmount(() => {
 }
 
 .theme-thumb {
+  box-sizing: border-box;
   position: absolute;
   top: 3px;
   left: 3px;
@@ -441,9 +424,22 @@ onBeforeUnmount(() => {
   border-color: var(--line);
 }
 
-.admin-trigger {
+.account a.admin-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   color: var(--ink);
   font-weight: 600;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.account a.admin-entry:hover {
+  background: var(--subtle);
+  border-color: var(--line);
+  color: var(--ink);
 }
 
 .menu .whoami {

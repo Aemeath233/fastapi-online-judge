@@ -887,12 +887,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--muted);
-  font-size: 0.875rem;
+  color: var(--ink-secondary);
+  font-size: 0.9rem;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -905,8 +905,8 @@ onBeforeUnmount(() => {
 }
 
 .section-tab.active {
-  background: var(--subtle);
-  color: var(--ink);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
   font-weight: 600;
 }
 
@@ -924,6 +924,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -932,20 +933,20 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 13px 20px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--line);
 }
 
 .settings-card-head h2 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
   color: var(--ink);
 }
 
 .head-meta {
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
 }
 
 .settings-card-body {
@@ -958,7 +959,7 @@ onBeforeUnmount(() => {
 
 .field-label {
   display: block;
-  font-size: 0.84rem;
+  font-size: 0.875rem;
   font-weight: 600;
   color: var(--ink);
   margin-bottom: 8px;
@@ -966,7 +967,7 @@ onBeforeUnmount(() => {
 
 .field-help {
   margin: 0 0 10px;
-  font-size: 0.8125rem;
+  font-size: 0.825rem;
   color: var(--muted);
 }
 

@@ -340,7 +340,7 @@ watch(
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
   margin-bottom: 18px;
 }
 
@@ -433,13 +433,13 @@ watch(
 
 .section-heading {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 650;
   color: var(--ink);
 }
 
 .section-note {
-  font-size: 0.8125rem;
+  font-size: 0.84rem;
   color: var(--muted);
 }
 
@@ -449,11 +449,12 @@ watch(
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
 .metric-cell {
-  padding: 14px 18px;
+  padding: 15px 18px;
 }
 
 .metric-cell + .metric-cell {
@@ -463,7 +464,7 @@ watch(
 .stat-label {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   font-weight: 500;
 }
 

@@ -46,7 +46,10 @@ function mountNav() {
   return mount(AppNav, {
     global: {
       stubs: {
-        RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+        RouterLink: {
+          props: ['to'],
+          template: '<a :href="typeof to === \'string\' ? to : undefined"><slot /></a>',
+        },
       },
     },
   })
@@ -96,16 +99,18 @@ describe('AppNav', () => {
     wrapper.unmount()
   })
 
-  it('管理员额外显示分组后的管理入口', () => {
+  it('管理员额外显示直达后台的管理入口', () => {
     mocks.state.authenticated = true
     mocks.state.admin = true
     mocks.state.user = { username: 'admin', nickname: 'Root' }
     const wrapper = mountNav()
-    expect(wrapper.text()).toContain('管理')
-    expect(wrapper.text()).toContain('题目管理')
-    expect(wrapper.text()).toContain('比赛管理')
-    expect(wrapper.text()).toContain('用户管理')
-    expect(wrapper.text()).toContain('运维')
+    const adminLink = wrapper.get('a.admin-entry')
+    expect(adminLink.text()).toContain('管理')
+    expect(adminLink.attributes('href')).toBe('/admin')
+    expect(wrapper.text()).not.toContain('题目管理')
+    expect(wrapper.text()).not.toContain('比赛管理')
+    expect(wrapper.text()).not.toContain('用户管理')
+    expect(wrapper.text()).not.toContain('运维')
     wrapper.unmount()
   })
 

@@ -67,6 +67,11 @@ function search(): void {
   void load()
 }
 
+function resetPhase(): void {
+  filters.phase = ''
+  search()
+}
+
 function onPageChange(page: number): void {
   filters.page = page
   void load()
@@ -82,18 +87,16 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 
 <template>
   <section class="contests">
-    <header class="head page-head oj-stagger" style="--stagger: 0">
-      <div class="head-title">
-        <span class="head-icon" aria-hidden="true">
-          <OjIcon name="trophy" :size="20" />
-        </span>
-        <div>
-          <h1 class="page-title">比赛</h1>
-          <p>参加在线个人赛，查看实时榜单与提交记录。</p>
-        </div>
+    <header class="page-head oj-stagger" style="--stagger: 0">
+      <div>
+        <h1 class="page-title">比赛</h1>
+        <p>参加在线个人赛，查看实时榜单与提交记录。</p>
       </div>
-      <div class="filters">
-        <el-select v-model="filters.phase" placeholder="阶段" class="select" @change="search">
+    </header>
+
+    <div class="surface-shell oj-stagger" style="--stagger: 1">
+      <div class="toolbar">
+        <el-select v-model="filters.phase" placeholder="全部阶段" class="select" @change="search">
           <el-option label="全部阶段" value="" />
           <el-option
             v-for="(label, value) in CONTEST_PHASE_LABELS"
@@ -102,150 +105,149 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
             :value="value"
           />
         </el-select>
-        <el-button type="primary" :loading="loading" @click="search"><OjIcon name="rotate" :size="14" />刷新</el-button>
+        <el-button :loading="loading" @click="search"><OjIcon name="rotate" :size="14" />刷新</el-button>
       </div>
-    </header>
 
-    <el-alert
-      v-if="errorMessage"
-      type="error"
-      :closable="false"
-      :title="errorMessage"
-      class="state"
-    >
-      <el-button size="small" @click="load">重试</el-button>
-    </el-alert>
+      <div v-if="errorMessage" class="error-wrap">
+        <el-alert
+          type="error"
+          :closable="false"
+          :title="errorMessage"
+        >
+          <el-button size="small" @click="load">重试</el-button>
+        </el-alert>
+      </div>
 
-    <el-table
-      v-else
-      v-loading="loading"
-      :data="items"
-      row-key="id"
-      :empty-text="filters.phase ? '这个阶段暂无比赛' : '暂无比赛'"
-      class="table oj-table oj-stagger"
-      style="--stagger: 1"
-      @row-click="(row: ContestListItem) => router.push(`/contests/${row.id}`)"
-    >
-      <el-table-column prop="id" label="#" width="76">
-        <template #default="{ row }">
-          <span class="mono-cell">#{{ row.id }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="比赛" min-width="240">
-        <template #default="{ row }">
-          <router-link :to="`/contests/${row.id}`" class="title-link">{{ row.title }}</router-link>
-        </template>
-      </el-table-column>
-      <el-table-column label="阶段" width="116">
-        <template #default="{ row }">
-          <span class="phase-pill" :class="row.phase">
-            <span v-if="row.phase === 'running'" class="live-dot" aria-hidden="true" />
-            <span>{{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}</span>
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column label="开始" width="180">
-        <template #default="{ row }">
-          <span class="time-cell">{{ formatTime(row.start_at) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="结束" width="180">
-        <template #default="{ row }">
-          <span class="time-cell">{{ formatTime(row.end_at) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="problem_count" label="题目数" width="90" />
-      <el-table-column label="报名" width="116">
-        <template #default="{ row }">
-          <el-tag size="small" :type="registrationType(row)" effect="plain">
-            {{ registrationLabel(row.registration) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-    </el-table>
+      <el-table
+        v-else-if="loading || items.length > 0"
+        v-loading="loading"
+        :data="items"
+        row-key="id"
+        class="table oj-table table-inner"
+        @row-click="(row: ContestListItem) => router.push(`/contests/${row.id}`)"
+      >
+        <el-table-column prop="id" label="编号" width="84">
+          <template #default="{ row }">
+            <span class="mono-cell">#{{ row.id }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="比赛" min-width="240">
+          <template #default="{ row }">
+            <router-link :to="`/contests/${row.id}`" class="title-link">{{ row.title }}</router-link>
+          </template>
+        </el-table-column>
+        <el-table-column label="阶段" width="116">
+          <template #default="{ row }">
+            <span class="phase-pill" :class="row.phase">
+              <span v-if="row.phase === 'running'" class="live-dot" aria-hidden="true" />
+              <span>{{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}</span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="开始" width="184">
+          <template #default="{ row }">
+            <span class="time-cell">{{ formatTime(row.start_at) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="结束" width="184">
+          <template #default="{ row }">
+            <span class="time-cell">{{ formatTime(row.end_at) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="problem_count" label="题数" width="82" align="right" />
+        <el-table-column label="报名" width="116">
+          <template #default="{ row }">
+            <el-tag size="small" :type="registrationType(row)" effect="plain">
+              {{ registrationLabel(row.registration) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
 
-    <div v-if="!errorMessage" class="pager">
-      <el-pagination
-        background
-        layout="total, sizes, prev, pager, next"
-        :total="total"
-        :current-page="filters.page"
-        :page-size="filters.pageSize"
-        :page-sizes="[10, 20, 50]"
-        @current-change="onPageChange"
-        @size-change="
-          (size: number) => {
-            filters.pageSize = size
-            filters.page = 1
-            void load()
-          }
-        "
-      />
+      <div v-else class="oj-empty">
+        <span class="oj-empty-icon" aria-hidden="true">
+          <OjIcon name="trophy" :size="18" />
+        </span>
+        <p class="oj-empty-title">{{ filters.phase ? '当前阶段暂无比赛' : '暂无比赛安排' }}</p>
+        <p class="oj-empty-desc">比赛发布后会展示在这里，可以先前往题库或精选题单练习。</p>
+        <div class="oj-empty-actions">
+          <el-button v-if="filters.phase" @click="resetPhase">查看全部阶段</el-button>
+          <router-link to="/problems" class="oj-button oj-button--primary">前往题库</router-link>
+        </div>
+      </div>
+
+      <div v-if="!errorMessage && total > 0" class="pager">
+        <el-pagination
+          layout="total, sizes, prev, pager, next"
+          :total="total"
+          :current-page="filters.page"
+          :page-size="filters.pageSize"
+          :page-sizes="[10, 20, 50]"
+          @current-change="onPageChange"
+          @size-change="
+            (size: number) => {
+              filters.pageSize = size
+              filters.page = 1
+              void load()
+            }
+          "
+        />
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-
-.head-title {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.head-icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  border: 1px solid var(--easy-border);
-  color: var(--accent-strong);
-  flex-shrink: 0;
-}
-
-.filters {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+.surface-shell {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
-.filters :deep(.el-button > span) {
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.toolbar :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.toolbar :deep(.el-button > span) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
 .select {
-  width: 140px;
+  width: 152px;
 }
 
-.state {
-  margin-bottom: 14px;
+.error-wrap {
+  padding: 16px;
 }
 
 .table {
   cursor: pointer;
 }
 
+.table-inner.el-table {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .mono-cell {
   font-family: var(--mono);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .time-cell {
@@ -257,17 +259,17 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 .title-link {
   color: var(--ink);
   text-decoration: none;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .phase-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  font-weight: 600;
   border: 1px solid var(--line);
   background: var(--subtle);
   color: var(--muted);
@@ -303,8 +305,9 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 }
 
 .pager {
-  margin-top: 18px;
   display: flex;
   justify-content: flex-end;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
 }
 </style>
