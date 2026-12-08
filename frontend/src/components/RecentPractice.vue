@@ -82,7 +82,7 @@ onBeforeUnmount(() => { sequence += 1 })
       <li v-for="row in rows" :key="row.problemId">
         <router-link :to="{ path: `/problems/${row.slug}`, query: { lang: row.language } }">
           <div class="row-main">
-            <strong class="row-title">{{ row.title }}</strong>
+            <span class="row-title">{{ row.title }}</span>
             <span class="row-meta">
               <span>{{ LANGUAGE_LABELS[row.language] ?? row.language }}</span>
               <span aria-hidden="true">·</span>
@@ -95,7 +95,7 @@ onBeforeUnmount(() => { sequence += 1 })
           </div>
           <span class="row-action" :class="{ 'is-continue': row.status !== 'solved' }">
             <span>{{ row.status === 'solved' ? '查看' : '继续' }}</span>
-            <OjIcon name="arrow-up-right" :size="14" class="row-arrow" />
+            <OjIcon name="arrow-up-right" :size="13" class="row-arrow" />
           </span>
         </router-link>
       </li>
@@ -108,11 +108,11 @@ onBeforeUnmount(() => { sequence += 1 })
   display: flex;
   flex-direction: column;
   margin-top: 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  overflow: hidden;
 }
 
 .recent.is-compact {
@@ -124,28 +124,27 @@ onBeforeUnmount(() => { sequence += 1 })
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
 }
 
 .recent h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .recent-count {
   color: var(--muted);
-  font: 550 0.8125rem/1.2 var(--mono);
+  font: 500 0.78rem/1.2 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
 .recent-state {
   margin: 0;
-  padding: 20px 18px;
+  padding: 6px 0 2px;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -154,8 +153,8 @@ onBeforeUnmount(() => { sequence += 1 })
 }
 
 .state-link {
-  color: var(--accent-strong);
-  font-weight: 600;
+  color: var(--accent);
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -180,7 +179,9 @@ onBeforeUnmount(() => { sequence += 1 })
   align-items: center;
   justify-content: space-between;
   gap: 12px 16px;
-  padding: 13px 18px;
+  padding: 10px;
+  margin-inline: -10px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   text-decoration: none;
   transition: background-color var(--dur-fast) ease;
@@ -191,24 +192,24 @@ onBeforeUnmount(() => { sequence += 1 })
 }
 
 .recent-list a:focus-visible {
-  outline-offset: -3px;
+  outline-offset: -2px;
 }
 
 .row-main {
   display: grid;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
 .row-title {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: 0.9rem;
+  font-weight: 400;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .recent-list a:hover .row-title {
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 .row-meta {
@@ -217,7 +218,7 @@ onBeforeUnmount(() => { sequence += 1 })
   flex-wrap: wrap;
   gap: 5px;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.78rem;
 }
 
 .date-text {
@@ -227,10 +228,10 @@ onBeforeUnmount(() => { sequence += 1 })
 .row-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-shrink: 0;
-  font-size: 0.85rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--muted);
   transition: color var(--dur-fast) ease;
 }

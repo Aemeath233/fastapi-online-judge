@@ -1,14 +1,6 @@
 @import './motion.css';
 
 @font-face {
-  font-family: Chivo;
-  src: url('./fonts/chivo-latin.woff2') format('woff2');
-  font-weight: 400 800;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
   font-family: 'Geist Mono';
   src: url('./fonts/geist-mono-latin.woff2') format('woff2');
   font-weight: 400 600;
@@ -18,51 +10,63 @@
 
 :root {
   color-scheme: light;
-  scroll-padding-top: 104px;
-  font-family: Chivo, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  font-size: 14.5px;
+  scroll-padding-top: 96px;
+  font-family:
+    'Inter Variable',
+    'MiSans VF',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei UI',
+    'Microsoft YaHei',
+    sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  font-size: 14px;
+  font-weight: 400;
   line-height: 1.55;
   color: var(--ink);
   background: var(--canvas);
 
-  --canvas: #f6f7f9;
+  --canvas: #f8f9fa;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
   --surface-glass: rgb(255 255 255 / 92%);
-  --subtle: #f1f3f6;
-  --subtle-hover: #e5e8ee;
-  --line: #e2e5ea;
-  --line-strong: #cbd2dc;
-  --ink: #111827;
-  --ink-secondary: #374151;
-  --muted: #525c6a;
+  --subtle: #f3f4f6;
+  --subtle-hover: #eaedf0;
+  --line: rgb(27 31 36 / 10%);
+  --line-strong: rgb(27 31 36 / 18%);
+  --ink: #1f2328;
+  --ink-secondary: #424a53;
+  --muted: #656d76;
 
-  --accent: #0284c7;
-  --accent-strong: #0369a1;
-  --accent-soft: #f0f9ff;
+  --accent: #1d5fa7;
+  --accent-strong: #154982;
+  --accent-soft: rgb(29 95 167 / 8%);
   --accent-glow: transparent;
-  --brand-gradient: #0284c7;
+  --brand-gradient: #1e4e79;
   --on-accent: #ffffff;
-  --btn-primary-bg: #0284c7;
-  --btn-primary-hover: #0369a1;
-  --btn-primary-border: transparent;
+  --btn-primary-bg: #1e4e79;
+  --btn-primary-hover: #173d60;
+  --btn-primary-border: rgb(27 31 36 / 15%);
 
   /* Semantic verdict & difficulty palette */
-  --easy: #059669;
-  --easy-bg: #ecfdf5;
-  --easy-border: #a7f3d0;
+  --easy: #0a7f5a;
+  --easy-bg: rgb(10 127 90 / 8%);
+  --easy-border: rgb(10 127 90 / 22%);
   --easy-soft: var(--easy-bg);
-  --medium: #d97706;
-  --medium-bg: #fffbeb;
-  --medium-border: #fde68a;
+  --medium: #b45309;
+  --medium-bg: rgb(180 83 9 / 8%);
+  --medium-border: rgb(180 83 9 / 22%);
   --medium-soft: var(--medium-bg);
-  --hard: #dc2626;
-  --hard-bg: #fef2f2;
-  --hard-border: #fecaca;
+  --hard: #cf222e;
+  --hard-bg: rgb(207 34 46 / 8%);
+  --hard-border: rgb(207 34 46 / 22%);
   --hard-soft: var(--hard-bg);
-  --info: #0284c7;
-  --info-bg: #f0f9ff;
-  --info-border: #bae6fd;
+  --info: #1d5fa7;
+  --info-bg: rgb(29 95 167 / 8%);
+  --info-border: rgb(29 95 167 / 22%);
   --info-soft: var(--info-bg);
 
   --amber: var(--medium);
@@ -71,16 +75,17 @@
   --danger: var(--hard);
   --danger-soft: var(--hard-bg);
 
-  /* Activity heat-map levels */
-  --heat-0: #ebedf2;
-  --heat-1: #bbf7d0;
-  --heat-2: #4ade80;
-  --heat-3: #16a34a;
-  --heat-4: #15803d;
+  /* Activity heat-map levels (GitHub style) */
+  --heat-0: #ebedf0;
+  --heat-1: #9be9a8;
+  --heat-2: #40c463;
+  --heat-3: #30a14e;
+  --heat-4: #216e39;
+  --heat-ring: rgb(27 31 36 / 6%);
 
-  --mono: 'Geist Mono', Consolas, monospace;
-  --content-width: 1320px;
-  --page-gutter: clamp(16px, 3.4vw, 44px);
+  --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+  --content-width: 1280px;
+  --page-gutter: clamp(16px, 3.2vw, 40px);
   --radius-sm: 6px;
   --radius: 8px;
   --radius-lg: 12px;
@@ -93,29 +98,29 @@
 
   --shadow-xs: none;
   --shadow-sm: none;
-  --shadow-card: 0 1px 2px rgb(15 23 42 / 4%), 0 1px 3px rgb(15 23 42 / 3%);
-  --shadow-btn: 0 1px 1px rgb(15 23 42 / 4%);
-  --shadow-md: 0 8px 24px rgb(15 23 42 / 8%), 0 2px 6px rgb(15 23 42 / 4%);
-  --shadow-lg: 0 18px 40px rgb(15 23 42 / 12%), 0 4px 12px rgb(15 23 42 / 5%);
+  --shadow-card: 0 1px 2px rgb(27 31 36 / 4%), 0 0 0 1px rgb(27 31 36 / 4%);
+  --shadow-btn: 0 1px 0 rgb(27 31 36 / 4%), inset 0 1px 0 rgb(255 255 255 / 25%);
+  --shadow-md: 0 8px 24px rgb(27 31 36 / 10%), 0 0 0 1px rgb(27 31 36 / 6%);
+  --shadow-lg: 0 18px 40px rgb(27 31 36 / 14%), 0 0 0 1px rgb(27 31 36 / 8%);
   --shadow-card-hover: none;
 
   --el-font-family: inherit;
   --el-font-size-base: 14px;
-  --el-component-size: 36px;
+  --el-component-size: 34px;
   --el-border-radius-base: 6px;
   --el-border-radius-small: 6px;
-  --el-transition-duration: 0.16s;
-  --el-color-primary: #0284c7;
-  --el-color-primary-light-3: #0ea5e9;
-  --el-color-primary-light-5: #7dd3fc;
-  --el-color-primary-light-7: #bae6fd;
-  --el-color-primary-light-8: #e0f2fe;
-  --el-color-primary-light-9: #f0f9ff;
-  --el-color-primary-dark-2: #0369a1;
+  --el-transition-duration: 0.15s;
+  --el-color-primary: #1e4e79;
+  --el-color-primary-light-3: #28649a;
+  --el-color-primary-light-5: #6894bd;
+  --el-color-primary-light-7: #a4bed7;
+  --el-color-primary-light-8: #c6d7e8;
+  --el-color-primary-light-9: rgb(29 95 167 / 8%);
+  --el-color-primary-dark-2: #173d60;
   --el-text-color-primary: var(--ink);
   --el-text-color-regular: var(--ink-secondary);
   --el-text-color-secondary: var(--muted);
-  --el-border-color: var(--line);
+  --el-border-color: var(--line-strong);
   --el-border-color-light: var(--line);
   --el-fill-color-light: var(--subtle);
   --el-bg-color: var(--surface);
@@ -125,42 +130,42 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --canvas: #0d1117;
-  --surface: #151b23;
-  --surface-elevated: #1c2430;
+  --surface: #161b22;
+  --surface-elevated: #1c2128;
   --surface-glass: rgb(13 17 23 / 92%);
-  --subtle: #1b222c;
-  --subtle-hover: #242d3b;
-  --line: #2a3442;
-  --line-strong: #3c4a5e;
-  --ink: #edf2f7;
-  --ink-secondary: #cbd5e1;
-  --muted: #94a3b8;
+  --subtle: #1c2128;
+  --subtle-hover: #262c36;
+  --line: rgb(240 246 252 / 10%);
+  --line-strong: rgb(240 246 252 / 18%);
+  --ink: #e6edf3;
+  --ink-secondary: #c9d1d9;
+  --muted: #848d97;
 
-  --accent: #38bdf8;
-  --accent-strong: #7dd3fc;
-  --accent-soft: rgb(56 189 248 / 12%);
+  --accent: #58a6ff;
+  --accent-strong: #79c0ff;
+  --accent-soft: rgb(88 166 255 / 12%);
   --accent-glow: transparent;
-  --brand-gradient: #0284c7;
+  --brand-gradient: #235d96;
   --on-accent: #ffffff;
-  --btn-primary-bg: #0284c7;
-  --btn-primary-hover: #0369a1;
-  --btn-primary-border: transparent;
+  --btn-primary-bg: #235d96;
+  --btn-primary-hover: #2b6cb0;
+  --btn-primary-border: rgb(240 246 252 / 12%);
 
-  --easy: #34d399;
-  --easy-bg: rgb(52 211 153 / 12%);
-  --easy-border: rgb(52 211 153 / 28%);
+  --easy: #3fb950;
+  --easy-bg: rgb(63 185 80 / 12%);
+  --easy-border: rgb(63 185 80 / 28%);
   --easy-soft: var(--easy-bg);
-  --medium: #fbbf24;
-  --medium-bg: rgb(251 191 36 / 12%);
-  --medium-border: rgb(251 191 36 / 28%);
+  --medium: #d29922;
+  --medium-bg: rgb(210 153 34 / 12%);
+  --medium-border: rgb(210 153 34 / 28%);
   --medium-soft: var(--medium-bg);
-  --hard: #fb7185;
-  --hard-bg: rgb(251 113 133 / 12%);
-  --hard-border: rgb(251 113 133 / 28%);
+  --hard: #f85149;
+  --hard-bg: rgb(248 81 73 / 12%);
+  --hard-border: rgb(248 81 73 / 28%);
   --hard-soft: var(--hard-bg);
-  --info: #38bdf8;
-  --info-bg: rgb(56 189 248 / 12%);
-  --info-border: rgb(56 189 248 / 28%);
+  --info: #58a6ff;
+  --info-bg: rgb(88 166 255 / 12%);
+  --info-border: rgb(88 166 255 / 28%);
   --info-soft: var(--info-bg);
 
   --amber: var(--medium);
@@ -169,31 +174,32 @@
   --danger: var(--hard);
   --danger-soft: var(--hard-bg);
 
-  --heat-0: #1e2631;
-  --heat-1: #14532d;
-  --heat-2: #166534;
-  --heat-3: #16a34a;
-  --heat-4: #4ade80;
+  --heat-0: #1b222c;
+  --heat-1: #0e4429;
+  --heat-2: #006d32;
+  --heat-3: #26a641;
+  --heat-4: #39d353;
+  --heat-ring: rgb(255 255 255 / 5%);
 
   --shadow-xs: none;
   --shadow-sm: none;
-  --shadow-card: none;
-  --shadow-btn: none;
-  --shadow-md: 0 12px 28px rgb(0 0 0 / 42%);
-  --shadow-lg: 0 22px 44px rgb(0 0 0 / 52%);
+  --shadow-card: 0 0 0 1px rgb(240 246 252 / 8%);
+  --shadow-btn: 0 1px 0 rgb(0 0 0 / 20%);
+  --shadow-md: 0 12px 28px rgb(0 0 0 / 45%), 0 0 0 1px rgb(240 246 252 / 10%);
+  --shadow-lg: 0 22px 44px rgb(0 0 0 / 55%), 0 0 0 1px rgb(240 246 252 / 10%);
   --shadow-card-hover: none;
 
-  --el-color-primary: #0284c7;
-  --el-color-primary-light-3: #0ea5e9;
-  --el-color-primary-light-5: #0369a1;
-  --el-color-primary-light-7: #0c4a6e;
-  --el-color-primary-light-8: #082f49;
-  --el-color-primary-light-9: rgb(56 189 248 / 12%);
-  --el-color-primary-dark-2: #0369a1;
+  --el-color-primary: #235d96;
+  --el-color-primary-light-3: #2b6cb0;
+  --el-color-primary-light-5: #1f4f80;
+  --el-color-primary-light-7: #15395e;
+  --el-color-primary-light-8: #0e2640;
+  --el-color-primary-light-9: rgb(88 166 255 / 12%);
+  --el-color-primary-dark-2: #1c4b7a;
   --el-text-color-primary: var(--ink);
   --el-text-color-regular: var(--ink-secondary);
   --el-text-color-secondary: var(--muted);
-  --el-border-color: var(--line);
+  --el-border-color: var(--line-strong);
   --el-border-color-light: var(--line);
   --el-fill-color-light: var(--subtle);
   --el-fill-color-blank: var(--surface);
@@ -207,7 +213,7 @@
   --el-button-hover-text-color: var(--on-accent);
   --el-button-active-text-color: var(--on-accent);
   border-color: var(--btn-primary-border);
-  box-shadow: none;
+  box-shadow: var(--shadow-btn);
 }
 
 * {
@@ -217,7 +223,8 @@
 
 body {
   margin: 0;
-  font-size: 14.5px;
+  font-size: 14px;
+  font-weight: 400;
   line-height: 1.55;
   background: var(--canvas);
   color: var(--ink);
@@ -231,7 +238,7 @@ a {
 
 :where(a, button, summary, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 :where(button, input, select, textarea) {
@@ -251,40 +258,40 @@ a {
 }
 
 .page-head {
-  margin-block: 0 22px;
+  margin-block: 0 20px;
 }
 
 .page-head :where(h1, h2),
 .page-title {
   margin: 0;
-  font-size: clamp(1.5rem, 2.2vw, 1.75rem);
-  line-height: 1.25;
+  font-size: clamp(1.375rem, 2vw, 1.5625rem);
+  line-height: 1.28;
   letter-spacing: -0.025em;
-  font-weight: 700;
+  font-weight: 600;
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
 .page-head p {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
 }
 
 .oj-button {
   display: inline-flex;
-  min-height: 36px;
+  min-height: 34px;
   box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 7px 15px;
-  border: 1px solid var(--line);
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
-  font-size: 0.9rem;
-  font-weight: 550;
+  font-size: 0.875rem;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
@@ -313,14 +320,14 @@ a {
 
 .oj-button--primary {
   background: var(--btn-primary-bg);
-  border-color: transparent;
+  border-color: var(--btn-primary-border);
   color: var(--on-accent);
-  box-shadow: var(--shadow-btn);
+  box-shadow: 0 1px 0 rgb(27 31 36 / 8%), inset 0 1px 0 rgb(255 255 255 / 12%);
 }
 
 .oj-button--primary:hover:not(:disabled) {
   background: var(--btn-primary-hover);
-  border-color: transparent;
+  border-color: var(--btn-primary-border);
   color: var(--on-accent);
 }
 
@@ -329,7 +336,8 @@ a {
 }
 
 .el-button {
-  font-weight: 550;
+  font-weight: 500;
+  box-shadow: var(--shadow-btn);
   transition:
     background-color var(--dur-fast) ease,
     border-color var(--dur-fast) ease,
@@ -337,7 +345,71 @@ a {
 }
 
 .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
-  box-shadow: var(--shadow-btn);
+  border-color: var(--btn-primary-border);
+  box-shadow: 0 1px 0 rgb(27 31 36 / 8%), inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  box-shadow: 0 0 0 1px var(--line-strong) inset !important;
+  background-color: var(--surface) !important;
+  border-radius: var(--radius-sm);
+  transition: box-shadow var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.el-input__wrapper:hover,
+.el-select__wrapper:hover,
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px var(--muted) inset !important;
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1px var(--accent) inset,
+    0 0 0 3px var(--accent-soft) !important;
+}
+
+.el-pagination {
+  --el-pagination-button-height: 30px;
+  --el-pagination-button-width: 30px;
+  --el-pagination-font-size: 13px;
+  gap: 4px;
+}
+
+.el-pagination .el-pager li {
+  min-width: 30px;
+  height: 30px;
+  line-height: 30px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  background: transparent;
+}
+
+.el-pagination .el-pager li:hover {
+  background: var(--subtle);
+  color: var(--ink);
+}
+
+.el-pagination .el-pager li.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.el-pagination button {
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+
+.el-pagination button:hover:not(:disabled) {
+  background: var(--subtle);
+  color: var(--ink);
 }
 
 .oj-table.el-table {
@@ -347,8 +419,8 @@ a {
   overflow: hidden;
   font-size: 0.875rem;
   --el-table-border-color: var(--line);
-  --el-table-header-bg-color: var(--subtle);
-  --el-table-header-text-color: var(--ink-secondary);
+  --el-table-header-bg-color: var(--surface);
+  --el-table-header-text-color: var(--muted);
   --el-table-bg-color: var(--surface);
   --el-table-tr-bg-color: var(--surface);
   --el-table-row-hover-bg-color: var(--subtle);
@@ -356,7 +428,7 @@ a {
 
 .oj-table.el-table th.el-table__cell {
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: 500;
   padding: 10px 0;
 }
 
@@ -370,16 +442,14 @@ a {
 
 .oj-table.el-table a {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 450;
   text-decoration: none;
   transition: color var(--dur-fast) ease;
 }
 
 .oj-table.el-table a:hover,
 .oj-table.el-table a:focus-visible {
-  color: var(--accent-strong);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--accent);
 }
 
 .oj-table.el-table a:focus-visible {
@@ -513,7 +583,7 @@ a {
 
 .oj-progress-track {
   position: relative;
-  height: 8px;
+  height: 6px;
   border-radius: 999px;
   background: var(--subtle-hover);
   overflow: hidden;

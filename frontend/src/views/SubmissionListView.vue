@@ -135,32 +135,32 @@ onMounted(loadLanguages)
       </div>
     </header>
 
-    <div class="surface-shell oj-stagger" style="--stagger: 1">
-      <div class="toolbar">
-        <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" @keyup.enter="search" />
-        <el-input v-if="!mine" v-model="filters.username" placeholder="用户名" clearable class="filter" @keyup.enter="search" />
-        <el-select v-model="filters.language" placeholder="语言" clearable class="filter">
-          <el-option
-            v-for="lang in languages"
-            :key="lang.language_key"
-            :label="lang.display_name"
-            :value="lang.language_key"
-          />
-        </el-select>
-        <el-select v-model="filters.verdict" placeholder="结果" clearable class="filter">
-          <el-option
-            v-for="verdict in verdictOptions"
-            :key="verdict"
-            :label="VERDICT_LABELS[verdict]"
-            :value="verdict"
-          />
-        </el-select>
-        <div class="filter-actions">
-          <el-button type="primary" @click="search"><OjIcon name="search" :size="14" />筛选</el-button>
-          <el-button @click="reset"><OjIcon name="rotate" :size="14" />重置</el-button>
-        </div>
+    <div class="toolbar oj-stagger" style="--stagger: 1">
+      <el-input v-model="filters.problemId" placeholder="题目 ID" clearable class="filter" @keyup.enter="search" />
+      <el-input v-if="!mine" v-model="filters.username" placeholder="用户名" clearable class="filter" @keyup.enter="search" />
+      <el-select v-model="filters.language" placeholder="语言" clearable class="filter">
+        <el-option
+          v-for="lang in languages"
+          :key="lang.language_key"
+          :label="lang.display_name"
+          :value="lang.language_key"
+        />
+      </el-select>
+      <el-select v-model="filters.verdict" placeholder="结果" clearable class="filter">
+        <el-option
+          v-for="verdict in verdictOptions"
+          :key="verdict"
+          :label="VERDICT_LABELS[verdict]"
+          :value="verdict"
+        />
+      </el-select>
+      <div class="filter-actions">
+        <el-button type="primary" @click="search"><OjIcon name="search" :size="14" />筛选</el-button>
+        <el-button text class="reset-btn" @click="reset">重置</el-button>
       </div>
+    </div>
 
+    <div class="surface-shell oj-stagger" style="--stagger: 2">
       <div v-if="errorMessage" class="error-wrap">
         <el-alert
           type="error"
@@ -195,20 +195,22 @@ onMounted(loadLanguages)
         </el-table-column>
         <el-table-column label="语言" width="112">
           <template #default="{ row }">
-            <span class="lang-chip">{{ row.language_key }}</span>
+            <span class="lang-text">{{ row.language_key }}</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="104">
-          <template #default="{ row }">{{ STATE_LABELS[row.state] ?? row.state }}</template>
-        </el-table-column>
-        <el-table-column label="结果" width="116">
           <template #default="{ row }">
-            <el-tag :type="verdictType(row.verdict)" size="small">
-              {{ row.verdict ? VERDICT_LABELS[row.verdict] ?? row.verdict : '—' }}
-            </el-tag>
+            <span class="state-text">{{ STATE_LABELS[row.state] ?? row.state }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="资源" width="156">
+        <el-table-column label="结果" width="128">
+          <template #default="{ row }">
+            <span class="verdict-text" :class="verdictType(row.verdict)">
+              {{ row.verdict ? VERDICT_LABELS[row.verdict] ?? row.verdict : '—' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="资源" width="184">
           <template #default="{ row }">
             <span class="mono-cell">{{ resource(row) }}</span>
           </template>
@@ -269,16 +271,15 @@ onMounted(loadLanguages)
 
 .toolbar {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   align-items: center;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
 }
 
 .filter-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
 .filter-actions :deep(.el-button + .el-button) {
@@ -289,6 +290,16 @@ onMounted(loadLanguages)
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.reset-btn {
+  box-shadow: none !important;
+  color: var(--muted);
+}
+
+.reset-btn:hover {
+  color: var(--ink);
+  background: var(--subtle);
 }
 
 .filter {
@@ -305,21 +316,52 @@ onMounted(loadLanguages)
   box-shadow: none;
 }
 
-.lang-chip {
+.lang-text {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.state-text {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.verdict-text {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
-  background: var(--subtle);
-  border: 1px solid var(--line);
   font-size: 0.8125rem;
-  font-weight: 550;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.verdict-text.success {
+  color: var(--easy);
+  background: var(--easy-bg);
+}
+
+.verdict-text.warning {
+  color: var(--medium);
+  background: var(--medium-bg);
+}
+
+.verdict-text.danger {
+  color: var(--hard);
+  background: var(--hard-bg);
+}
+
+.verdict-text.info {
+  color: var(--ink-secondary);
+  background: var(--subtle);
 }
 
 .mono-cell {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 0.875rem;
+  white-space: nowrap;
 }
 
 .time-cell {

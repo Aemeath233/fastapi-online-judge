@@ -30,6 +30,11 @@ const totalProblems = computed(() => {
   return difficulties.reduce((sum, difficulty) => sum + (totalCounts.value[difficulty] ?? 0), 0)
 })
 
+const completionPercent = computed(() => {
+  if (totalSolved.value === null || !totalProblems.value) return null
+  return Math.round((totalSolved.value / totalProblems.value) * 100)
+})
+
 const activeSegments = computed(() =>
   difficulties.filter((difficulty) => (solvedCounts.value[difficulty] ?? 0) > 0),
 )
@@ -86,7 +91,9 @@ onBeforeUnmount(() => pending?.abort())
   <section class="practice-progress" aria-label="按难度统计已通过题目">
     <header class="progress-head">
       <h2>刷题进度</h2>
-      <span v-if="totalProblems !== null" class="total-problems">共 {{ totalProblems }} 题</span>
+      <span v-if="totalProblems !== null" class="total-problems">
+        <template v-if="completionPercent !== null">{{ completionPercent }}% · </template>共 {{ totalProblems }} 题
+      </span>
     </header>
 
     <div class="progress-hero">
@@ -117,11 +124,10 @@ onBeforeUnmount(() => pending?.abort())
         class="diff-item"
         :class="difficulty"
       >
-        <span class="diff-dot" aria-hidden="true" />
         <span class="diff-name">{{ DIFFICULTY_LABELS[difficulty] }}</span>
-        <strong class="diff-value">
+        <span class="diff-value">
           <AnimatedNumber :value="solvedCounts[difficulty]" /><span v-if="totalCounts[difficulty] !== undefined" class="diff-denom">/{{ totalCounts[difficulty] }}</span>
-        </strong>
+        </span>
       </router-link>
     </div>
   </section>
@@ -133,7 +139,7 @@ onBeforeUnmount(() => pending?.abort())
   flex-direction: column;
   justify-content: space-between;
   gap: 14px;
-  padding: 16px 20px 18px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -149,14 +155,14 @@ onBeforeUnmount(() => pending?.abort())
 
 .practice-progress h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .total-problems {
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -164,26 +170,25 @@ onBeforeUnmount(() => pending?.abort())
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding-top: 2px;
 }
 
 .hero-value {
   color: var(--ink);
-  font: 700 2.125rem/1 var(--mono);
+  font: 600 2.125rem/1 var(--mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.04em;
 }
 
 .hero-label {
   color: var(--muted);
-  font-size: 0.9rem;
-  font-weight: 500;
+  font-size: 0.85rem;
+  font-weight: 400;
 }
 
 .progress-bar {
   display: flex;
   gap: 2px;
-  height: 8px;
+  height: 6px;
   border-radius: 999px;
   background: var(--subtle-hover);
   overflow: hidden;
@@ -221,19 +226,19 @@ onBeforeUnmount(() => pending?.abort())
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding-top: 4px;
+  gap: 8px 14px;
+  padding-top: 2px;
 }
 
 .diff-item {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   padding: 4px 8px;
   margin-left: -8px;
   border-radius: var(--radius-sm);
   text-decoration: none;
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
   color: var(--ink-secondary);
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
@@ -243,30 +248,23 @@ onBeforeUnmount(() => pending?.abort())
   color: var(--ink);
 }
 
-.diff-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.diff-item.easy .diff-dot { background: var(--easy); }
-.diff-item.medium .diff-dot { background: var(--medium); }
-.diff-item.hard .diff-dot { background: var(--hard); }
-
 .diff-name {
-  font-weight: 550;
+  font-weight: 500;
 }
+
+.diff-item.easy .diff-name { color: var(--easy); }
+.diff-item.medium .diff-name { color: var(--medium); }
+.diff-item.hard .diff-name { color: var(--hard); }
 
 .diff-value {
   color: var(--ink);
-  font: 600 0.875rem/1 var(--mono);
+  font: 500 0.8125rem/1 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
 .diff-denom {
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .progress-error {
@@ -274,7 +272,7 @@ onBeforeUnmount(() => pending?.abort())
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--muted);
 }
 
@@ -282,8 +280,8 @@ onBeforeUnmount(() => pending?.abort())
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--accent-strong);
-  font-weight: 600;
+  color: var(--accent);
+  font-weight: 500;
   cursor: pointer;
   text-decoration: underline;
 }

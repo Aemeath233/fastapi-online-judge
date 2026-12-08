@@ -356,11 +356,11 @@ watch(
   place-items: center;
   width: 52px;
   height: 52px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--btn-primary-bg);
   color: var(--on-accent);
   font-size: 1.35rem;
-  font-weight: 700;
+  font-weight: 600;
   box-shadow: none;
   flex-shrink: 0;
 }
@@ -434,7 +434,7 @@ watch(
 .section-heading {
   margin: 0;
   font-size: 1rem;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink);
 }
 

@@ -217,7 +217,7 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
     </el-alert>
     <el-alert v-if="actionError" type="error" :closable="false" :title="actionError" class="state" />
 
-    <div v-if="!errorMessage" class="admin-surface">
+    <template v-if="!errorMessage">
       <div class="toolbar">
         <el-select
           v-model="filters.status"
@@ -239,6 +239,8 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
         <el-button :loading="loading" @click="search">刷新</el-button>
       </div>
 
+      <div class="admin-surface">
+
       <el-table v-loading="loading" :data="items" empty-text="暂无比赛" class="table oj-table table-inner">
         <el-table-column label="ID" width="74">
           <template #default="{ row }"><span class="mono-num">#{{ row.id }}</span></template>
@@ -258,8 +260,9 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
         </el-table-column>
         <el-table-column label="阶段" width="104">
           <template #default="{ row }">
-            <span class="phase-pill" :class="`phase-pill--${row.phase}`">
+            <span class="phase-text" :class="`phase-text--${row.phase}`">
               <span v-if="row.phase === 'running'" class="live-dot oj-pulse-ring" aria-hidden="true" />
+              <span v-else class="phase-dot" aria-hidden="true" />
               <span>{{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}</span>
             </span>
           </template>
@@ -310,7 +313,8 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
           "
         />
       </div>
-    </div>
+      </div>
+    </template>
 
     <el-dialog v-model="dialogVisible" title="新建比赛" width="min(860px, calc(100% - 32px))" destroy-on-close>
       <el-form label-position="top" @submit.prevent>
@@ -377,9 +381,8 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .select {
@@ -398,8 +401,8 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
 
 .table :deep(a) {
   color: var(--ink);
-  font-size: 0.92rem;
-  font-weight: 550;
+  font-size: 0.875rem;
+  font-weight: 450;
   text-decoration: none;
 }
 
@@ -444,24 +447,34 @@ watch([() => store.user?.id, () => store.sessionGeneration], () => {
   background: var(--hard);
 }
 
-.phase-pill {
+.phase-text {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  font-size: 0.8rem;
-  font-weight: 600;
-  background: var(--subtle);
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--muted);
   white-space: nowrap;
 }
 
-.phase-pill--running {
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
+.phase-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.phase-text--running {
   color: var(--easy);
+}
+
+.phase-text--upcoming {
+  color: var(--medium);
+}
+
+.phase-text--upcoming .phase-dot {
+  opacity: 0.9;
 }
 
 .live-dot {

@@ -33,9 +33,9 @@ function formatTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
 }
 
-function registrationType(row: ContestListItem): 'success' | 'info' | 'warning' {
-  if (!row.registration) return 'info'
-  return row.registration.registered ? 'success' : 'info'
+function registrationClass(row: ContestListItem): string {
+  if (!row.registration) return 'reg-text'
+  return row.registration.registered ? 'reg-text reg-text--ok' : 'reg-text'
 }
 
 const listRequest = useLatestRead()
@@ -94,20 +94,20 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
       </div>
     </header>
 
-    <div class="surface-shell oj-stagger" style="--stagger: 1">
-      <div class="toolbar">
-        <el-select v-model="filters.phase" placeholder="全部阶段" class="select" @change="search">
-          <el-option label="全部阶段" value="" />
-          <el-option
-            v-for="(label, value) in CONTEST_PHASE_LABELS"
-            :key="value"
-            :label="label"
-            :value="value"
-          />
-        </el-select>
-        <el-button :loading="loading" @click="search"><OjIcon name="rotate" :size="14" />刷新</el-button>
-      </div>
+    <div class="toolbar oj-stagger" style="--stagger: 1">
+      <el-select v-model="filters.phase" placeholder="全部阶段" class="select" @change="search">
+        <el-option label="全部阶段" value="" />
+        <el-option
+          v-for="(label, value) in CONTEST_PHASE_LABELS"
+          :key="value"
+          :label="label"
+          :value="value"
+        />
+      </el-select>
+      <el-button :loading="loading" @click="search"><OjIcon name="rotate" :size="14" />刷新</el-button>
+    </div>
 
+    <div class="surface-shell oj-stagger" style="--stagger: 2">
       <div v-if="errorMessage" class="error-wrap">
         <el-alert
           type="error"
@@ -138,8 +138,9 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
         </el-table-column>
         <el-table-column label="阶段" width="116">
           <template #default="{ row }">
-            <span class="phase-pill" :class="row.phase">
+            <span class="phase-text" :class="row.phase">
               <span v-if="row.phase === 'running'" class="live-dot" aria-hidden="true" />
+              <span v-else class="phase-dot" aria-hidden="true" />
               <span>{{ CONTEST_PHASE_LABELS[row.phase as ContestPhase] }}</span>
             </span>
           </template>
@@ -157,9 +158,9 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
         <el-table-column prop="problem_count" label="题数" width="82" align="right" />
         <el-table-column label="报名" width="116">
           <template #default="{ row }">
-            <el-tag size="small" :type="registrationType(row)" effect="plain">
+            <span :class="registrationClass(row)">
               {{ registrationLabel(row.registration) }}
-            </el-tag>
+            </span>
           </template>
         </el-table-column>
       </el-table>
@@ -210,9 +211,8 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .toolbar :deep(.el-button + .el-button) {
@@ -259,32 +259,46 @@ watch([() => auth.user?.id, () => auth.sessionGeneration], () => {
 .title-link {
   color: var(--ink);
   text-decoration: none;
-  font-weight: 600;
+  font-weight: 450;
 }
 
-.phase-pill {
+.phase-text {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 9px;
-  border-radius: var(--radius-sm);
   font-size: 0.8125rem;
-  font-weight: 600;
-  border: 1px solid var(--line);
-  background: var(--subtle);
+  font-weight: 500;
   color: var(--muted);
 }
 
-.phase-pill.running {
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
+.phase-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.phase-text.running {
   color: var(--easy);
 }
 
-.phase-pill.upcoming {
-  background: var(--medium-bg);
-  border-color: var(--medium-border);
+.phase-text.upcoming {
   color: var(--medium);
+}
+
+.phase-text.upcoming .phase-dot {
+  opacity: 0.9;
+}
+
+.reg-text {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.reg-text--ok {
+  color: var(--easy);
+  font-weight: 500;
 }
 
 .live-dot {

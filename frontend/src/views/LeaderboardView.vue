@@ -69,16 +69,16 @@ onMounted(() => void load())
       </div>
     </header>
 
-    <div class="surface-shell oj-stagger" style="--stagger: 1">
-      <div class="toolbar">
-        <el-switch
-          v-model="includeZero"
-          active-text="显示尚未通过题目的用户"
-          @change="search"
-        />
-        <el-button :loading="loading" @click="load"><OjIcon name="rotate" :size="14" />刷新</el-button>
-      </div>
+    <div class="toolbar oj-stagger" style="--stagger: 1">
+      <el-switch
+        v-model="includeZero"
+        active-text="显示尚未通过题目的用户"
+        @change="search"
+      />
+      <el-button :loading="loading" @click="load"><OjIcon name="rotate" :size="14" />刷新</el-button>
+    </div>
 
+    <div class="surface-shell oj-stagger" style="--stagger: 2">
       <div v-if="errorMessage" class="error-wrap">
         <el-alert
           type="error"
@@ -176,8 +176,7 @@ onMounted(() => void load())
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
 }
 
 .toolbar :deep(.el-switch__label) {
@@ -218,11 +217,11 @@ onMounted(() => void load())
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-strong);
   font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
   flex-shrink: 0;
 }
 
@@ -232,7 +231,7 @@ onMounted(() => void load())
 }
 
 .solved-count {
-  font: 700 0.95rem/1 var(--mono);
+  font: 600 0.95rem/1 var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--accent-strong);
 }

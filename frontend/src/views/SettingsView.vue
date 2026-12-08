@@ -791,7 +791,7 @@ onBeforeUnmount(() => {
 .account-name {
   margin: 0;
   font-size: 0.95rem;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -933,14 +933,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 18px 20px 0;
 }
 
 .settings-card-head h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.95rem;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -950,11 +949,7 @@ onBeforeUnmount(() => {
 }
 
 .settings-card-body {
-  padding: 20px;
-}
-
-.email-settings-box {
-  box-shadow: none;
+  padding: 16px 20px 20px;
 }
 
 .field-label {

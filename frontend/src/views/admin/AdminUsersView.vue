@@ -80,7 +80,7 @@ function formatTime(value: string | null | undefined): string {
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <div v-else class="admin-surface">
+    <template v-else>
       <div class="toolbar">
         <el-input
           v-model="filters.q"
@@ -97,6 +97,8 @@ function formatTime(value: string | null | undefined): string {
         <el-button type="primary" @click="search">搜索</el-button>
         <el-button @click="clearSearch">清空</el-button>
       </div>
+
+      <div class="admin-surface">
 
       <div v-if="items.length > 0" class="accounts">
         <table role="table" aria-label="账号列表">
@@ -190,7 +192,8 @@ function formatTime(value: string | null | undefined): string {
           @current-change="onPageChange"
         />
       </div>
-    </div>
+      </div>
+    </template>
 
     <el-dialog
       v-model="credentialVisible"
@@ -246,10 +249,9 @@ function formatTime(value: string | null | undefined): string {
 .toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
 }
 
 .search-input {
@@ -285,17 +287,21 @@ function formatTime(value: string | null | undefined): string {
 }
 
 .accounts thead {
-  background: var(--subtle);
-  color: var(--ink-secondary);
-  font-size: 0.8125rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
 }
 
 .accounts th,
 .accounts td {
-  padding: 12px 14px;
+  padding: 12px 16px;
   text-align: start;
   vertical-align: middle;
   overflow-wrap: anywhere;
+}
+
+.accounts th {
+  font-weight: 500;
 }
 
 .accounts tbody tr {
@@ -329,7 +335,7 @@ function formatTime(value: string | null | undefined): string {
 }
 
 .account-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .nickname {

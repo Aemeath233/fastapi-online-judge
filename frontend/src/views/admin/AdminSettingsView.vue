@@ -148,7 +148,8 @@ onBeforeUnmount(() => {
         <header class="panel-head">
           <h2 id="smtp-title">邮件服务</h2>
           <span class="source" :class="settings.configured ? 'source--ok' : 'source--pending'">
-            {{ settings.source === 'database' ? '后台配置' : '环境配置' }} · {{ settings.configured ? '已填写' : '待配置' }}
+            <span class="source-dot" aria-hidden="true" />
+            <span>{{ settings.source === 'database' ? '后台配置' : '环境配置' }} · {{ settings.configured ? '已填写' : '待配置' }}</span>
           </span>
         </header>
         <p v-if="!settings.key_ready" class="notice">
@@ -281,36 +282,36 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
-  padding-bottom: 12px;
   margin-bottom: 14px;
-  border-bottom: 1px solid var(--line);
 }
 
 h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.95rem;
+  font-weight: 600;
 }
 
 .source {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  font-size: 0.74rem;
-  font-weight: 600;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.source-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .source--ok {
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
   color: var(--easy);
 }
 
 .source--pending {
-  background: var(--medium-bg);
-  border-color: var(--medium-border);
   color: var(--medium);
 }
 
@@ -373,19 +374,25 @@ select {
   min-width: 0;
   min-height: 36px;
   padding: 6px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-weight: normal;
-  transition: border-color var(--dur-fast) ease;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+input:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: var(--muted);
 }
 
 input:focus,
 select:focus {
   outline: none;
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 input:focus-visible,

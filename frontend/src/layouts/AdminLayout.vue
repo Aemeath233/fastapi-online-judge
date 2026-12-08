@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 
+import BrandLogo from '@/components/BrandLogo.vue'
 import OjIcon, { type OjIconName } from '@/components/OjIcon.vue'
 import { avatarInitial, avatarStyle } from '@/composables/avatar'
 import { setTheme, siteTheme, type SiteTheme } from '@/composables/theme'
@@ -38,6 +39,16 @@ const themeOptions: Array<{ value: SiteTheme; label: string; icon: OjIconName }>
   { value: 'dark', label: '深色', icon: 'moon' },
 ]
 
+const currentThemeOption = computed(
+  () => themeOptions.find((opt) => opt.value === siteTheme.value) ?? themeOptions[0],
+)
+
+function cycleTheme(): void {
+  const idx = themeOptions.findIndex((opt) => opt.value === siteTheme.value)
+  const next = themeOptions[(idx + 1) % themeOptions.length]!
+  setTheme(next.value)
+}
+
 const displayName = computed(() => store.user?.nickname || store.user?.username || '管理员')
 
 function isSectionActive(to: string): boolean {
@@ -51,26 +62,19 @@ function isSectionActive(to: string): boolean {
     <aside class="admin-sidebar">
       <div class="sidebar-top">
         <div class="sidebar-brand">
-          <span class="sidebar-mark" aria-hidden="true">
-            <OjIcon name="code" :size="16" />
-          </span>
+          <BrandLogo :size="26" />
           <span class="sidebar-title">管理后台</span>
         </div>
         <div class="sidebar-top-actions">
-          <div class="theme-group theme-group--mobile" role="group" aria-label="外观主题">
-            <button
-              v-for="opt in themeOptions"
-              :key="opt.value"
-              type="button"
-              class="theme-btn"
-              :title="opt.label"
-              :aria-label="opt.label"
-              :aria-pressed="siteTheme === opt.value"
-              @click="setTheme(opt.value)"
-            >
-              <OjIcon :name="opt.icon" :size="14" />
-            </button>
-          </div>
+          <button
+            type="button"
+            class="theme-toggle theme-toggle--mobile"
+            :title="`外观主题：${currentThemeOption.label}（点击切换）`"
+            :aria-label="`外观主题：${currentThemeOption.label}`"
+            @click="cycleTheme"
+          >
+            <OjIcon :name="currentThemeOption.icon" :size="16" />
+          </button>
           <router-link to="/" class="back-link back-link--mobile">
             <OjIcon name="arrow-left" :size="14" />
             <span>返回前台</span>
@@ -89,7 +93,7 @@ function isSectionActive(to: string): boolean {
             :class="{ 'is-active': isSectionActive(item.to) }"
             :aria-current="isSectionActive(item.to) ? 'page' : undefined"
           >
-            <OjIcon :name="item.icon" :size="17" />
+            <OjIcon :name="item.icon" :size="16" />
             <span>{{ item.label }}</span>
           </router-link>
         </div>
@@ -108,20 +112,15 @@ function isSectionActive(to: string): boolean {
             </span>
             <span class="footer-name">{{ displayName }}</span>
           </div>
-          <div class="theme-group" role="group" aria-label="外观主题">
-            <button
-              v-for="opt in themeOptions"
-              :key="opt.value"
-              type="button"
-              class="theme-btn"
-              :title="opt.label"
-              :aria-label="opt.label"
-              :aria-pressed="siteTheme === opt.value"
-              @click="setTheme(opt.value)"
-            >
-              <OjIcon :name="opt.icon" :size="14" />
-            </button>
-          </div>
+          <button
+            type="button"
+            class="theme-toggle"
+            :title="`外观主题：${currentThemeOption.label}（点击切换）`"
+            :aria-label="`外观主题：${currentThemeOption.label}`"
+            @click="cycleTheme"
+          >
+            <OjIcon :name="currentThemeOption.icon" :size="16" />
+          </button>
         </div>
       </div>
     </aside>
@@ -188,7 +187,7 @@ function isSectionActive(to: string): boolean {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 64px;
+  height: 56px;
   padding: 0 20px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
@@ -201,21 +200,10 @@ function isSectionActive(to: string): boolean {
   min-width: 0;
 }
 
-.sidebar-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  background: var(--btn-primary-bg);
-  color: var(--on-accent);
-  flex-shrink: 0;
-}
-
 .sidebar-title {
-  font-size: 1.02rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--ink);
   white-space: nowrap;
 }
@@ -319,10 +307,10 @@ function isSectionActive(to: string): boolean {
 .footer-avatar {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  font-size: 0.82rem;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  font-size: 0.74rem;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -333,40 +321,27 @@ function isSectionActive(to: string): boolean {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.875rem;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--ink-secondary);
 }
 
-.theme-group {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--subtle);
-  flex-shrink: 0;
-}
-
-.theme-btn {
+.theme-toggle {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
-.theme-btn:hover {
-  color: var(--ink);
-}
-
-.theme-btn[aria-pressed='true'] {
-  background: var(--surface);
+.theme-toggle:hover {
+  background: var(--subtle);
   color: var(--ink);
 }
 

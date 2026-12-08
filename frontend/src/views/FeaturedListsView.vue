@@ -252,8 +252,8 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 }
 
 .catalog-card strong {
-  font-size: 1.02rem;
-  font-weight: 650;
+  font-size: 1rem;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -276,7 +276,7 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 .entries a {
   color: var(--ink);
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 450;
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -290,27 +290,19 @@ watch([id, page, () => auth.sessionGeneration], load, { immediate: true })
 .status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--subtle);
+  gap: 6px;
   color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.8125rem;
+  font-weight: 500;
   flex-shrink: 0;
 }
 
 .status-pill[data-status='solved'] {
   color: var(--easy);
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
 }
 
 .status-pill[data-status='attempted'] {
   color: var(--medium);
-  background: var(--medium-bg);
-  border-color: var(--medium-border);
 }
 
 .progress {

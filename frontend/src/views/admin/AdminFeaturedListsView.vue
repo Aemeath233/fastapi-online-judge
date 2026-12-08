@@ -101,22 +101,23 @@ onBeforeUnmount(() => { active = false })
       <router-link class="oj-button" :to="{ name: 'featured-lists' }">查看精选题单</router-link>
     </header>
 
+    <form class="toolbar-form" @submit.prevent="change()">
+      <el-input
+        v-model="name"
+        aria-label="题单名称"
+        maxlength="40"
+        required
+        :disabled="busy"
+        placeholder="输入题单名称，例如：高频入门 50 题…"
+        class="name-input"
+      />
+      <el-button native-type="submit" type="primary" :loading="busy" :disabled="!name.trim() || loading">
+        {{ editing ? '保存名称' : '创建题单' }}
+      </el-button>
+      <el-button v-if="editing" :disabled="busy" @click="edit()">取消</el-button>
+    </form>
+
     <div class="admin-surface">
-      <form class="toolbar-form" @submit.prevent="change()">
-        <el-input
-          v-model="name"
-          aria-label="题单名称"
-          maxlength="40"
-          required
-          :disabled="busy"
-          placeholder="输入题单名称，例如：高频入门 50 题…"
-          class="name-input"
-        />
-        <el-button native-type="submit" type="primary" :loading="busy" :disabled="!name.trim() || loading">
-          {{ editing ? '保存名称' : '创建题单' }}
-        </el-button>
-        <el-button v-if="editing" :disabled="busy" @click="edit()">取消</el-button>
-      </form>
 
       <div v-if="error" class="error-bar" role="alert">
         <span>{{ error }}</span>
@@ -172,9 +173,8 @@ onBeforeUnmount(() => { active = false })
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .name-input {
@@ -242,8 +242,8 @@ onBeforeUnmount(() => { active = false })
 }
 
 .list-name {
-  font-size: 0.9375rem;
-  font-weight: 550;
+  font-size: 0.9rem;
+  font-weight: 450;
   color: var(--ink);
   text-decoration: none;
 }
@@ -254,15 +254,11 @@ onBeforeUnmount(() => { active = false })
 
 .row-meta {
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
 .id-pill {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--subtle);
-  border: 1px solid var(--line);
   font-family: var(--mono);
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;

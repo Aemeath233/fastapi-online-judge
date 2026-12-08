@@ -328,39 +328,50 @@ onBeforeUnmount(() => { generation += 1 })
   gap: 18px;
 }
 
-.list-nav, .list-body {
+.list-nav {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.list-body {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
+  padding: clamp(16px, 3vw, 24px);
 }
 
-.list-nav { padding: 8px; }
-.list-body { padding: clamp(16px, 3vw, 24px); }
 .mobile-select { display: none; }
 
 .list-link {
   display: flex;
   justify-content: space-between;
   gap: 9px;
-  min-height: 43px;
+  min-height: 40px;
   align-items: center;
   padding: 6px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   box-sizing: border-box;
   overflow-wrap: anywhere;
-  color: var(--ink);
+  color: var(--ink-secondary);
   text-decoration: none;
+  font-weight: 500;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
-.list-link:hover { background: var(--subtle); }
+.list-link:hover {
+  background: var(--subtle);
+  color: var(--ink);
+}
+
 .list-link > span:first-child { min-width: 0; }
 .list-link[aria-current='page'] {
   background: var(--accent-soft);
   color: var(--accent-strong);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .numbers, .progress-label, .pagination {
@@ -373,8 +384,8 @@ onBeforeUnmount(() => { generation += 1 })
 
 .detail-head h2 {
   margin: 0;
-  font-size: clamp(1.25rem, 2.6vw, 1.6rem);
-  font-weight: 800;
+  font-size: clamp(1.2rem, 2.2vw, 1.4rem);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -400,7 +411,7 @@ onBeforeUnmount(() => { generation += 1 })
 
 .problem-link {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 450;
   text-decoration: none;
   overflow-wrap: anywhere;
 }
@@ -415,26 +426,18 @@ onBeforeUnmount(() => { generation += 1 })
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--subtle);
   color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 650;
+  font-size: 0.8125rem;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .progress-status[data-status='solved'] {
   color: var(--easy);
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
 }
 
 .progress-status[data-status='attempted'] {
   color: var(--medium);
-  background: var(--medium-bg);
-  border-color: var(--medium-border);
 }
 
 .completed {
@@ -442,13 +445,9 @@ onBeforeUnmount(() => { generation += 1 })
   align-items: center;
   gap: 6px;
   margin: 14px 0 0;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: var(--easy-bg);
-  border: 1px solid var(--easy-border);
   color: var(--easy);
   font-size: 0.85rem;
-  font-weight: 650;
+  font-weight: 500;
 }
 
 .remove { min-height: 34px; padding: 4px 11px; font-size: 0.8rem; }

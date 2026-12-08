@@ -474,22 +474,15 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   width: fit-content;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
 .judge-pill--ok {
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
   color: var(--easy);
 }
 
 .judge-pill--down {
-  background: var(--hard-bg);
-  border-color: var(--hard-border);
   color: var(--danger);
 }
 
@@ -520,14 +513,13 @@ onMounted(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 12px;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
+  padding: 16px 18px 0;
 }
 
 .block-head h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.95rem;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -537,11 +529,11 @@ onMounted(() => {
 }
 
 .block-body {
-  padding: 16px 18px;
+  padding: 12px 18px 18px;
 }
 
 .block-body--flush {
-  padding: 0;
+  padding: 10px 0 0;
 }
 
 .table-inner.el-table {

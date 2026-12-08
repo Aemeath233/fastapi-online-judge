@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/http'
+import BrandLogo from '@/components/BrandLogo.vue'
 import OjIcon, { type OjIconName } from '@/components/OjIcon.vue'
 import { avatarStyle } from '@/composables/avatar'
 import { setTheme, siteTheme, type SiteTheme } from '@/composables/theme'
@@ -18,11 +19,11 @@ const accountMenu = ref<HTMLDetailsElement | null>(null)
 const loggingOut = ref(false)
 const indicator = ref({ x: 0, width: 0, visible: false })
 
-const mainLinks: Array<{ title: string; to: string; icon: OjIconName }> = [
-  { title: '题库', to: '/problems', icon: 'book' },
-  { title: '比赛', to: '/contests', icon: 'trophy' },
-  { title: '提交记录', to: '/submissions', icon: 'history' },
-  { title: '排行榜', to: '/rankings', icon: 'chart' },
+const mainLinks: Array<{ title: string; to: string }> = [
+  { title: '题库', to: '/problems' },
+  { title: '比赛', to: '/contests' },
+  { title: '提交记录', to: '/submissions' },
+  { title: '排行榜', to: '/rankings' },
 ]
 
 const themeOptions: Array<{ value: SiteTheme; label: string; icon: OjIconName }> = [
@@ -31,10 +32,15 @@ const themeOptions: Array<{ value: SiteTheme; label: string; icon: OjIconName }>
   { value: 'dark', label: '深色', icon: 'moon' },
 ]
 
-const activeThemeIndex = computed(() => {
+const currentThemeOption = computed(
+  () => themeOptions.find((opt) => opt.value === siteTheme.value) ?? themeOptions[0],
+)
+
+function cycleTheme(): void {
   const idx = themeOptions.findIndex((opt) => opt.value === siteTheme.value)
-  return idx >= 0 ? idx : 0
-})
+  const next = themeOptions[(idx + 1) % themeOptions.length]!
+  setTheme(next.value)
+}
 
 const displayName = () => store.user?.nickname || store.user?.username || '账号'
 const initialChar = () => displayName().trim().slice(0, 1).toUpperCase() || 'U'
@@ -118,9 +124,7 @@ onBeforeUnmount(() => {
   <header class="nav">
     <div class="nav-inner">
       <router-link to="/" class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <OjIcon name="code" :size="17" />
-        </span>
+        <BrandLogo :size="26" />
         <span class="brand-text">FastAPI OJ</span>
       </router-link>
 
@@ -131,7 +135,6 @@ onBeforeUnmount(() => {
           :to="link.to"
           :class="{ 'is-active': isLinkActive(link.to), 'current-section': route.path.startsWith(link.to + '/') }"
         >
-          <OjIcon :name="link.icon" :size="15" />
           <span>{{ link.title }}</span>
         </router-link>
         <span
@@ -146,23 +149,15 @@ onBeforeUnmount(() => {
       </nav>
 
       <div class="account">
-        <div class="theme-switcher" role="group" aria-label="外观主题">
-          <span
-            class="theme-thumb"
-            aria-hidden="true"
-            :style="{ transform: `translateX(${activeThemeIndex * 100}%)` }"
-          />
+        <div class="theme-control">
           <button
-            v-for="opt in themeOptions"
-            :key="opt.value"
             type="button"
-            class="theme-btn"
-            :title="opt.label"
-            :aria-label="opt.label"
-            :aria-pressed="siteTheme === opt.value"
-            @click="setTheme(opt.value)"
+            class="theme-toggle"
+            :title="`外观主题：${currentThemeOption.label}（点击切换）`"
+            :aria-label="`外观主题：${currentThemeOption.label}`"
+            @click="cycleTheme"
           >
-            <OjIcon :name="opt.icon" :size="14" />
+            <OjIcon :name="currentThemeOption.icon" :size="16" />
           </button>
           <select
             class="theme-select sr-only"
@@ -177,9 +172,10 @@ onBeforeUnmount(() => {
           </select>
         </div>
 
+        <span class="nav-sep" aria-hidden="true" />
+
         <template v-if="store.isAuthenticated">
           <router-link v-if="store.isAdmin" to="/admin" class="admin-entry">
-            <OjIcon name="shield" :size="15" />
             <span>管理</span>
           </router-link>
 
@@ -192,7 +188,7 @@ onBeforeUnmount(() => {
             <summary class="menu-trigger whoami" :title="displayName()">
               <span class="avatar-badge" aria-hidden="true" :style="avatarStyle(store.user?.avatar_color)">{{ initialChar() }}</span>
               <span class="whoami-name">{{ displayName() }}</span>
-              <OjIcon name="chevron-down" :size="14" class="caret" />
+              <OjIcon name="chevron-down" :size="13" class="caret" />
             </summary>
             <div class="menu-panel" @click="closeMenus()">
               <router-link to="/profile"><OjIcon name="user" :size="14" />个人中心</router-link>
@@ -219,8 +215,8 @@ onBeforeUnmount(() => {
   top: 0;
   z-index: 40;
   background: var(--surface-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
   transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
@@ -233,36 +229,24 @@ onBeforeUnmount(() => {
   max-width: calc(var(--content-width) + 2 * var(--page-gutter));
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 10px var(--page-gutter) 0;
+  padding: 8px var(--page-gutter) 0;
 }
 
 .brand {
   display: inline-flex;
   width: fit-content;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   color: var(--ink);
-  font-size: 1.0625rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
   text-decoration: none;
   white-space: nowrap;
-}
-
-.brand-mark {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: var(--radius-sm);
-  border: 0;
-  background: var(--btn-primary-bg);
-  color: var(--on-accent);
-  box-shadow: none;
   transition: opacity var(--dur-fast) ease;
 }
 
-.brand:hover .brand-mark {
+.brand:hover {
   opacity: 0.9;
 }
 
@@ -271,7 +255,7 @@ onBeforeUnmount(() => {
   grid-column: 1 / -1;
   grid-row: 2;
   display: flex;
-  gap: clamp(8px, 3vw, 22px);
+  gap: clamp(14px, 2.5vw, 24px);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -283,20 +267,19 @@ onBeforeUnmount(() => {
 .links a,
 .account a,
 .menu-trigger {
-  color: var(--ink-secondary);
+  color: var(--muted);
   text-decoration: none;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   white-space: nowrap;
 }
 
 .links a {
   box-sizing: border-box;
   display: inline-flex;
-  min-height: 44px;
+  min-height: 40px;
   align-items: center;
-  gap: 7px;
   padding-inline: 2px;
-  font-weight: 550;
+  font-weight: 400;
   transition: color var(--dur-fast) ease;
 }
 
@@ -318,7 +301,7 @@ onBeforeUnmount(() => {
   left: 0;
   bottom: 0;
   height: 2px;
-  border-radius: 0;
+  border-radius: 1px;
   background: var(--accent);
   pointer-events: none;
   transition:
@@ -336,55 +319,42 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.theme-switcher {
+.theme-control {
   position: relative;
-  display: inline-grid;
-  grid-template-columns: repeat(3, 28px);
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--subtle);
+  display: inline-flex;
+  align-items: center;
 }
 
-.theme-thumb {
-  box-sizing: border-box;
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 28px;
-  height: 26px;
-  border-radius: 4px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: none;
-  transition: transform var(--dur-base) var(--ease-out);
-  pointer-events: none;
-}
-
-.theme-btn {
-  position: relative;
-  z-index: 1;
+.theme-toggle {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: color var(--dur-fast) ease;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
-.theme-btn[aria-pressed='true'] {
+.theme-toggle:hover {
+  background: var(--subtle);
   color: var(--ink);
 }
 
+.nav-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin-inline: 2px;
+}
+
 .login-link {
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: var(--radius-sm);
-  font-weight: 550;
+  font-weight: 500;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
@@ -393,8 +363,8 @@ onBeforeUnmount(() => {
 }
 
 .account .register-link {
-  min-height: 34px;
-  padding: 6px 14px;
+  min-height: 32px;
+  padding: 5px 12px;
   font-size: 0.85rem;
 }
 
@@ -408,7 +378,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  padding: 4px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
@@ -421,31 +391,28 @@ onBeforeUnmount(() => {
 .menu > summary:hover,
 .menu[open] > summary {
   background: var(--subtle);
-  border-color: var(--line);
 }
 
 .account a.admin-entry {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  color: var(--ink);
-  font-weight: 600;
-  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+  color: var(--ink-secondary);
+  font-weight: 500;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .account a.admin-entry:hover {
   background: var(--subtle);
-  border-color: var(--line);
   color: var(--ink);
 }
 
 .menu .whoami {
   color: var(--ink);
-  font-weight: 650;
-  padding-inline: 5px 9px;
+  font-weight: 500;
+  padding-inline: 4px 8px;
 }
 
 .avatar-badge {
@@ -456,8 +423,8 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-strong);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-size: 0.72rem;
+  font-weight: 700;
   flex-shrink: 0;
 }
 
@@ -475,7 +442,7 @@ onBeforeUnmount(() => {
 
 .menu[open] .caret {
   transform: rotate(180deg);
-  color: var(--accent-strong);
+  color: var(--ink);
 }
 
 .menu-panel {
@@ -486,8 +453,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 2px;
   z-index: 30;
-  min-width: 162px;
-  padding: 6px;
+  min-width: 158px;
+  padding: 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface-elevated);
@@ -501,13 +468,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 8px 11px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   text-align: left;
   color: var(--ink);
   text-decoration: none;
   font-size: 0.875rem;
-  font-weight: 500;
+  font-weight: 400;
   background: transparent;
   border: 0;
   cursor: pointer;
@@ -517,14 +484,14 @@ onBeforeUnmount(() => {
 .menu-panel a:hover,
 .menu-panel .logout:hover {
   background: var(--subtle);
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 .menu-panel .logout {
   margin-top: 2px;
   border-top: 1px solid var(--line);
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  padding-top: 10px;
+  padding-top: 9px;
   color: var(--danger);
 }
 
@@ -540,36 +507,37 @@ onBeforeUnmount(() => {
 
 @media (min-width: 760px) {
   .nav-inner {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: clamp(18px, 4vw, 48px);
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 16px;
     padding-block: 0;
-    min-height: 64px;
+    min-height: 56px;
+  }
+
+  .brand {
+    justify-self: start;
   }
 
   .links {
     grid-area: 1 / 2;
+    justify-self: center;
     align-self: stretch;
+    gap: clamp(20px, 2.8vw, 34px);
+  }
+
+  .links a {
+    min-height: 56px;
   }
 
   .account {
     grid-area: 1 / 3;
-    gap: 12px;
+    justify-self: end;
+    gap: 8px;
   }
 }
 
 @media (max-width: 420px) {
   .brand-text {
-    font-size: 0.95rem;
-  }
-
-  .theme-switcher {
-    grid-template-columns: repeat(3, 24px);
-  }
-
-  .theme-thumb,
-  .theme-btn {
-    width: 24px;
-    height: 24px;
+    font-size: 0.9rem;
   }
 }
 </style>

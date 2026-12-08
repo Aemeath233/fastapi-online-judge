@@ -338,7 +338,7 @@ onMounted(load)
       <el-button size="small" @click="load">重试</el-button>
     </el-alert>
 
-    <div v-else class="admin-surface">
+    <template v-else>
       <div class="toolbar">
         <el-input
           v-model="filters.q"
@@ -366,7 +366,8 @@ onMounted(load)
         <el-button type="primary" @click="search">搜索</el-button>
       </div>
 
-      <div v-if="selected.size > 0" class="batch-actions">
+      <div class="admin-surface">
+        <div v-if="selected.size > 0" class="batch-actions">
         <span class="selection-count">已选 {{ selected.size }} 道题{{ selected.size === batchLimit ? '，已达单次上限' : '' }}</span>
         <div class="batch-buttons">
           <el-button size="small" type="primary" plain :disabled="!publishTargets.length || loading || batchPending" @click="openBatch('publish')">
@@ -425,7 +426,7 @@ onMounted(load)
         </el-table-column>
         <el-table-column label="难度" width="84">
           <template #default="{ row }">
-            <span class="diff-pill" :class="`diff-pill--${row.difficulty}`">
+            <span class="diff-text" :class="`diff-text--${row.difficulty}`">
               {{ DIFFICULTY_LABELS[row.difficulty as Difficulty] }}
             </span>
           </template>
@@ -458,7 +459,8 @@ onMounted(load)
           @size-change="onSizeChange"
         />
       </div>
-    </div>
+      </div>
+    </template>
 
     <el-dialog
       v-model="batchVisible"
@@ -604,9 +606,8 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .search {
@@ -685,8 +686,8 @@ onMounted(load)
 
 .title-link {
   color: var(--ink);
-  font-size: 0.92rem;
-  font-weight: 550;
+  font-size: 0.875rem;
+  font-weight: 450;
   text-decoration: none;
 }
 
@@ -694,19 +695,16 @@ onMounted(load)
   color: var(--accent-strong);
 }
 
-.diff-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  font-size: 0.8rem;
-  font-weight: 600;
+.diff-text {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
-.diff-pill--easy { background: var(--easy-bg); color: var(--easy); border-color: var(--easy-border); }
-.diff-pill--medium { background: var(--medium-bg); color: var(--medium); border-color: var(--medium-border); }
-.diff-pill--hard { background: var(--hard-bg); color: var(--hard); border-color: var(--hard-border); }
+.diff-text--easy { color: var(--easy); }
+.diff-text--medium { color: var(--medium); }
+.diff-text--hard { color: var(--hard); }
 
 .vis-text {
   font-size: 0.85rem;

@@ -84,7 +84,7 @@ onMounted(() => {
       <div class="workbench-actions">
         <router-link to="/problems" class="oj-button oj-button--primary">
           <span>进入题库</span>
-          <OjIcon name="arrow-up-right" :size="15" />
+          <OjIcon name="arrow-up-right" :size="14" />
         </router-link>
         <router-link to="/contests" class="oj-button">
           <span>浏览比赛</span>
@@ -106,7 +106,7 @@ onMounted(() => {
             <h2 id="featured-lists-home">精选题单</h2>
             <router-link :to="{ name: 'featured-lists' }" class="panel-link">
               <span>全部题单</span>
-              <OjIcon name="arrow-up-right" :size="14" />
+              <OjIcon name="arrow-up-right" :size="13" />
             </router-link>
           </header>
           <LoadingSkeleton v-if="readingFeatured" label="正在加载精选题单" :rows="2" />
@@ -120,7 +120,7 @@ onMounted(() => {
                 :to="{ name: 'featured-lists', params: { listId: list.id } }"
                 class="featured-row"
               >
-                <strong class="row-title">{{ list.name }}</strong>
+                <span class="row-title">{{ list.name }}</span>
                 <span class="row-count">{{ list.total }} 题</span>
                 <span class="row-go" aria-hidden="true">
                   <OjIcon name="arrow-up-right" :size="14" />
@@ -136,7 +136,7 @@ onMounted(() => {
             <h2 id="recent-contests">近期比赛</h2>
             <router-link to="/contests" class="panel-link">
               <span>全部比赛</span>
-              <OjIcon name="arrow-up-right" :size="14" />
+              <OjIcon name="arrow-up-right" :size="13" />
             </router-link>
           </header>
           <LoadingSkeleton v-if="readingContests" label="正在加载比赛" :rows="2" />
@@ -148,7 +148,7 @@ onMounted(() => {
                     <span v-if="contest.phase === 'running'" class="live-dot" aria-hidden="true" />
                     <span>{{ contest.phase === 'running' ? '进行中' : '即将开始' }}</span>
                   </span>
-                  <strong class="row-title">{{ contest.title }}</strong>
+                  <span class="row-title">{{ contest.title }}</span>
                   <time :datetime="contest.start_at">
                     {{ contestStart.format(new Date(contest.start_at)) }}
                   </time>
@@ -183,7 +183,7 @@ onMounted(() => {
           <li v-for="problem in starterProblems" :key="problem.id">
             <router-link :to="{ name: 'problem-detail', params: { slug: problem.slug } }" class="starter-row">
               <span class="problem-id">#{{ problem.id }}</span>
-              <strong class="row-title">{{ problem.title }}</strong>
+              <span class="row-title">{{ problem.title }}</span>
               <span class="starter-diff" :class="problem.difficulty">{{ DIFFICULTY_LABELS[problem.difficulty] }}</span>
               <span class="row-go" aria-hidden="true">
                 <OjIcon name="arrow-up-right" :size="14" />
@@ -199,7 +199,7 @@ onMounted(() => {
           <h2 id="recent-contests-anon">近期比赛</h2>
           <router-link to="/contests" class="panel-link">
             <span>全部比赛</span>
-            <OjIcon name="arrow-up-right" :size="14" />
+            <OjIcon name="arrow-up-right" :size="13" />
           </router-link>
         </header>
         <LoadingSkeleton v-if="readingContests" label="正在加载比赛" :rows="4" />
@@ -211,7 +211,7 @@ onMounted(() => {
                   <span v-if="contest.phase === 'running'" class="live-dot" aria-hidden="true" />
                   <span>{{ contest.phase === 'running' ? '进行中' : '即将开始' }}</span>
                 </span>
-                <strong class="row-title">{{ contest.title }}</strong>
+                <span class="row-title">{{ contest.title }}</span>
                 <time :datetime="contest.start_at">
                   {{ contestStart.format(new Date(contest.start_at)) }}
                 </time>
@@ -235,7 +235,7 @@ onMounted(() => {
 <style scoped>
 .home {
   display: grid;
-  gap: 20px;
+  gap: 18px;
 }
 
 .workbench-head {
@@ -243,15 +243,14 @@ onMounted(() => {
   align-items: flex-end;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 14px 24px;
-  padding-bottom: 18px;
-  border-bottom: 1px solid var(--line);
+  gap: 12px 24px;
+  padding-bottom: 4px;
 }
 
 .workbench-desc {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 
 .workbench-actions {
@@ -263,7 +262,7 @@ onMounted(() => {
 .workbench-top,
 .workbench-bottom {
   display: grid;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -288,11 +287,11 @@ onMounted(() => {
 
 .panel {
   min-width: 0;
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  overflow: hidden;
 }
 
 .panel-head {
@@ -300,36 +299,35 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 13px 18px;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
 }
 
 .panel-head h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .panel-meta {
   color: var(--muted);
   font-size: 0.8125rem;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .panel-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   color: var(--muted);
-  font-size: 0.85rem;
-  font-weight: 550;
+  font-size: 0.8125rem;
+  font-weight: 500;
   text-decoration: none;
   transition: color var(--dur-fast) ease;
 }
 
 .panel-link:hover {
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 .row-list {
@@ -348,7 +346,9 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 13px 18px;
+  padding: 10px 8px;
+  margin-inline: -8px;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   text-decoration: none;
   transition: background-color var(--dur-fast) ease;
@@ -363,28 +363,28 @@ onMounted(() => {
 .starter-row:focus-visible,
 .featured-row:focus-visible,
 .contest-row:focus-visible {
-  outline-offset: -3px;
+  outline-offset: -2px;
 }
 
 .problem-id {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .row-title {
   min-width: 0;
-  font-size: 0.9375rem;
-  font-weight: 550;
+  font-size: 0.875rem;
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 
 .row-count {
   margin-left: auto;
   color: var(--muted);
-  font-size: 0.825rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -392,16 +392,13 @@ onMounted(() => {
 .starter-row:hover .row-title,
 .featured-row:hover .row-title,
 .contest-row:hover .row-title {
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 .starter-diff {
   margin-left: auto;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  font-size: 0.78rem;
-  font-weight: 600;
-  background: var(--easy-bg);
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--easy);
   flex-shrink: 0;
 }
@@ -411,18 +408,12 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   flex: none;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--subtle);
-  border: 1px solid var(--line);
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
 }
 
 .contest-phase.live {
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
   color: var(--easy);
 }
 
@@ -446,7 +437,7 @@ onMounted(() => {
 .contest-row time {
   margin-left: auto;
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -461,14 +452,14 @@ onMounted(() => {
 .starter-row:hover .row-go,
 .featured-row:hover .row-go,
 .contest-row:hover .row-go {
-  color: var(--accent-strong);
+  color: var(--accent);
 }
 
 .panel-state {
   margin: 0;
-  padding: 20px 18px;
+  padding: 6px 0 2px;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.85rem;
 }
 
 .text-button {
@@ -476,7 +467,7 @@ onMounted(() => {
   padding: 0 6px;
   background: transparent;
   color: var(--accent);
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   text-decoration: underline;
 }

@@ -52,7 +52,7 @@ withDefaults(
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.85"
+    stroke-width="1.5"
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"
@@ -124,15 +124,15 @@ withDefaults(
       <path d="m18 15-6-6-6 6" />
     </template>
     <template v-else-if="name === 'check-circle'">
-      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-      <path d="m9 11 3 3L22 4" />
+      <circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none" />
+      <path d="m8.3 12.2 2.4 2.4 5-5.2" stroke="var(--surface, #ffffff)" stroke-width="2" fill="none" />
     </template>
     <template v-else-if="name === 'clock'">
-      <circle cx="12" cy="12" r="10" />
-      <polyline points="12 6 12 12 16 14" />
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5V12l3 1.8" />
     </template>
     <template v-else-if="name === 'circle'">
-      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="8.5" />
     </template>
     <template v-else-if="name === 'sparkles'">
       <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />

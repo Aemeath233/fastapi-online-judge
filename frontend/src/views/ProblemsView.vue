@@ -312,64 +312,72 @@ onBeforeUnmount(() => {
         <h1 class="page-title">题库</h1>
         <span v-if="!loading || total > 0" class="total-count">{{ loading ? '加载中…' : `共 ${total} 题` }}</span>
       </div>
-      <router-link class="oj-button" :to="{ name: 'featured-lists' }">
-        <OjIcon name="bookmark" :size="15" />
-        <span>精选题单</span>
-      </router-link>
+      <div class="head-actions">
+        <button
+          type="button"
+          class="oj-button"
+          :disabled="picking || applied.practiceStatus === 'solved'"
+          @click="pickProblem"
+        >
+          <OjIcon name="shuffle" :size="14" />
+          <span>{{ picking ? '选题中…' : '随机一题' }}</span>
+        </button>
+        <router-link class="oj-button" :to="{ name: 'featured-lists' }">
+          <OjIcon name="bookmark" :size="14" />
+          <span>精选题单</span>
+        </router-link>
+      </div>
     </header>
 
-    <div class="problems-shell oj-stagger" style="--stagger: 1">
-      <form class="toolbar" aria-label="筛选题目" @submit.prevent="search">
-        <div class="filter filter-search">
-          <el-input
-            v-model="filters.q"
-            aria-label="搜索题目"
-            placeholder="输入题名或编号…"
-            clearable
-            @clear="search"
+    <form class="toolbar oj-stagger" style="--stagger: 1" aria-label="筛选题目" @submit.prevent="search">
+      <div class="filter filter-search">
+        <el-input
+          v-model="filters.q"
+          aria-label="搜索题目"
+          placeholder="搜索题名或编号…"
+          clearable
+          @clear="search"
+        >
+          <template #prefix>
+            <OjIcon name="search" :size="14" class="search-prefix-icon" />
+          </template>
+        </el-input>
+      </div>
+      <div class="filter">
+        <el-select v-model="filters.difficulty" aria-label="难度" placeholder="全部难度" clearable>
+          <el-option
+            v-for="(label, value) in DIFFICULTY_LABELS"
+            :key="value"
+            :label="label"
+            :value="value"
           />
-        </div>
-        <div class="filter">
-          <el-select v-model="filters.difficulty" aria-label="难度" placeholder="全部难度" clearable>
-            <el-option
-              v-for="(label, value) in DIFFICULTY_LABELS"
-              :key="value"
-              :label="label"
-              :value="value"
-            />
-          </el-select>
-        </div>
-        <div class="filter">
-          <el-select v-model="filters.tag" aria-label="标签" placeholder="全部标签" clearable filterable>
-            <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
-          </el-select>
-        </div>
-        <div v-if="isAuthenticated" class="filter">
-          <el-select v-model="filters.practiceStatus" aria-label="练习状态" placeholder="全部状态">
-            <el-option label="全部状态" :value="null" />
-            <el-option
-              v-for="(label, value) in PRACTICE_STATUS_LABELS"
-              :key="value"
-              :label="label"
-              :value="value"
-            />
-          </el-select>
-        </div>
-        <div class="filter-actions">
-          <el-button type="primary" native-type="submit"><OjIcon name="search" :size="14" />搜索</el-button>
-          <el-button native-type="button" @click="reset"><OjIcon name="rotate" :size="14" />重置</el-button>
-          <el-button
-            native-type="button"
-            class="pick-btn"
-            :loading="picking"
-            :disabled="applied.practiceStatus === 'solved'"
-            @click="pickProblem"
-          ><OjIcon name="shuffle" :size="14" />随机一题</el-button>
-        </div>
-      </form>
+        </el-select>
+      </div>
+      <div class="filter">
+        <el-select v-model="filters.tag" aria-label="标签" placeholder="全部标签" clearable filterable>
+          <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
+        </el-select>
+      </div>
+      <div v-if="isAuthenticated" class="filter">
+        <el-select v-model="filters.practiceStatus" aria-label="练习状态" placeholder="全部状态">
+          <el-option label="全部状态" :value="null" />
+          <el-option
+            v-for="(label, value) in PRACTICE_STATUS_LABELS"
+            :key="value"
+            :label="label"
+            :value="value"
+          />
+        </el-select>
+      </div>
+      <div class="filter-actions">
+        <el-button native-type="submit"><OjIcon name="search" :size="14" />搜索</el-button>
+        <el-button text native-type="button" class="reset-btn" @click="reset">重置</el-button>
+      </div>
+    </form>
 
-      <p v-if="pickMessage" role="status" class="pick-message">{{ pickMessage }}</p>
+    <p v-if="pickMessage" role="status" class="pick-message">{{ pickMessage }}</p>
 
+    <div class="problems-shell oj-stagger" style="--stagger: 2">
       <div v-if="errorMessage" class="error-wrap">
         <el-alert
           type="error"
@@ -480,37 +488,39 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
-.total-count {
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
+.head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.problems-shell {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
+.total-count {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .filter {
   min-width: 0;
-  width: min(100%, 148px);
+  width: min(100%, 138px);
 }
 
 .filter-search {
   width: auto;
   flex: 1 1 240px;
+  max-width: 320px;
+}
+
+.search-prefix-icon {
+  color: var(--muted);
 }
 
 .filter :deep(.el-select),
@@ -521,7 +531,8 @@ onBeforeUnmount(() => {
 .filter-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
 
 .filter-actions :deep(.el-button + .el-button) {
@@ -534,12 +545,28 @@ onBeforeUnmount(() => {
   gap: 5px;
 }
 
-.pick-message {
-  margin: 0;
-  padding: 9px 16px;
-  border-bottom: 1px solid var(--line);
+.reset-btn {
+  box-shadow: none !important;
   color: var(--muted);
-  font-size: 0.875rem;
+}
+
+.reset-btn:hover {
+  color: var(--ink);
+  background: var(--subtle);
+}
+
+.pick-message {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.problems-shell {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .error-wrap {
@@ -560,22 +587,22 @@ onBeforeUnmount(() => {
 
 .problem-table th,
 .problem-table td {
-  padding: 12px 14px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 
 .problem-table th {
   padding-block: 11px;
-  background: var(--subtle);
-  color: var(--ink-secondary);
-  font-size: 0.8125rem;
-  font-weight: 600;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .col-status {
-  width: 78px;
+  width: 72px;
   text-align: center;
 }
 
@@ -585,7 +612,7 @@ onBeforeUnmount(() => {
 }
 
 .col-id {
-  width: 88px;
+  width: 82px;
 }
 
 .col-problem {
@@ -597,11 +624,11 @@ onBeforeUnmount(() => {
 }
 
 .col-diff {
-  width: 96px;
+  width: 84px;
 }
 
 .col-accept {
-  width: 96px;
+  width: 90px;
   text-align: right;
 }
 
@@ -643,67 +670,51 @@ onBeforeUnmount(() => {
   min-width: 0;
   color: var(--ink);
   text-decoration: none;
-  font-size: 0.9375rem;
-  font-weight: 550;
+  font-size: 0.875rem;
+  font-weight: 400;
   overflow-wrap: anywhere;
   transition: color var(--dur-fast) ease;
 }
 
 .problem-link:hover {
-  color: var(--accent-strong);
-}
-
-.problem-link:hover .problem-title-text {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: var(--accent);
 }
 
 .problem-number,
 .acceptance {
   color: var(--muted);
-  font: 500 0.875rem/1.4 var(--mono);
+  font: 400 0.8125rem/1.4 var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
 .tags-text {
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   line-height: 1.4;
 }
 
 .tags-text.empty {
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
 .difficulty {
-  display: inline-flex;
-  align-items: center;
-  border-radius: var(--radius-sm);
-  padding: 2px 9px;
+  display: inline-block;
   font-size: 0.8125rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
-  border: 1px solid var(--line);
-  background: var(--subtle);
   color: var(--muted);
 }
 
 .difficulty.easy {
   color: var(--easy);
-  background: var(--easy-bg);
-  border-color: var(--easy-border);
 }
 
 .difficulty.medium {
   color: var(--medium);
-  background: var(--medium-bg);
-  border-color: var(--medium-border);
 }
 
 .difficulty.hard {
   color: var(--hard);
-  background: var(--hard-bg);
-  border-color: var(--hard-border);
 }
 
 .practice-status {
@@ -722,7 +733,8 @@ onBeforeUnmount(() => {
 }
 
 .practice-status.info {
-  color: var(--line-strong);
+  color: var(--muted);
+  opacity: 0.35;
 }
 
 .muted-dash {
@@ -749,12 +761,12 @@ onBeforeUnmount(() => {
 
 @media (max-width: 640px) {
   .toolbar {
-    padding: 12px;
     gap: 8px;
   }
 
   .filter-search {
     flex-basis: 100%;
+    max-width: none;
   }
 
   .filter:not(.filter-search) {
@@ -764,7 +776,7 @@ onBeforeUnmount(() => {
 
   .problem-table th,
   .problem-table td {
-    padding-inline: 10px;
+    padding-inline: 12px;
   }
 
   .col-status,

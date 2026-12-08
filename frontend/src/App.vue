@@ -97,7 +97,7 @@ onUnmounted(() => {
 @media (min-width: 820px) and (min-height: 540px) {
   .app-main--workspace {
     flex: 0 0 auto;
-    height: calc(100dvh - 65px);
+    height: calc(100dvh - 57px);
     overflow: hidden;
   }
 }

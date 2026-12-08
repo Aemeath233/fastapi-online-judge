@@ -88,50 +88,69 @@ onBeforeUnmount(() => { generation += 1 })
 </script>
 
 <template>
-  <el-card class="email-card">
-    <template #header>
-      <span class="card-head">
-        <OjIcon name="shield" :size="17" />
-        <span>邮箱与账号找回</span>
-      </span>
-    </template>
-    <p v-if="loading" class="loading-hint" role="status">正在读取绑定状态…</p>
-    <p v-if="error" role="alert" class="form-error oj-fade-up">{{ error }}</p>
-    <el-button v-if="!loading && !email && error" @click="load">重新读取</el-button>
-    <p v-if="notice" class="notice-ok oj-fade-up" role="status">{{ notice }}</p>
-    <div v-if="email?.email" class="bound oj-fade-up">
-      <OjIcon name="check-circle" :size="16" />
-      <span translate="no">{{ email.email }}</span>
-      <span class="verified-pill">已验证</span>
+  <section class="settings-card email-card">
+    <header class="settings-card-head">
+      <h2>邮箱与账号找回</h2>
+    </header>
+    <div class="settings-card-body">
+      <p v-if="loading" class="loading-hint" role="status">正在读取绑定状态…</p>
+      <p v-if="error" role="alert" class="form-error oj-fade-up">{{ error }}</p>
+      <el-button v-if="!loading && !email && error" @click="load">重新读取</el-button>
+      <p v-if="notice" class="notice-ok oj-fade-up" role="status">{{ notice }}</p>
+      <div v-if="email?.email" class="bound oj-fade-up">
+        <OjIcon name="check-circle" :size="16" />
+        <span translate="no">{{ email.email }}</span>
+        <span class="verified-pill">已验证</span>
+      </div>
+      <p v-else-if="email && !available" class="hint">邮箱绑定暂不可用。</p>
+      <el-form v-else-if="email && available" label-position="top" @submit.prevent="save">
+        <p class="hint">绑定后可用邮箱找回密码。登录仍使用用户名。</p>
+        <EmailCodeFields v-model="proof" purpose="bind" :disabled="saving" />
+        <el-form-item label="当前密码">
+          <el-input
+            v-model="password"
+            name="current_password"
+            type="password"
+            autocomplete="current-password"
+            maxlength="128"
+            :disabled="saving"
+            show-password
+          />
+        </el-form-item>
+        <el-button type="primary" native-type="submit" :loading="saving" :disabled="saving">
+          绑定邮箱
+        </el-button>
+      </el-form>
     </div>
-    <p v-else-if="email && !available" class="hint">邮箱绑定暂不可用。</p>
-    <el-form v-else-if="email && available" label-position="top" @submit.prevent="save">
-      <p class="hint">绑定后可用邮箱找回密码。登录仍使用用户名。</p>
-      <EmailCodeFields v-model="proof" purpose="bind" :disabled="saving" />
-      <el-form-item label="当前密码">
-        <el-input
-          v-model="password"
-          name="current_password"
-          type="password"
-          autocomplete="current-password"
-          maxlength="128"
-          :disabled="saving"
-          show-password
-        />
-      </el-form-item>
-      <el-button type="primary" class="oj-pressable" native-type="submit" :loading="saving" :disabled="saving">
-        绑定邮箱
-      </el-button>
-    </el-form>
-  </el-card>
+  </section>
 </template>
 
 <style scoped>
-.card-head {
-  display: inline-flex;
+.settings-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.settings-card-head {
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 0;
+}
+
+.settings-card-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
   font-weight: 600;
+  color: var(--ink);
+}
+
+.settings-card-body {
+  padding: 16px 20px 20px;
 }
 
 .loading-hint {

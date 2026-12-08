@@ -199,8 +199,8 @@ onBeforeUnmount(() => request?.abort())
 
 .activity-head h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -209,7 +209,7 @@ onBeforeUnmount(() => request?.abort())
 .state {
   margin: 0;
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.8rem;
 }
 
 .state {
@@ -218,6 +218,7 @@ onBeforeUnmount(() => request?.abort())
 
 .totals strong {
   color: var(--ink);
+  font-weight: 600;
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
 }
@@ -278,7 +279,8 @@ onBeforeUnmount(() => request?.abort())
 .dot::before {
   width: min(13px, calc(100% - 4px));
   aspect-ratio: 1;
-  border-radius: 3.5px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--heat-ring);
   content: '';
   transition: transform var(--dur-fast) var(--ease-spring), outline-color var(--dur-fast) ease;
 }
@@ -290,18 +292,18 @@ onBeforeUnmount(() => request?.abort())
 [data-level='4'] { --day-color: var(--heat-4); }
 
 .dot:hover::before {
-  transform: scale(1.22);
-}
-
-.dot[aria-pressed='true']::before,
-.dot:hover::before {
-  outline: 1.5px solid var(--accent-strong);
+  transform: scale(1.18);
+  outline: 1.5px solid var(--accent);
   outline-offset: 1px;
 }
 
 .dot:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: -1px;
+  outline: none;
+}
+
+.dot:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .activity-foot {
@@ -317,17 +319,15 @@ onBeforeUnmount(() => request?.abort())
 .legend {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--subtle);
+  gap: 4px;
   font-size: 11px;
 }
 
 .legend-dot {
   height: 10px;
   width: 10px;
-  border-radius: 3px;
+  border-radius: 2.5px;
+  box-shadow: inset 0 0 0 1px var(--heat-ring);
 }
 
 @media (max-width: 600px) {
